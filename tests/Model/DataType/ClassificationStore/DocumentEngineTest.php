@@ -40,6 +40,8 @@ use ReflectionClass;
  */
 class DocumentEngineTest extends AbstractBatchedRelationTest
 {
+    use SnapshotIsolationTrait;
+
     private const FIELDNAME = 'csstore';
 
     private const DOCUMENT_ENGINE = 'document';
@@ -369,12 +371,17 @@ class DocumentEngineTest extends AbstractBatchedRelationTest
      * The save decides against what the table holds rather than against the snapshot its
      * transaction opened with, so a document another connection committed in between is overwritten
      * rather than mistaken for the one this save is about to write.
+     *
+     * MariaDB >= 11.6.2 enables innodb_snapshot_isolation by default: there the locking read of the save is
+     * rejected instead (error 1020), and the other transaction's value is all that remains once the save's
+     * transaction is rolled back.
      */
     public function testAValueCommittedAfterTheSnapshotIsStillOverwritten(): void
     {
         $groupId = $this->groupA->getId();
         $connection = Db::get();
         $otherConnection = $this->openSecondConnection();
+        $snapshotIsolation = $this->isSnapshotIsolationEnforced($connection);
 
         $store = $this->reloadStore();
         $store->setLocalizedKeyValue($groupId, $this->key2->getId(), 'changed');
@@ -399,14 +406,28 @@ class DocumentEngineTest extends AbstractBatchedRelationTest
                 'the snapshot of this transaction still reports the document it read first'
             );
 
-            $store->save();
+            if ($snapshotIsolation) {
+                $this->assertRejectedBySnapshotIsolation(static fn () => $store->save());
+            } else {
+                $store->save();
 
-            $connection->commit();
+                $connection->commit();
+            }
         } finally {
             if ($connection->isTransactionActive()) {
                 $connection->rollBack();
             }
             $otherConnection->close();
+        }
+
+        if ($snapshotIsolation) {
+            $this->assertSame(
+                self::EMPTY_DOCUMENT,
+                $this->storedDocument($groupId),
+                'the rejected save left the document the other transaction committed alone'
+            );
+
+            return;
         }
 
         $reloaded = $this->reloadStore();

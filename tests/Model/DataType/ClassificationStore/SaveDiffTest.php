@@ -33,6 +33,8 @@ use ReflectionClass;
  */
 class SaveDiffTest extends AbstractBatchedRelationTest
 {
+    use SnapshotIsolationTrait;
+
     private const FIELDNAME = 'csstore';
 
     private const TYPE = 'input';
@@ -373,12 +375,17 @@ class SaveDiffTest extends AbstractBatchedRelationTest
      * committed in between must not be mistaken for the value this save is about to write and
      * skipped. The second key is only there to make the store dirty - the first one is saved with
      * the value the snapshot reports it already has.
+     *
+     * MariaDB >= 11.6.2 enables innodb_snapshot_isolation by default: there the locking read of the save is
+     * rejected instead (error 1020), and the other transaction's value is all that remains once the save's
+     * transaction is rolled back.
      */
     public function testAValueCommittedAfterTheSnapshotIsStillOverwritten(): void
     {
         $groupId = $this->groupA->getId();
         $connection = Db::get();
         $otherConnection = $this->openSecondConnection();
+        $snapshotIsolation = $this->isSnapshotIsolationEnforced($connection);
 
         $store = $this->reloadStore();
         $store->setLocalizedKeyValue($groupId, $this->key2->getId(), 'changed');
@@ -408,14 +415,31 @@ class SaveDiffTest extends AbstractBatchedRelationTest
                 'the snapshot of this transaction still reports the value it read first'
             );
 
-            $store->save();
+            if ($snapshotIsolation) {
+                $this->assertRejectedBySnapshotIsolation(static fn () => $store->save());
+            } else {
+                $store->save();
 
-            $connection->commit();
+                $connection->commit();
+            }
         } finally {
             if ($connection->isTransactionActive()) {
                 $connection->rollBack();
             }
             $otherConnection->close();
+        }
+
+        if ($snapshotIsolation) {
+            // the rejected save left the value the other transaction committed, and nothing of its own
+            $this->assertStoredRows(
+                [
+                    $this->dataRow($groupId, $this->key1->getId(), 'concurrent'),
+                    $this->dataRow($groupId, $this->key2->getId(), self::VALUE_2),
+                ],
+                [$groupId]
+            );
+
+            return;
         }
 
         $this->assertStoredRows(
