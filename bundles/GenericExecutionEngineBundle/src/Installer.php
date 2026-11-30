@@ -136,6 +136,11 @@ final class Installer extends SettingsStoreAwareInstaller
                 'notnull' => true,
                 'unsigned' => true,
             ]);
+            // not part of the Doctrine mapping on purpose, written and read through DBAL only
+            $jobRunTable->addColumn('jobName', 'string', ['notnull' => false, 'length' => 255]);
+
+            $jobRunTable->addIndex(['jobName', 'modificationDate'], 'idx_gee_jobrun_jobname_moddate');
+            $jobRunTable->addIndex(['modificationDate'], 'idx_gee_jobrun_moddate');
 
             $jobRunTable->addForeignKeyConstraint(
                 'users',
