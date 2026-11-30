@@ -33,6 +33,15 @@ use Psr\Log\LoggerInterface;
 
 final readonly class JobRunRepository implements JobRunRepositoryInterface
 {
+    /**
+     * Not the backslash, MySQL's default: the JSON-encoded name is full of backslashes (\/, \u00c4) that would
+     * all need escaping, and a backslash in the ESCAPE clause depends on the NO_BACKSLASH_ESCAPES SQL mode.
+     * "!" means the same in every mode.
+     */
+    private const LIKE_ESCAPE = '!';
+
+    private JobNameColumnCheckerInterface $jobNameColumnChecker;
+
     public function __construct(
         private Connection $db,
         private CurrentMessageProviderInterface $currentMessageProvider,
@@ -42,7 +51,9 @@ final readonly class JobRunRepository implements JobRunRepositoryInterface
         private LogParser $logParser,
         private PermissionServiceInterface $permissionService,
         private Translator $translator,
+        ?JobNameColumnCheckerInterface $jobNameColumnChecker = null,
     ) {
+        $this->jobNameColumnChecker = $jobNameColumnChecker ?? new JobNameColumnChecker($db);
     }
 
     public function createFromJob(Job $job, ?int $ownerId = null): JobRun
@@ -217,20 +228,28 @@ final readonly class JobRunRepository implements JobRunRepositoryInterface
 
     public function getLastJobRunByName(string $name): ?JobRun
     {
-        $result = $this->pimcoreEntityManager->getRepository(JobRun::class)
-            ->createQueryBuilder('JobRun')
-            ->where('JobRun.serializedJob LIKE :name')
-            ->setParameter('name', '%name":"' . $name . '"%')
-            ->orderBy('JobRun.modificationDate', 'DESC')
-            ->setMaxResults(1)
-            ->getQuery()
-            ->getResult();
+        // a name that is not valid UTF-8 encodes to false and matches nothing
+        $pattern = '{"name":' . $this->escapeLike((string) json_encode($name)) . ',%';
+        // the runs without a jobName are read first: while the backfill moves rows from NULL to named, a run
+        // missed here has been named already and is found by the query below, so it never drops out of sight
+        $latest = $this->findLatestBySerializedJob($pattern);
 
-        if (empty($result)) {
+        if ($this->jobNameColumnChecker->exists()) {
+            $named = $this->db->fetchAssociative(
+                'SELECT id, modificationDate FROM ' . TableConstants::JOB_RUN_TABLE
+                . ' WHERE jobName = :name ORDER BY modificationDate DESC, id DESC LIMIT 1',
+                ['name' => $name]
+            );
+
+            // runs created before the column existed (or with a name too long for it) have no jobName
+            $latest = $this->newerOf($named === false ? null : $named, $latest);
+        }
+
+        if ($latest === null) {
             return null;
         }
 
-        return $result[0];
+        return $this->pimcoreEntityManager->find(JobRun::class, (int) $latest['id']);
     }
 
     /**
@@ -271,5 +290,47 @@ final readonly class JobRunRepository implements JobRunRepositoryInterface
         }
 
         return $params;
+    }
+
+    /**
+     * @return array{id: int|string, modificationDate: int|string}|null
+     */
+    private function findLatestBySerializedJob(string $pattern): ?array
+    {
+        $where = $this->jobNameColumnChecker->exists() ? 'jobName IS NULL AND ' : '';
+
+        $row = $this->db->fetchAssociative(
+            'SELECT id, modificationDate FROM ' . TableConstants::JOB_RUN_TABLE
+            . ' WHERE ' . $where . 'serializedJob LIKE :pattern ESCAPE ' . $this->db->quote(self::LIKE_ESCAPE)
+            . ' ORDER BY modificationDate DESC, id DESC LIMIT 1',
+            ['pattern' => $pattern]
+        );
+
+        return $row === false ? null : $row;
+    }
+
+    /**
+     * @param array{id: int|string, modificationDate: int|string}|null $first
+     * @param array{id: int|string, modificationDate: int|string}|null $second
+     *
+     * @return array{id: int|string, modificationDate: int|string}|null
+     */
+    private function newerOf(?array $first, ?array $second): ?array
+    {
+        if ($first === null || $second === null) {
+            return $first ?? $second;
+        }
+
+        $firstKey = [(int) $first['modificationDate'], (int) $first['id']];
+        $secondKey = [(int) $second['modificationDate'], (int) $second['id']];
+
+        return $firstKey > $secondKey ? $first : $second;
+    }
+
+    private function escapeLike(string $value): string
+    {
+        $escape = self::LIKE_ESCAPE;
+
+        return str_replace([$escape, '%', '_'], [$escape . $escape, $escape . '%', $escape . '_'], $value);
     }
 }
