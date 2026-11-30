@@ -76,6 +76,43 @@ class JobRunCleanupTaskTest extends ModelTestCase
         $this->assertTrue($this->exists($old));
     }
 
+    public function testZeroLimitsBehaveLikeNoLimit(): void
+    {
+        $old = $this->createRun('Zero_A', $this->daysAgo(400));
+        $this->createRun('Zero_A', $this->daysAgo(1));
+
+        $this->createTask(enabled: true, olderThanDays: 0, maxEntries: 0)->execute();
+
+        $this->assertTrue($this->exists($old));
+    }
+
+    public function testKeepsOnlyNewestWhenSeveralRunsOfANameAreInOneBatch(): void
+    {
+        $old = [];
+        for ($i = 0; $i < 4; $i++) {
+            $old[] = $this->createRun('Batch_A', $this->daysAgo(90 - $i));
+        }
+        $newest = $this->createRun('Batch_A', $this->daysAgo(60));
+
+        $this->createTask(olderThanDays: 30)->execute();
+
+        foreach ($old as $id) {
+            $this->assertFalse($this->exists($id));
+        }
+        $this->assertTrue($this->exists($newest));
+    }
+
+    public function testDeletesOlderRunsWhenTheNewestRunIsOutsideTheCutoff(): void
+    {
+        $older = $this->createRun('Outside_A', $this->daysAgo(90));
+        $newest = $this->createRun('Outside_A', $this->daysAgo(2));
+
+        $this->createTask(olderThanDays: 30)->execute();
+
+        $this->assertFalse($this->exists($older));
+        $this->assertTrue($this->exists($newest));
+    }
+
     public function testDeletesFinishedRunsOlderThanLimit(): void
     {
         $old = $this->createRun('Age_A', $this->daysAgo(40));

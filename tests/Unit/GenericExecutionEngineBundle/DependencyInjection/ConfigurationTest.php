@@ -14,9 +14,14 @@ declare(strict_types=1);
 namespace Pimcore\Tests\Unit\GenericExecutionEngineBundle\DependencyInjection;
 
 use Pimcore\Bundle\GenericExecutionEngineBundle\DependencyInjection\Configuration;
+use Pimcore\Bundle\GenericExecutionEngineBundle\DependencyInjection\PimcoreGenericExecutionEngineExtension;
 use Pimcore\Tests\Support\Test\TestCase;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\Processor;
+use Symfony\Component\DependencyInjection\Compiler\MergeExtensionConfigurationPass;
+use Symfony\Component\DependencyInjection\Compiler\RegisterEnvVarProcessorsPass;
+use Symfony\Component\DependencyInjection\Compiler\ValidateEnvPlaceholdersPass;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
 
 class ConfigurationTest extends TestCase
 {
@@ -62,18 +67,31 @@ class ConfigurationTest extends TestCase
         }
     }
 
-    public function testRejectsZeroDays(): void
+    public function testZeroLimitsAreAccepted(): void
     {
-        $this->expectException(InvalidConfigurationException::class);
+        $config = $this->process(['cleanup' => ['older_than_days' => 0, 'max_entries' => 0]]);
 
-        $this->process(['cleanup' => ['older_than_days' => 0]]);
+        $this->assertSame(0, $config['cleanup']['older_than_days']);
+        $this->assertSame(0, $config['cleanup']['max_entries']);
     }
 
-    public function testRejectsZeroMaxEntries(): void
+    public function testContainerCompilesWithEnvPlaceholderLimits(): void
     {
-        $this->expectException(InvalidConfigurationException::class);
+        $container = new ContainerBuilder();
+        $container->registerExtension(new PimcoreGenericExecutionEngineExtension());
+        $container->loadFromExtension('pimcore_generic_execution_engine', [
+            'cleanup' => [
+                'enabled' => true,
+                'older_than_days' => $container->getParameterBag()->resolveValue('%env(int:PEES2088_DAYS)%'),
+                'max_entries' => $container->getParameterBag()->resolveValue('%env(int:PEES2088_MAX)%'),
+            ],
+        ]);
 
-        $this->process(['cleanup' => ['max_entries' => 0]]);
+        (new RegisterEnvVarProcessorsPass())->process($container);
+        (new MergeExtensionConfigurationPass())->process($container);
+        (new ValidateEnvPlaceholdersPass())->process($container);
+
+        $this->addToAssertionCount(1);
     }
 
     private function process(array $config): array

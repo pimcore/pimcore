@@ -65,12 +65,13 @@ pimcore_generic_execution_engine:
 ```
 
 - `enabled` - Turns the cleanup on. Default: `false`.
-- `older_than_days` - Delete job runs that were last modified more than this many days ago. An integer of 1 or
-  higher, or `null` (default) for no age limit.
+- `older_than_days` - Delete job runs that were last modified more than this many days ago. An integer of 0 or
+  higher, or `null` (default). `0` and `null` mean no age limit.
 - `max_entries` - If the job run table still holds more runs after the age limit was applied, delete the oldest
-  deletable runs until it is back at this number. An integer of 1 or higher, or `null` (default) for no limit.
+  deletable runs until it is back at this number. An integer of 0 or higher, or `null` (default). `0` and `null` mean
+  no limit.
 
-The cleanup does nothing while `enabled` is `false` or while both limits are `null`.
+The cleanup does nothing while `enabled` is `false` or while both limits are `null` or `0`.
 
 It runs as the maintenance task `generic_execution_engine_cleanup` of `pimcore:maintenance`, so it needs no cron
 entry of its own. To run it manually:

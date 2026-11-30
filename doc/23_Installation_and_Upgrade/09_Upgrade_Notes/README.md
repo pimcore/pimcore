@@ -39,8 +39,8 @@ Job runs can now be deleted automatically. The cleanup is off by default and cha
 pimcore_generic_execution_engine:
     cleanup:
         enabled: true
-        older_than_days: 90   # integer >= 1 or null
-        max_entries: 100000   # integer >= 1 or null
+        older_than_days: 90   # integer >= 0 or null, 0 or null = no limit
+        max_entries: 100000   # integer >= 0 or null, 0 or null = no limit
 ```
 
 It runs as the maintenance task `generic_execution_engine_cleanup` (manually:

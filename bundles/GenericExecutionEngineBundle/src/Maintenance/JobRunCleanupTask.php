@@ -44,15 +44,22 @@ final class JobRunCleanupTask implements TaskInterface
 
     private readonly LockInterface $lock;
 
+    private readonly ?int $olderThanDays;
+
+    private readonly ?int $maxEntries;
+
     public function __construct(
         private readonly Connection $db,
         private readonly JobNameColumnCheckerInterface $jobNameColumnChecker,
         LockFactory $lockFactory,
         private readonly LoggerInterface $genericExecutionEngineLogger,
         private readonly bool $enabled,
-        private readonly ?int $olderThanDays,
-        private readonly ?int $maxEntries,
+        ?int $olderThanDays,
+        ?int $maxEntries,
     ) {
+        // 0 or less means no limit, as null does; an env placeholder cannot tell them apart at compile time
+        $this->olderThanDays = $olderThanDays !== null && $olderThanDays > 0 ? $olderThanDays : null;
+        $this->maxEntries = $maxEntries !== null && $maxEntries > 0 ? $maxEntries : null;
         $this->lock = $lockFactory->createLock(self::class, self::LOCK_TTL);
     }
 
@@ -96,18 +103,16 @@ final class JobRunCleanupTask implements TaskInterface
         $lastId = 0;
 
         // keyset pagination: old rows that can never be deleted (newest of their name, not final, no name)
-        // are passed once instead of being evaluated again by every batch
+        // are passed once instead of being read again by every batch
         do {
-            $ids = $this->selectCandidateIds(
-                'AND r.modificationDate < :cutoff AND r.id > :lastId ORDER BY r.id',
-                self::BATCH_SIZE,
-                ['cutoff' => $cutoff, 'lastId' => $lastId],
-                ['cutoff' => ParameterType::INTEGER, 'lastId' => ParameterType::INTEGER]
+            $rows = $this->selectBatch(
+                'AND modificationDate < :cutoff AND id > :lastId ORDER BY id',
+                ['cutoff' => $cutoff, 'lastId' => $lastId]
             );
-            $total += $this->deleteIds($ids);
+            $total += $this->deleteIds($this->withoutNewestRuns($rows));
             $this->lock->refresh();
-            $lastId = $ids === [] ? $lastId : max($ids);
-        } while ($ids !== []);
+            $lastId = $rows === [] ? $lastId : (int) $rows[array_key_last($rows)]['id'];
+        } while ($rows !== []);
 
         $this->genericExecutionEngineLogger->info(
             sprintf('Job run cleanup deleted %d runs older than %d days', $total, $days)
@@ -118,17 +123,27 @@ final class JobRunCleanupTask implements TaskInterface
     {
         $excess = (int) $this->db->fetchOne('SELECT COUNT(*) FROM ' . TableConstants::JOB_RUN_TABLE) - $maxEntries;
         $total = 0;
+        $lastModified = -1;
+        $lastId = 0;
 
-        while ($excess > 0) {
-            $ids = $this->selectCandidateIds('ORDER BY r.modificationDate, r.id', min(self::BATCH_SIZE, $excess));
-            if ($ids === []) {
+        while ($total < $excess) {
+            $rows = $this->selectBatch(
+                'AND (modificationDate > :lastModified OR (modificationDate = :lastModified AND id > :lastId))'
+                . ' ORDER BY modificationDate, id',
+                ['lastModified' => $lastModified, 'lastId' => $lastId]
+            );
+            if ($rows === []) {
                 break;
             }
 
-            $deleted = $this->deleteIds($ids);
-            $total += $deleted;
-            $excess -= $deleted;
+            // the rows are ordered oldest first, so cutting the list keeps deleting the oldest ones
+            $ids = array_slice($this->withoutNewestRuns($rows), 0, $excess - $total);
+            $total += $this->deleteIds($ids);
             $this->lock->refresh();
+
+            $last = $rows[array_key_last($rows)];
+            $lastModified = (int) $last['modificationDate'];
+            $lastId = (int) $last['id'];
         }
 
         $this->genericExecutionEngineLogger->info(
@@ -137,30 +152,51 @@ final class JobRunCleanupTask implements TaskInterface
     }
 
     /**
-     * Candidates are runs in a final state that have a job name and are not the newest run of it. The tie
-     * on the modification date is broken by the id, which has to match how the newest run is looked up.
+     * Selects a batch of runs that may be deleted: in a final state and with a job name. Whether one of them
+     * is the newest run of its name is decided afterwards, see withoutNewestRuns(); a subquery for it cannot
+     * be planned reliably on a large table that is shrinking while the query runs.
      *
-     * @param string $suffix additional condition and ordering, never user input
+     * @param string $suffix additional conditions and the ordering, never user input
      * @param array<string, int> $params
-     * @param array<string, ParameterType> $types
+     *
+     * @return list<array{id: int|string, jobName: string, modificationDate: int|string}>
+     */
+    private function selectBatch(string $suffix, array $params): array
+    {
+        $types = ['finalStates' => ArrayParameterType::STRING, 'limit' => ParameterType::INTEGER];
+        foreach ($params as $name => $value) {
+            $types[$name] = ParameterType::INTEGER;
+        }
+
+        return $this->db->fetchAllAssociative(
+            'SELECT id, jobName, modificationDate FROM ' . TableConstants::JOB_RUN_TABLE
+            . ' WHERE state IN (:finalStates) AND jobName IS NOT NULL ' . $suffix . ' LIMIT :limit',
+            $params + ['finalStates' => self::finalStates(), 'limit' => self::BATCH_SIZE],
+            $types
+        );
+    }
+
+    /**
+     * Drops the newest run of every job name from the batch. That run is looked up in any state and
+     * independent of the batch, so it is also found when it lies outside of it. The tie on the modification
+     * date is broken by the id, which has to match how the last run is looked up elsewhere.
+     *
+     * @param list<array{id: int|string, jobName: string, modificationDate: int|string}> $rows
      *
      * @return int[]
      */
-    private function selectCandidateIds(string $suffix, int $limit, array $params = [], array $types = []): array
+    private function withoutNewestRuns(array $rows): array
     {
-        $table = TableConstants::JOB_RUN_TABLE;
+        $newestIds = [];
+        foreach (array_unique(array_column($rows, 'jobName')) as $jobName) {
+            $newestIds[] = (int) $this->db->fetchOne(
+                'SELECT id FROM ' . TableConstants::JOB_RUN_TABLE
+                . ' WHERE jobName = :jobName ORDER BY modificationDate DESC, id DESC LIMIT 1',
+                ['jobName' => $jobName]
+            );
+        }
 
-        $ids = $this->db->fetchFirstColumn(
-            'SELECT r.id FROM ' . $table . ' r WHERE r.state IN (:finalStates) AND r.jobName IS NOT NULL'
-            . ' AND EXISTS (SELECT 1 FROM ' . $table . ' n WHERE n.jobName = r.jobName'
-            . ' AND (n.modificationDate > r.modificationDate'
-            . ' OR (n.modificationDate = r.modificationDate AND n.id > r.id)))'
-            . ' ' . $suffix . ' LIMIT :limit',
-            $params + ['finalStates' => self::finalStates(), 'limit' => $limit],
-            $types + ['finalStates' => ArrayParameterType::STRING, 'limit' => ParameterType::INTEGER]
-        );
-
-        return array_map('intval', $ids);
+        return array_values(array_diff(array_map('intval', array_column($rows, 'id')), $newestIds));
     }
 
     /**

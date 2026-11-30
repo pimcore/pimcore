@@ -41,20 +41,20 @@ class Configuration implements ConfigurationInterface
                         ->defaultFalse()
                     ->end()
                     ->scalarNode('older_than_days')
-                        ->info('Deletes finished runs older than this many days. Unset means no age limit.')
+                        ->info('Deletes finished runs older than this many days. Null or 0 means no age limit.')
                         ->defaultNull()
                         ->validate()
                             ->ifTrue(self::isInvalidLimit(...))
-                            ->thenInvalid('older_than_days must be null or an integer of at least 1.')
+                            ->thenInvalid('older_than_days must be null or an integer of 0 or higher.')
                         ->end()
                     ->end()
                     ->scalarNode('max_entries')
                         ->info('Deletes the oldest finished runs while there are more runs than this.'
-                            . ' Unset means no count limit.')
+                            . ' Null or 0 means no count limit.')
                         ->defaultNull()
                         ->validate()
                             ->ifTrue(self::isInvalidLimit(...))
-                            ->thenInvalid('max_entries must be null or an integer of at least 1.')
+                            ->thenInvalid('max_entries must be null or an integer of 0 or higher.')
                         ->end()
                     ->end()
                 ->end()
@@ -87,6 +87,6 @@ class Configuration implements ConfigurationInterface
 
     private static function isInvalidLimit(mixed $value): bool
     {
-        return $value !== null && (!is_int($value) || $value < 1);
+        return $value !== null && (!is_int($value) || $value < 0);
     }
 }
