@@ -1,5 +1,55 @@
 # Upgrade Notes
 
+## Pimcore 2026.3.8
+
+### [Generic Execution Engine] Faster and exact last job run lookup, new migration
+
+`JobRunRepositoryInterface::getLastJobRunByName()` read every job run with a pattern match on the serialized job,
+which became slow on tables with several hundred thousand job runs. It now uses a new column
+`generic_execution_engine_job_run.jobName` and an index on it. The column is not mapped in Doctrine; the new getter
+`JobRun::getJobName()` returns the name of the job.
+
+Migration `Pimcore\Bundle\GenericExecutionEngineBundle\Migrations\Version20261201000000` adds the column, fills it
+for existing job runs and adds the indexes `idx_gee_jobrun_jobname_moddate` and `idx_gee_jobrun_moddate`. Adding the
+column is instant, the indexes are created online and the fill runs in batches of 10 000 job runs. Measured on
+MariaDB, it takes about one minute per 500 000 job runs. Fresh installations get the column and the indexes from the
+installer.
+
+Any DDL on this table waits for the lookups that are running and holds back writes of the Generic Execution Engine
+behind it (metadata lock). On large tables, pause the Copilot scheduler cron
+(`copilot:automation-action:scheduled-actions`) while the migration runs.
+
+Code that is deployed before the migration has run keeps working: the lookup falls back to the previous, slower
+query. Job runs created before the migration are filled by it; job names longer than 255 characters are not stored
+and are always found through the slower query.
+
+Behavior change: the lookup now matches the job's own name exactly and byte for byte. It no longer matches step
+names or the wildcards `%` and `_`, names that differ in case, accents or trailing spaces are different names, and
+names containing characters that are escaped in the stored job (for example `Feed/Sync` or `Äpfel`) are now found.
+Calling code that relied on a pattern or step name match gets different results.
+
+### [Generic Execution Engine] Opt-in cleanup of old job runs
+
+Job runs can now be deleted automatically. The cleanup is off by default and changes nothing until you enable it:
+
+```yaml
+pimcore_generic_execution_engine:
+    cleanup:
+        enabled: true
+        older_than_days: 90   # integer >= 1 or null
+        max_entries: 100000   # integer >= 1 or null
+```
+
+It runs as the maintenance task `generic_execution_engine_cleanup` (manually:
+`bin/console pimcore:maintenance -j generic_execution_engine_cleanup`) and deletes only job runs in a final state
+(`finished`, `finished_with_errors`, `failed`, `cancelled`). The newest job run of every job name is always kept, as
+are job runs without a stored job name. Deleting a job run also deletes its error log entries and Studio's hidden
+job markers. The cleanup needs the migration above and skips until it has run.
+
+With a machine-local lock store and the maintenance running on several hosts, two cleanup runs can both apply
+`max_entries`. Run the maintenance on one host or use a shared lock store. See the
+[configuration](../../09_Development_Tools/01_Generic_Execution_Engine/02_Configuration.md) for details.
+
 ## Pimcore 2026.3.7
 
 ### [Documents] Ghostscript is always run in SAFER mode

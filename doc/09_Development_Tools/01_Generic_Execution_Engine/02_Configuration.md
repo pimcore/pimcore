@@ -51,3 +51,47 @@ By default, the `admin` translation domain is used.
 For error handling, the global configuration (`continue_on_error`) serves as fallback.
 Currently, only the translation domain and error handling strategy support
 per-context customization.
+
+## Job Run Cleanup
+
+Job runs and their error logs are kept forever by default. To delete old job runs, enable the cleanup:
+
+```yaml
+pimcore_generic_execution_engine:
+    cleanup:
+        enabled: true
+        older_than_days: 90
+        max_entries: 100000
+```
+
+- `enabled` - Turns the cleanup on. Default: `false`.
+- `older_than_days` - Delete job runs that were last modified more than this many days ago. An integer of 1 or
+  higher, or `null` (default) for no age limit.
+- `max_entries` - If the job run table still holds more runs after the age limit was applied, delete the oldest
+  deletable runs until it is back at this number. An integer of 1 or higher, or `null` (default) for no limit.
+
+The cleanup does nothing while `enabled` is `false` or while both limits are `null`.
+
+It runs as the maintenance task `generic_execution_engine_cleanup` of `pimcore:maintenance`, so it needs no cron
+entry of its own. To run it manually:
+
+```bash
+bin/console pimcore:maintenance -j generic_execution_engine_cleanup
+```
+
+What the cleanup deletes:
+
+- Only job runs in a final state (`finished`, `finished_with_errors`, `failed` or `cancelled`). Running job runs are
+  never deleted.
+- Never the newest job run of a job name, whatever its state, and never a job run without a stored job name.
+  Consumers such as scheduled actions treat a missing job run as "never ran", so the last run of a rarely scheduled
+  job stays even if it is older than `older_than_days`.
+- Deleting a job run also deletes its error log entries and the markers that Studio keeps for hidden job runs.
+
+Job runs are deleted in batches of 1000. The task holds a lock while it runs, so it does not run twice at once. The
+lock is only as wide as the configured lock store: with a machine-local store and the maintenance running on several
+hosts, two runs can overlap and both apply `max_entries`. Run the maintenance on one host or use a shared lock store.
+
+The cleanup relies on the stored job name column added by the migration
+`Pimcore\Bundle\GenericExecutionEngineBundle\Migrations\Version20261201000000`. Until that migration has run, the
+cleanup logs a message and skips.

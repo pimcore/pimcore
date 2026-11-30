@@ -33,6 +33,26 @@ $this->jobRunRepository->updateLogLocalized(
 );
 ```
 
+## Job Name and Lookup by Name
+
+`JobRun::getJobName()` returns the name of the job the run belongs to, or `null` if the run has no job. The name does
+not change during the life of a run.
+
+`JobRunRepositoryInterface::getLastJobRunByName()` returns the most recently modified job run of a job:
+
+```php
+$jobRun = $this->jobRunRepository->getLastJobRunByName('my_job_name');
+```
+
+The method matches the job's own name exactly and byte for byte. Step names are not searched, `%` and `_` are
+ordinary characters, and case, accents and trailing spaces make names distinct. Names with characters that are
+escaped in the stored job, such as `Feed/Sync` or `Äpfel`, are found.
+
+The lookup is indexed through the `jobName` column that the migration
+`Pimcore\Bundle\GenericExecutionEngineBundle\Migrations\Version20261201000000` adds. Before the migration has run,
+the lookup still returns the same result but is slower on large tables. Job names longer than 255 characters are not
+stored in the column and are found through that slower path.
+
 ## Accessing JobStep in Handler
 
 Access the `JobStep` object in a handler via the job run's step list.
