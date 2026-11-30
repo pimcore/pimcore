@@ -88,9 +88,8 @@ What the cleanup deletes:
   job stays even if it is older than `older_than_days`.
 - Deleting a job run also deletes its error log entries and the markers that Studio keeps for hidden job runs.
 
-Job runs are deleted in batches of 1000. The task holds a lock while it runs, so it does not run twice at once. The
-lock is only as wide as the configured lock store: with a machine-local store and the maintenance running on several
-hosts, two runs can overlap and both apply `max_entries`. Run the maintenance on one host or use a shared lock store.
+Job runs are deleted in batches of 1000. The task holds a lock while it runs (stored in the database by default), so
+overlapping maintenance runs, also on several hosts, do not run the cleanup twice at the same time.
 
 The cleanup relies on the stored job name column added by the migration
 `Pimcore\Bundle\GenericExecutionEngineBundle\Migrations\Version20261201000000`. Until that migration has run, the

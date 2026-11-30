@@ -49,8 +49,8 @@ It runs as the maintenance task `generic_execution_engine_cleanup` (manually:
 are job runs without a stored job name. Deleting a job run also deletes its error log entries and Studio's hidden
 job markers. The cleanup needs the migration above and skips until it has run.
 
-With a machine-local lock store and the maintenance running on several hosts, two cleanup runs can both apply
-`max_entries`. Run the maintenance on one host or use a shared lock store. See the
+The task holds a lock (stored in the database by default), so overlapping maintenance runs, also on several hosts, do
+not run the cleanup twice at the same time. See the
 [configuration](../../09_Development_Tools/01_Generic_Execution_Engine/02_Configuration.md) for details.
 
 ## Pimcore 2026.3.7
