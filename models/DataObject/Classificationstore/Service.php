@@ -212,17 +212,39 @@ class Service
         if ($dataDefinition instanceof DataObject\ClassDefinition\Data\EncryptedField
             || $dataDefinition instanceof DataObject\ClassDefinition\Data\MultiValue
         ) {
-            $delegateDefinitionRaw = $dataDefinition->getDelegate();
+            $delegateBlob = (array) $dataDefinition->getDelegate();
             $delegateDataType = $dataDefinition->getDelegateDatatype();
+            // the wrapper owns the key name, and a nameless delegate reaches readers that require one
+            $delegateBlob = self::nameDelegateBlob($delegateBlob, $dataDefinition->getName());
             // a blob naming no inner type leaves a delegate-less wrapper rather than the raw decoded
             // array, which no reader of the delegate would recognise as a definition
             $delegateDefinition = $delegateDataType === null
                 ? null
-                : self::getFieldDefinitionFromJson((array) $delegateDefinitionRaw, $delegateDataType);
+                : self::getFieldDefinitionFromJson($delegateBlob, $delegateDataType);
             $dataDefinition->setDelegate($delegateDefinition);
         }
 
         return $dataDefinition;
+    }
+
+    /**
+     * The wrapper's key name on a delegate blob that carries none, so that the rebuilt delegate
+     * answers the field name its readers declare `string`. An empty blob is left empty, because
+     * {@see self::getFieldDefinitionFromJson()} answers null for one.
+     *
+     * @param array<array-key, mixed> $delegateBlob
+     *
+     * @return array<array-key, mixed>
+     */
+    private static function nameDelegateBlob(array $delegateBlob, ?string $wrapperName): array
+    {
+        if ($delegateBlob === [] || isset($delegateBlob['name']) || $wrapperName === null) {
+            return $delegateBlob;
+        }
+
+        $delegateBlob['name'] = $wrapperName;
+
+        return $delegateBlob;
     }
 
     /**

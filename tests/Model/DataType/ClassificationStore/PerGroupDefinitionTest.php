@@ -325,7 +325,7 @@ class PerGroupDefinitionTest extends AbstractBatchedRelationTest
         return $select;
     }
 
-    private function selectWithProvider(string $providerClass): Select
+    protected function selectWithProvider(string $providerClass): Select
     {
         $select = new Select();
         $select->setOptionsProviderType(OptionsProviderInterface::TYPE_CLASS);
@@ -417,7 +417,7 @@ class PerGroupDefinitionTest extends AbstractBatchedRelationTest
      * @param array<int, bool> $activeGroups
      * @param array<int, array{int, int, mixed}> $values [groupId, keyId, value] set before the save
      */
-    private function createObject(string $key, array $activeGroups, array $values = []): Csstore
+    protected function createObject(string $key, array $activeGroups, array $values = []): Csstore
     {
         $object = new Csstore();
         $object->setParentId(1);
@@ -437,7 +437,7 @@ class PerGroupDefinitionTest extends AbstractBatchedRelationTest
     /**
      * @return array<int, array<string, mixed>>
      */
-    private function enrich(Csstore $object): array
+    protected function enrich(Csstore $object): array
     {
         $fieldDefinition = $object->getClass()->getFieldDefinition('csstore');
         $fieldDefinition->enrichLayoutDefinition($object);

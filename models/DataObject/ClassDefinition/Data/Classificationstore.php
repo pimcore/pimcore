@@ -1457,7 +1457,11 @@ class Classificationstore extends Data implements CustomResourcePersistingInterf
 
                 $definition->setMandatory($definition->getMandatory() || $keyGroupRelation->isMandatory());
 
-                if ($definition instanceof LayoutDefinitionEnrichmentInterface) {
+                // the type that answers for the VALUE is the one that fills the list, and a
+                // `multiValue` wrapper implements none of the enrichment interfaces of its own
+                $answering = DataObject\Classificationstore\KeyGroupRelationCache::getAnsweringDefinition($definition);
+
+                if ($answering instanceof LayoutDefinitionEnrichmentInterface) {
                     $context['object'] = $object;
                     $context['class'] = $object->getClass();
                     $context['ownerType'] = 'classificationstore';
@@ -1465,11 +1469,11 @@ class Classificationstore extends Data implements CustomResourcePersistingInterf
                     $context['keyId'] = $keyGroupRelation->getKeyId();
                     $context['groupId'] = $keyGroupRelation->getGroupId();
                     $context['keyDefinition'] = $definition;
-                    $definition = $definition->enrichLayoutDefinition($object, $context);
+                    // enriched in place, which every core implementation does, so the key keeps it
+                    $answering->enrichLayoutDefinition($object, $context);
 
                     // the provider has just replaced the options wholesale; a dynamic list carries no subset.
                     // A wrapper's delegate is where the provider ran, so narrow the answering definition
-                    $answering = DataObject\Classificationstore\KeyGroupRelationCache::getAnsweringDefinition($definition);
                     if (($answering instanceof Data\Select || $answering instanceof Data\Multiselect)
                         && !$answering->dynamicOptions
                         && $answering->getOptions() !== null

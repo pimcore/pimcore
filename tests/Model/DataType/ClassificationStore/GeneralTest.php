@@ -357,6 +357,8 @@ class GeneralTest extends AbstractClassificationStoreTest
         $keyConfig = \Pimcore\Model\DataObject\Classificationstore\KeyConfig::getByName('encryptedField', $store->getId());
 
         $delegate = new Input();
+        // the rebuilt delegate of a wrapper key takes the key's own name, which its readers require
+        $delegate->setName($keyConfig->getName());
         $originalValue = new EncryptedField($delegate, 'abc');
         $csField->setLocalizedKeyValue($groupConfig->getId(), $keyConfig->getId(), $originalValue);
         $o->save();
