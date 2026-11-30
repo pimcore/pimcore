@@ -170,6 +170,10 @@ class Wysiwyg extends Data implements ResourcePersistenceAwareInterface, QueryRe
      */
     public function getDataForEditmode(mixed $data, ?DataObject\Concrete $object = null, array $params = []): ?string
     {
+        if (is_string($data)) {
+            $data = self::sanitize($data);
+        }
+
         return $this->getDataForResource($data, $object, array_merge($params, ['sanitize' => false]));
     }
 
@@ -224,6 +228,10 @@ class Wysiwyg extends Data implements ResourcePersistenceAwareInterface, QueryRe
             $data = $container->getObjectVar($this->getName());
         }
 
+        if (is_string($data)) {
+            $data = self::sanitize($data);
+        }
+
         $textParams = [
             'object' => $container,
             'context' => $this,
@@ -248,7 +256,7 @@ class Wysiwyg extends Data implements ResourcePersistenceAwareInterface, QueryRe
     {
         if ($data) {
             $value = [];
-            $value['html'] = $data;
+            $value['html'] = self::sanitize($data);
             $value['type'] = 'html';
 
             return $value;
@@ -284,6 +292,26 @@ class Wysiwyg extends Data implements ResourcePersistenceAwareInterface, QueryRe
         }
 
         return $data;
+    }
+
+    /**
+     * Sanitizing on read must not depend on the value having gone through a regular save: a draft
+     * version (saved via "version"/"autoSave") is serialized without passing
+     * {@see getDataForResource()}, and values set via setters or imports may never be saved at all.
+     * The read paths therefore sanitize the value themselves instead of relying on the persistence
+     * path it took.
+     *
+     * A value stored by a regular save is sanitized again when it is read, so the sanitizer has to
+     * return its own output unchanged. A project that replaces or decorates the
+     * `pimcore.wysiwyg_sanitizer` service has to keep its output stable in the same way.
+     */
+    private static function sanitize(?string $text): ?string
+    {
+        if ($text === null) {
+            return null;
+        }
+
+        return self::getWysiwygSanitizer()->sanitizeFor('body', $text);
     }
 
     public function isFilterable(): bool
