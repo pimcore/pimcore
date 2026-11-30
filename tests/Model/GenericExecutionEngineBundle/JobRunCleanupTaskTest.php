@@ -21,6 +21,7 @@ use Pimcore\Bundle\GenericExecutionEngineBundle\Utils\Constants\TableConstants;
 use Pimcore\Db;
 use Pimcore\Tests\Support\Test\ModelTestCase;
 use Psr\Log\NullLogger;
+use ReflectionMethod;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\InMemoryStore;
 
@@ -262,6 +263,34 @@ class JobRunCleanupTaskTest extends ModelTestCase
         }
     }
 
+    public function testDeleteRechecksStateAndModificationDateOfSelectedRuns(): void
+    {
+        $selectedDate = $this->daysAgo(60);
+        $untouched = $this->createRun('Recheck_A', $selectedDate);
+        $nowRunning = $this->createRun('Recheck_A', $selectedDate);
+        $touched = $this->createRun('Recheck_A', $selectedDate);
+        // the runs changed after they were selected
+        $this->db->executeStatement(
+            'UPDATE ' . TableConstants::JOB_RUN_TABLE . ' SET state = :state WHERE id = :id',
+            ['state' => 'running', 'id' => $nowRunning]
+        );
+        $this->db->executeStatement(
+            'UPDATE ' . TableConstants::JOB_RUN_TABLE . ' SET modificationDate = :modified WHERE id = :id',
+            ['modified' => $this->daysAgo(1), 'id' => $touched]
+        );
+
+        $deleted = $this->invokeDeleteIds(
+            $this->createTask(olderThanDays: 30),
+            [$untouched, $nowRunning, $touched],
+            $selectedDate
+        );
+
+        $this->assertSame(1, $deleted);
+        $this->assertFalse($this->exists($untouched));
+        $this->assertTrue($this->exists($nowRunning));
+        $this->assertTrue($this->exists($touched));
+    }
+
     public function testCascadesErrorLog(): void
     {
         $old = $this->createRun('Cascade_A', $this->daysAgo(40));
@@ -333,6 +362,16 @@ class JobRunCleanupTaskTest extends ModelTestCase
             $olderThanDays,
             $maxEntries
         );
+    }
+
+    /**
+     * @param int[] $ids
+     */
+    private function invokeDeleteIds(JobRunCleanupTask $task, array $ids, int $maxModificationDate): int
+    {
+        $method = new ReflectionMethod($task, 'deleteIds');
+
+        return $method->invoke($task, $ids, $maxModificationDate);
     }
 
     private function daysAgo(int $days): int

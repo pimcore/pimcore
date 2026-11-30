@@ -162,7 +162,7 @@ final class JobRunCleanupTask implements TaskInterface
                 // the rows are ordered oldest first, so cutting the list keeps deleting the oldest ones
                 $ids = array_slice($ids, 0, $maxDeletions - $total);
             }
-            $total += $this->deleteIds($ids);
+            $total += $this->deleteIds($ids, $this->maxModificationDate($rows, $ids));
             $this->lock->refresh();
 
             $last = $rows[array_key_last($rows)];
@@ -222,18 +222,46 @@ final class JobRunCleanupTask implements TaskInterface
     }
 
     /**
+     * The highest modification date among the selected runs that are about to be deleted.
+     *
+     * @param list<array{id: int|string, jobName: string, modificationDate: int|string}> $rows
      * @param int[] $ids
      */
-    private function deleteIds(array $ids): int
+    private function maxModificationDate(array $rows, array $ids): int
+    {
+        $max = 0;
+        foreach ($rows as $row) {
+            if (in_array((int) $row['id'], $ids, true)) {
+                $max = max($max, (int) $row['modificationDate']);
+            }
+        }
+
+        return $max;
+    }
+
+    /**
+     * Job run workers do not take the cleanup lock and every update of a run changes its modification date, so
+     * a run can have started again or become the newest of its name since it was selected. The delete repeats
+     * the state and date condition atomically: a run touched since then has a newer date or is not final any
+     * more, and is skipped.
+     *
+     * @param int[] $ids
+     */
+    private function deleteIds(array $ids, int $maxModificationDate): int
     {
         if ($ids === []) {
             return 0;
         }
 
         return (int) $this->db->executeStatement(
-            'DELETE FROM ' . TableConstants::JOB_RUN_TABLE . ' WHERE id IN (:ids)',
-            ['ids' => $ids],
-            ['ids' => ArrayParameterType::INTEGER]
+            'DELETE FROM ' . TableConstants::JOB_RUN_TABLE
+            . ' WHERE id IN (:ids) AND state IN (:finalStates) AND modificationDate <= :maxModificationDate',
+            ['ids' => $ids, 'finalStates' => self::finalStates(), 'maxModificationDate' => $maxModificationDate],
+            [
+                'ids' => ArrayParameterType::INTEGER,
+                'finalStates' => ArrayParameterType::STRING,
+                'maxModificationDate' => ParameterType::INTEGER,
+            ]
         );
     }
 
