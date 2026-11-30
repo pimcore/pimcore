@@ -336,7 +336,7 @@ class JobRunCleanupTaskTest extends ModelTestCase
         $old = $this->createRun('NoCol_A', $this->daysAgo(40));
         $this->createRun('NoCol_A', $this->daysAgo(1));
 
-        $checker = new class () implements JobNameColumnCheckerInterface {
+        $checker = new class() implements JobNameColumnCheckerInterface {
             public function exists(): bool
             {
                 return false;

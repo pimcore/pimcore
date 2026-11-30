@@ -21,7 +21,6 @@ use Pimcore\Bundle\GenericExecutionEngineBundle\Entity\JobRun;
 use Pimcore\Bundle\GenericExecutionEngineBundle\EventSubscriber\JobRunJobNameWriter;
 use Pimcore\Bundle\GenericExecutionEngineBundle\Repository\JobNameColumnChecker;
 use Pimcore\Bundle\GenericExecutionEngineBundle\Repository\JobRunRepository;
-use Pimcore\Bundle\GenericExecutionEngineBundle\Repository\JobRunRepositoryInterface;
 use Pimcore\Bundle\GenericExecutionEngineBundle\Utils\Constants\TableConstants;
 use Pimcore\Db;
 use Pimcore\Tests\Support\Test\ModelTestCase;
