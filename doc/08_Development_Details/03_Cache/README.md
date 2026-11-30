@@ -71,7 +71,8 @@ uses the tag sets to invalidate the related items.
 `volatile-*` policies only evict keys with an expiry, so the tag sets survive. `allkeys-*` policies could
 evict them, and the cache would then serve stale data. The adapter therefore only supports `volatile-*`
 and `noeviction`. With any other policy (e.g. `allkeys-lru`) writes to the cache are refused
-(`Redis maxmemory-policy setting "…" is not supported by RedisTagAwareAdapter`) and the cache stays empty.
+(`Redis maxmemory-policy setting "…" is not supported by RedisTagAwareAdapter`): new entries are not
+written, while entries already in Redis may still be read until they expire.
 
 If Redis runs full, increase `maxmemory` and monitor `evicted_keys`.
 
