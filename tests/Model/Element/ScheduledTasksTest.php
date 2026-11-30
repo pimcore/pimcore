@@ -15,7 +15,6 @@ namespace Pimcore\Tests\Model\Element;
 
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\DriverManager;
-use Doctrine\DBAL\Exception\DeadlockException;
 use Doctrine\DBAL\Exception\LockWaitTimeoutException;
 use Pimcore\Db;
 use Pimcore\Model\Asset;
@@ -32,6 +31,7 @@ use Pimcore\Model\Schedule\Task;
 use Pimcore\Tests\Support\Helper\Element\DeleteAllTasksCountingDaoInterface;
 use Pimcore\Tests\Support\Helper\Element\DeleteAllTasksCountingDaoTrait;
 use Pimcore\Tests\Support\Test\ModelTestCase;
+use Pimcore\Tests\Support\Test\SnapshotIsolationTrait;
 use Pimcore\Tests\Support\Util\TestHelper;
 
 /**
@@ -42,6 +42,8 @@ use Pimcore\Tests\Support\Util\TestHelper;
  */
 class ScheduledTasksTest extends ModelTestCase
 {
+    use SnapshotIsolationTrait;
+
     public function setUp(): void
     {
         parent::setUp();
@@ -272,12 +274,8 @@ class ScheduledTasksTest extends ModelTestCase
             $this->assertSame(0, $this->countTasks($element, $connection));
 
             if ($snapshotIsolation) {
-                try {
-                    $element->getDao()->deleteAllTasks();
-                    $this->fail('The locking read was expected to be rejected by innodb_snapshot_isolation.');
-                } catch (DeadlockException) {
-                    // expected: the transaction is rolled back below
-                }
+                // the transaction is rolled back below
+                $this->assertRejectedBySnapshotIsolation(static fn () => $element->getDao()->deleteAllTasks());
             } else {
                 $element->getDao()->deleteAllTasks();
 
@@ -355,16 +353,6 @@ class ScheduledTasksTest extends ModelTestCase
     private function openSecondConnection(): Connection
     {
         return DriverManager::getConnection(Db::get()->getParams());
-    }
-
-    /**
-     * MariaDB >= 11.6.2 enables innodb_snapshot_isolation by default; MySQL does not have the variable at all.
-     */
-    private function isSnapshotIsolationEnforced(Connection $connection): bool
-    {
-        $variable = $connection->fetchAssociative("SHOW VARIABLES LIKE 'innodb\_snapshot\_isolation'");
-
-        return $variable !== false && in_array(strtolower((string) $variable['Value']), ['on', '1'], true);
     }
 
     /**
