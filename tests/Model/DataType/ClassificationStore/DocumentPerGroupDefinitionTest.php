@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace Pimcore\Tests\Model\DataType\ClassificationStore;
 
+use Pimcore\Model\DataObject\ClassDefinition\Data\EncryptedField;
 use Pimcore\Model\DataObject\ClassDefinition\Data\MultiValue;
 use Pimcore\Model\DataObject\ClassDefinition\Data\Select;
 use Pimcore\Tests\Support\Util\OptionsProvider\StaticListOptionsProvider;
@@ -61,11 +62,50 @@ class DocumentPerGroupDefinitionTest extends PerGroupDefinitionTest
     }
 
     /**
+     * The other wrapper, through the same layout path: an `encryptedField` enriches by handing the
+     * call to its delegate, and a delegate rebuilt from a blob that carries no name answered null to
+     * the `string $fieldname` of {@see Select::enrichLayoutDefinition()} - which raised a TypeError
+     * on the layout of EVERY object of the class, so the whole classification store tab was gone.
+     */
+    public function testTheProviderFillsTheListOfTheTypeAnEncryptedFieldKeyWraps(): void
+    {
+        $group = $this->createGroup('encryptedProvider');
+        $keyConfig = $this->createKey(
+            'encryptedProvider',
+            true,
+            $this->encryptedField($this->selectWithProvider(StaticListOptionsProvider::class))
+        );
+
+        // no option subset: the enrichment is then the only thing that can fill the list
+        $this->assignKey($group, $keyConfig, 0);
+
+        $definition = $this->enrich(
+            $this->createObject('encryptedProvider', [$group->getId() => true])
+        )[$group->getId()]['keys'][0]['definition'];
+
+        // the key is still answered as the wrapper; the list is on the type that answers for the value
+        $this->assertInstanceOf(EncryptedField::class, $definition);
+        $this->assertSame(self::PROVIDED, array_column($definition->getDelegate()->getOptions() ?? [], 'value'));
+    }
+
+    /**
      * A `multiValue` key the way the key dialog stores one: the delegate carries no name of its own.
      */
     private function multiValue(Select $delegate): MultiValue
     {
         $wrapper = new MultiValue();
+        $wrapper->setDelegateDatatype($delegate->getFieldType());
+        $wrapper->setDelegate($delegate);
+
+        return $wrapper;
+    }
+
+    /**
+     * An `encryptedField` key the way the key dialog stores one: the delegate carries no name either.
+     */
+    private function encryptedField(Select $delegate): EncryptedField
+    {
+        $wrapper = new EncryptedField();
         $wrapper->setDelegateDatatype($delegate->getFieldType());
         $wrapper->setDelegate($delegate);
 
