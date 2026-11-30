@@ -439,6 +439,7 @@ final class IdentifierTest extends ModelTestCase
                 // MariaDB >= 11.6.2 (innodb_snapshot_isolation): the read or write that would meet the row the other
                 // request committed is rejected instead of being answered from its current state
                 $this->assertTrue($snapshotIsolation, 'only a server that enforces innodb_snapshot_isolation rejects the save this way');
+                $this->assertSnapshotConflict($e);
             }
         } finally {
             if ($db->isTransactionActive()) {
@@ -557,6 +558,7 @@ final class IdentifierTest extends ModelTestCase
                 // MariaDB >= 11.6.2 (innodb_snapshot_isolation): the read or write that would meet the row the other
                 // request committed is rejected instead of being answered from its current state
                 $this->assertTrue($snapshotIsolation, 'only a server that enforces innodb_snapshot_isolation rejects the save this way');
+                $this->assertSnapshotConflict($e);
             }
         } finally {
             if ($db->isTransactionActive()) {
@@ -621,6 +623,7 @@ final class IdentifierTest extends ModelTestCase
                 // MariaDB >= 11.6.2 (innodb_snapshot_isolation): the read or write that would meet the row the other
                 // request committed is rejected instead of being answered from its current state
                 $this->assertTrue($snapshotIsolation, 'only a server that enforces innodb_snapshot_isolation rejects the save this way');
+                $this->assertSnapshotConflict($e);
             }
         } finally {
             if ($db->isTransactionActive()) {

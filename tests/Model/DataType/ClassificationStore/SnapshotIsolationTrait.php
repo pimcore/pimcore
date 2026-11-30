@@ -41,12 +41,25 @@ trait SnapshotIsolationTrait
     {
         try {
             $operation();
-        } catch (DeadlockException) {
-            $this->addToAssertionCount(1);
+        } catch (DeadlockException $e) {
+            $this->assertSnapshotConflict($e);
 
             return;
         }
 
         $this->fail('The operation was expected to be rejected by innodb_snapshot_isolation.');
+    }
+
+    /**
+     * A DeadlockException also stands for an ordinary deadlock or lock conflict, which is no proof of the behaviour
+     * these tests are about: the driver error has to be MariaDB's 1020, "Record has changed since last read".
+     */
+    private function assertSnapshotConflict(DeadlockException $exception): void
+    {
+        $this->assertSame(
+            1020,
+            $exception->getCode(),
+            'a DeadlockException other than error 1020 is not a snapshot conflict: ' . $exception->getMessage()
+        );
     }
 }
