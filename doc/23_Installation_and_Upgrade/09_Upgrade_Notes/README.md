@@ -20,13 +20,16 @@ behind it (metadata lock). On large tables, pause the Copilot scheduler cron
 (`copilot:automation-action:scheduled-actions`) while the migration runs.
 
 Code that is deployed before the migration has run keeps working: the lookup falls back to the previous, slower
-query. Job runs created before the migration are filled by it; job names longer than 255 characters are not stored
-and are always found through the slower query.
+query on the serialized job. Job runs created before the migration are filled by it; job names longer than 255
+characters are not stored and are always found through the slower query. The same applies to job runs written by code
+that was not yet updated while the migration ran.
 
-Behavior change: the lookup now matches the job's own name exactly and byte for byte. It no longer matches step
-names or the wildcards `%` and `_`, names that differ in case, accents or trailing spaces are different names, and
-names containing characters that are escaped in the stored job (for example `Feed/Sync` or `Äpfel`) are now found.
-Calling code that relied on a pattern or step name match gets different results.
+Behavior change: the lookup now matches the job's own name only. It no longer matches step names or the wildcards
+`%` and `_`, and names containing characters that are escaped in the stored job (for example `Feed/Sync` or `Äpfel`)
+are now found. For job runs with a stored `jobName`, the comparison is byte for byte, so names that differ in case,
+accents or trailing spaces are different names. Before the migration, and for job runs without a stored name, the lookup
+matches the serialized job with the table collation, which ignores case, accents and trailing spaces. Calling code
+that relied on a pattern or step name match gets different results.
 
 ### [Generic Execution Engine] Opt-in cleanup of old job runs
 

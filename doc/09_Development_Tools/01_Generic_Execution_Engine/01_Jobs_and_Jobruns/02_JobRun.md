@@ -44,14 +44,16 @@ not change during the life of a run.
 $jobRun = $this->jobRunRepository->getLastJobRunByName('my_job_name');
 ```
 
-The method matches the job's own name exactly and byte for byte. Step names are not searched, `%` and `_` are
-ordinary characters, and case, accents and trailing spaces make names distinct. Names with characters that are
-escaped in the stored job, such as `Feed/Sync` or `Äpfel`, are found.
+The method matches the job's own name only: step names are not searched and `%` and `_` are ordinary characters. For
+job runs with a stored `jobName`, the comparison is byte for byte, so case, accents and trailing spaces make names
+distinct. Names with characters that are escaped in the stored job, such as `Feed/Sync` or `Äpfel`, are found.
 
 The lookup is indexed through the `jobName` column that the migration
 `Pimcore\Bundle\GenericExecutionEngineBundle\Migrations\Version20261201000000` adds. Before the migration has run,
-the lookup still returns the same result but is slower on large tables. Job names longer than 255 characters are not
-stored in the column and are found through that slower path.
+and for job runs without a stored name (names longer than 255 characters, or rows written by code that was not yet
+updated), the lookup falls back to matching the serialized job. That is slower on large tables and compares with the
+table collation, which ignores case, accents and trailing spaces, so a run whose name differs only in these can be
+found.
 
 ## Accessing JobStep in Handler
 
