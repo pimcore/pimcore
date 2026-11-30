@@ -162,6 +162,55 @@
 - [Security] Sandboxed renders can now be nested: when a sandboxed render (Dynamic Text layout, email subject or body) runs inside another one, the Twig sandbox stays enabled until the outermost render has finished. Before, the inner render disabled the sandbox for the rest of the outer template.
 - [Security] `Pimcore\Model\DataObject\ClassDefinition\Layout` is now on the default `hard_blocked_method_patterns` of the Twig sandbox: sandboxed templates can no longer call methods starting with `set`, `enrich`, `render`, `add`, `remove`, `clear`, `delete`, `save`, `dump`, `update`, `create`, `trigger`, `rename`, `generate`, `rewrite`, `enable`, `disable`, `batch`, `import`, `lock`, `restore` or `flush` on layout elements (e.g. `layout.setHtml()` or `layout.enrichLayoutDefinition()` in a Dynamic Text template). Read-only getters such as `layout.getName()` keep working. Code that builds `Pimcore\Twig\Sandbox\SecurityPolicy` with an explicit `hardBlockedMethodPatterns` list should add this entry. See [Twig Sandbox Object & Function Access](../09_Development_Tools/03_Security_and_Authentication/07_Twig_Sandbox_Object_Access.md#content-model-mutation-methods).
 
+### [Generic Execution Engine]
+
+- **Faster and exact last job run lookup, new migration.** `JobRunRepositoryInterface::getLastJobRunByName()` read every job run with a pattern match on the serialized job,
+  which became slow on tables with several hundred thousand job runs. It now uses a new column
+  `generic_execution_engine_job_run.jobName` and an index on it. The column is not mapped in Doctrine; the new getter
+  `JobRun::getJobName()` returns the name of the job.
+
+  Migration `Pimcore\Bundle\GenericExecutionEngineBundle\Migrations\Version20261201000000` adds the column, fills it
+  for existing job runs and adds the indexes `idx_gee_jobrun_jobname_moddate` and `idx_gee_jobrun_moddate`. Adding the
+  column is instant, the indexes are created online and the fill runs in batches of 10 000 job runs. Measured on
+  MariaDB 10.11, it takes about two minutes per 500 000 job runs. Fresh installations get the column and the indexes
+  from the installer.
+
+  Any DDL on this table waits for the lookups that are running and holds back writes of the Generic Execution Engine
+  behind it (metadata lock). On large tables, pause the Copilot scheduler cron
+  (`copilot:automation-action:scheduled-actions`) while the migration runs.
+
+  Code that is deployed before the migration has run keeps working: the lookup falls back to the previous, slower
+  query on the serialized job. Job runs created before the migration are filled by it; job names longer than 255
+  characters are not stored and are always found through the slower query. The same applies to job runs written by code
+  that was not yet updated while the migration ran.
+
+  Behavior change: the lookup now matches the job's own name only. It no longer matches step names or the wildcards
+  `%` and `_`, and names containing characters that are escaped in the stored job (for example `Feed/Sync` or `Äpfel`)
+  are now found. For job runs with a stored `jobName`, the comparison is byte for byte, so names that differ in case,
+  accents or trailing spaces are different names. Before the migration, and for job runs without a stored name, the lookup
+  matches the serialized job with the table collation, which ignores case, accents and trailing spaces. Calling code
+  that relied on a pattern or step name match gets different results.
+
+- **Opt-in cleanup of old job runs.** Job runs can now be deleted automatically. The cleanup is off by default and changes nothing until you enable it:
+
+  ```yaml
+  pimcore_generic_execution_engine:
+      cleanup:
+          enabled: true
+          older_than_days: 90   # integer >= 0 or null, 0 or null = no limit
+          max_entries: 100000   # integer >= 0 or null, 0 or null = no limit
+  ```
+
+  It runs as the maintenance task `generic_execution_engine_cleanup` (manually:
+  `bin/console pimcore:maintenance -j generic_execution_engine_cleanup`) and deletes only job runs in a final state
+  (`finished`, `finished_with_errors`, `failed`, `cancelled`). The newest job run of every job name is always kept, as
+  are job runs without a stored job name. Deleting a job run also deletes its error log entries and Studio's hidden
+  job markers. The cleanup needs the migration above and skips until it has run.
+
+  The task holds a lock (stored in the database by default), so overlapping maintenance runs, also on several hosts, do
+  not run the cleanup twice at the same time. See the
+  [configuration](../09_Development_Tools/01_Generic_Execution_Engine/02_Configuration.md) for details.
+
 ## Pimcore 2026.3.7
 
 ### [Documents]
