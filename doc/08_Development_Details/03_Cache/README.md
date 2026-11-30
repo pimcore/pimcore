@@ -55,12 +55,26 @@ is enabled as well.
 # select an appropriate value for your data
 maxmemory 768mb
                    
-# IMPORTANT! Other policies will cause random inconsistencies of your data!
-maxmemory-policy volatile-lru   
+# Use volatile-lru (or noeviction), other policies are rejected, see below
+maxmemory-policy volatile-lru
 save ""
 ```
 
 > With the default settings, the minimum supported Redis version is 3.0.
+
+#### Why `maxmemory-policy` matters
+
+Pimcore's cache pool uses Symfony's `RedisTagAwareAdapter`. It stores cache items **with** an expiry
+and the tag sets (which items belong to which tag) **without** one. When an element is saved, Pimcore
+uses the tag sets to invalidate the related items.
+
+`volatile-*` policies only evict keys with an expiry, so the tag sets survive. `allkeys-*` policies could
+evict them, and the cache would then serve stale data. The adapter therefore only supports `volatile-*`
+and `noeviction`. With any other policy (e.g. `allkeys-lru`) writes to the cache are refused
+(`Redis maxmemory-policy setting "…" is not supported by RedisTagAwareAdapter`): new entries are not
+written, while entries already in Redis may still be read until they expire.
+
+If Redis runs full, increase `maxmemory` and monitor `evicted_keys`.
 
 ### Object cache write behavior
 
