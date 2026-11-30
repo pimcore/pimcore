@@ -44,6 +44,9 @@ services:
         arguments:
             $pimcoreEntityManager: "@doctrine.orm.default_entity_manager"
 
+    Pimcore\Bundle\GenericExecutionEngineBundle\Repository\JobNameColumnCheckerInterface:
+        class: Pimcore\Bundle\GenericExecutionEngineBundle\Repository\JobNameColumnChecker
+
     Pimcore\Bundle\GenericExecutionEngineBundle\Repository\JobRunErrorLogRepositoryInterface:
         class: Pimcore\Bundle\GenericExecutionEngineBundle\Repository\JobRunErrorLogRepository
         arguments:
