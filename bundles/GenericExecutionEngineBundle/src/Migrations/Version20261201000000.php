@@ -64,7 +64,7 @@ final class Version20261201000000 extends BundleAwareMigration
         if (!$columnExists) {
             $this->addSql(
                 'ALTER TABLE ' . TableConstants::JOB_RUN_TABLE
-                . ' ADD COLUMN ' . self::COLUMN . ' VARCHAR(255) NULL DEFAULT NULL'
+                . ' ADD COLUMN ' . self::COLUMN . ' VARBINARY(1020) NULL DEFAULT NULL'
             );
         }
 

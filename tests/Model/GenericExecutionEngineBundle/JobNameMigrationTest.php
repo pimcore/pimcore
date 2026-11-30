@@ -15,6 +15,7 @@ namespace Pimcore\Tests\Model\GenericExecutionEngineBundle;
 
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Schema\Schema;
+use Doctrine\DBAL\Types\BinaryType;
 use Doctrine\Migrations\AbstractMigration;
 use Pimcore\Bundle\GenericExecutionEngineBundle\Installer;
 use Pimcore\Bundle\GenericExecutionEngineBundle\Migrations\Version20261201000000;
@@ -64,7 +65,7 @@ class JobNameMigrationTest extends ModelTestCase
         if (!$this->columnExists()) {
             $this->db->executeStatement(
                 'ALTER TABLE ' . TableConstants::JOB_RUN_TABLE
-                . ' ADD COLUMN ' . self::COLUMN . ' VARCHAR(255) NULL DEFAULT NULL'
+                . ' ADD COLUMN ' . self::COLUMN . ' VARBINARY(1020) NULL DEFAULT NULL'
             );
         }
         if (!$this->indexExists(self::INDEX_JOBNAME_MODDATE)) {
@@ -94,7 +95,13 @@ class JobNameMigrationTest extends ModelTestCase
         $table = $schema->getTable(TableConstants::JOB_RUN_TABLE);
         $this->assertTrue($table->hasColumn(self::COLUMN));
         $this->assertTrue($table->getColumn(self::COLUMN)->getNotnull() === false);
-        $this->assertSame(255, $table->getColumn(self::COLUMN)->getLength());
+        $this->assertInstanceOf(BinaryType::class, $table->getColumn(self::COLUMN)->getType());
+        $this->assertSame(1020, $table->getColumn(self::COLUMN)->getLength());
+        $this->assertFalse($table->getColumn(self::COLUMN)->getFixed());
+        $this->assertStringContainsString(
+            'jobName VARBINARY(1020) DEFAULT NULL',
+            implode(';', $this->db->getDatabasePlatform()->getCreateTableSQL($table))
+        );
         $this->assertTrue($table->hasIndex(self::INDEX_JOBNAME_MODDATE));
         $this->assertSame(
             ['jobName', 'modificationDate'],
@@ -117,6 +124,7 @@ class JobNameMigrationTest extends ModelTestCase
         $this->assertTrue($this->columnExists());
         $this->assertTrue($this->indexExists(self::INDEX_JOBNAME_MODDATE));
         $this->assertTrue($this->indexExists(self::INDEX_MODDATE));
+        $this->assertSame('varbinary(1020)', $this->columnType());
         $this->assertSame('A', $this->jobName($plainId));
         $this->assertSame('Feed/Sync', $this->jobName($slashId));
         $this->assertSame('Outer Ä Job', $this->jobName($collisionId));
@@ -236,6 +244,15 @@ class JobNameMigrationTest extends ModelTestCase
                 'ALTER TABLE ' . TableConstants::JOB_RUN_TABLE . ' DROP COLUMN ' . self::COLUMN
             );
         }
+    }
+
+    private function columnType(): string
+    {
+        return strtolower((string) $this->db->fetchOne(
+            'SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()'
+            . ' AND TABLE_NAME = :table AND COLUMN_NAME = :column',
+            ['table' => TableConstants::JOB_RUN_TABLE, 'column' => self::COLUMN]
+        ));
     }
 
     private function columnExists(): bool

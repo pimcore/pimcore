@@ -90,6 +90,23 @@ class JobRunLookupTest extends ModelTestCase
         $this->assertSame($umlaut, $this->lookupId('Äpfel_Import'));
     }
 
+    public function testAccentAndCaseVariantsAreDistinct(): void
+    {
+        $own = $this->createRun('Äpfel_Import', 100);
+        $this->createRun('Apfel_Import', 200);
+        $this->createRun('apfel_import', 300);
+
+        $this->assertSame($own, $this->lookupId('Äpfel_Import'));
+    }
+
+    public function testTrailingSpaceIsDistinct(): void
+    {
+        $own = $this->createRun('Export', 100);
+        $this->createRun('Export ', 200);
+
+        $this->assertSame($own, $this->lookupId('Export'));
+    }
+
     public function testNullRowNewerThanNamedRowWins(): void
     {
         $this->createRun('X', 100);
@@ -208,7 +225,7 @@ class JobRunLookupTest extends ModelTestCase
         if (!$this->columnExists()) {
             $this->db->executeStatement(
                 'ALTER TABLE ' . TableConstants::JOB_RUN_TABLE
-                . ' ADD COLUMN ' . self::COLUMN . ' VARCHAR(255) NULL DEFAULT NULL'
+                . ' ADD COLUMN ' . self::COLUMN . ' VARBINARY(1020) NULL DEFAULT NULL'
             );
         }
         if (!$this->indexExists(self::INDEX_JOBNAME_MODDATE)) {

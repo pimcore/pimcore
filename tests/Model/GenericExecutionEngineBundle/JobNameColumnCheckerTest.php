@@ -94,7 +94,7 @@ class JobNameColumnCheckerTest extends ModelTestCase
         if (!$this->columnExists()) {
             $this->db->executeStatement(
                 'ALTER TABLE ' . TableConstants::JOB_RUN_TABLE
-                . ' ADD COLUMN ' . self::COLUMN . ' VARCHAR(255) NULL DEFAULT NULL'
+                . ' ADD COLUMN ' . self::COLUMN . ' VARBINARY(1020) NULL DEFAULT NULL'
             );
         }
     }
