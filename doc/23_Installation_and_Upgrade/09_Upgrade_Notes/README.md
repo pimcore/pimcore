@@ -12,8 +12,8 @@ which became slow on tables with several hundred thousand job runs. It now uses 
 Migration `Pimcore\Bundle\GenericExecutionEngineBundle\Migrations\Version20261201000000` adds the column, fills it
 for existing job runs and adds the indexes `idx_gee_jobrun_jobname_moddate` and `idx_gee_jobrun_moddate`. Adding the
 column is instant, the indexes are created online and the fill runs in batches of 10 000 job runs. Measured on
-MariaDB, it takes about one minute per 500 000 job runs. Fresh installations get the column and the indexes from the
-installer.
+MariaDB 10.11, it takes about two minutes per 500 000 job runs. Fresh installations get the column and the indexes
+from the installer.
 
 Any DDL on this table waits for the lookups that are running and holds back writes of the Generic Execution Engine
 behind it (metadata lock). On large tables, pause the Copilot scheduler cron

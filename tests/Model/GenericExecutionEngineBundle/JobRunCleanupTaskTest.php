@@ -14,7 +14,6 @@ declare(strict_types=1);
 namespace Pimcore\Tests\Model\GenericExecutionEngineBundle;
 
 use Doctrine\DBAL\Connection;
-use Pimcore;
 use Pimcore\Bundle\GenericExecutionEngineBundle\Maintenance\JobRunCleanupTask;
 use Pimcore\Bundle\GenericExecutionEngineBundle\Repository\JobNameColumnChecker;
 use Pimcore\Bundle\GenericExecutionEngineBundle\Repository\JobNameColumnCheckerInterface;

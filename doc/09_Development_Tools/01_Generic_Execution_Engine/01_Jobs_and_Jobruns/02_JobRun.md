@@ -55,6 +55,9 @@ updated), the lookup falls back to matching the serialized job. That is slower o
 table collation, which ignores case, accents and trailing spaces, so a run whose name differs only in these can be
 found.
 
+The `jobName` column and its indexes are not part of the Doctrine mapping. `doctrine:schema:update` would drop them,
+and the lookup would then fall back to the slower query on the serialized job.
+
 ## Accessing JobStep in Handler
 
 Access the `JobStep` object in a handler via the job run's step list.

@@ -79,7 +79,9 @@ final class JobRunCleanupTask implements TaskInterface
 
         // maintenance tasks are not serialized, a run slower than the schedule overlaps the next one
         if (!$this->lock->acquire()) {
-            $this->genericExecutionEngineLogger->info('Skipping the job run cleanup, a previous run is still active');
+            $this->genericExecutionEngineLogger->info(
+                'Skipping the job run cleanup, a previous run is still active'
+            );
 
             return;
         }
@@ -98,46 +100,68 @@ final class JobRunCleanupTask implements TaskInterface
 
     private function deleteOlderThan(int $days): void
     {
-        $cutoff = time() - $days * 86400;
-        $total = 0;
-        $lastId = 0;
-
-        // keyset pagination: old rows that can never be deleted (newest of their name, not final, no name)
-        // are passed once instead of being read again by every batch
-        do {
-            $rows = $this->selectBatch(
-                'AND modificationDate < :cutoff AND id > :lastId ORDER BY id',
-                ['cutoff' => $cutoff, 'lastId' => $lastId]
-            );
-            $total += $this->deleteIds($this->withoutNewestRuns($rows));
-            $this->lock->refresh();
-            $lastId = $rows === [] ? $lastId : (int) $rows[array_key_last($rows)]['id'];
-        } while ($rows !== []);
-
-        $this->genericExecutionEngineLogger->info(
-            sprintf('Job run cleanup deleted %d runs older than %d days', $total, $days)
+        $total = $this->deleteOldestFirst(
+            'AND modificationDate < :cutoff',
+            ['cutoff' => time() - $days * 86400],
+            null
         );
+
+        if ($total > 0) {
+            $this->genericExecutionEngineLogger->info(
+                sprintf('Job run cleanup deleted %d runs older than %d days', $total, $days)
+            );
+        }
     }
 
     private function deleteExceeding(int $maxEntries): void
     {
-        $excess = (int) $this->db->fetchOne('SELECT COUNT(*) FROM ' . TableConstants::JOB_RUN_TABLE) - $maxEntries;
+        $count = (int) $this->db->fetchOne('SELECT COUNT(*) FROM ' . TableConstants::JOB_RUN_TABLE);
+        $excess = $count - $maxEntries;
+        if ($excess <= 0) {
+            return;
+        }
+
+        $total = $this->deleteOldestFirst('', [], $excess);
+
+        if ($total > 0) {
+            $this->genericExecutionEngineLogger->info(
+                sprintf('Job run cleanup deleted %d runs exceeding the limit of %d', $total, $maxEntries)
+            );
+        }
+    }
+
+    /**
+     * Walks the deletable runs oldest first and deletes them, at most $maxDeletions of them (null: all).
+     *
+     * Keyset pagination on (modificationDate, id): rows that can never be deleted (the newest of their name)
+     * are passed once instead of being read again by every batch, and each batch can seek the modificationDate index.
+     * The walk starts below any real value and continues after the last selected row of each batch.
+     *
+     * @param string $condition additional conditions, never user input
+     * @param array<string, int> $params
+     */
+    private function deleteOldestFirst(string $condition, array $params, ?int $maxDeletions): int
+    {
         $total = 0;
         $lastModified = -1;
         $lastId = 0;
 
-        while ($total < $excess) {
+        while ($maxDeletions === null || $total < $maxDeletions) {
             $rows = $this->selectBatch(
-                'AND (modificationDate > :lastModified OR (modificationDate = :lastModified AND id > :lastId))'
+                $condition
+                . ' AND (modificationDate > :lastModified OR (modificationDate = :lastModified AND id > :lastId))'
                 . ' ORDER BY modificationDate, id',
-                ['lastModified' => $lastModified, 'lastId' => $lastId]
+                $params + ['lastModified' => $lastModified, 'lastId' => $lastId]
             );
             if ($rows === []) {
                 break;
             }
 
-            // the rows are ordered oldest first, so cutting the list keeps deleting the oldest ones
-            $ids = array_slice($this->withoutNewestRuns($rows), 0, $excess - $total);
+            $ids = $this->withoutNewestRuns($rows);
+            if ($maxDeletions !== null) {
+                // the rows are ordered oldest first, so cutting the list keeps deleting the oldest ones
+                $ids = array_slice($ids, 0, $maxDeletions - $total);
+            }
             $total += $this->deleteIds($ids);
             $this->lock->refresh();
 
@@ -146,9 +170,7 @@ final class JobRunCleanupTask implements TaskInterface
             $lastId = (int) $last['id'];
         }
 
-        $this->genericExecutionEngineLogger->info(
-            sprintf('Job run cleanup deleted %d runs exceeding the limit of %d', $total, $maxEntries)
-        );
+        return $total;
     }
 
     /**

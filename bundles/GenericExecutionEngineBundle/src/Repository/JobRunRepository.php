@@ -33,6 +33,13 @@ use Psr\Log\LoggerInterface;
 
 final readonly class JobRunRepository implements JobRunRepositoryInterface
 {
+    /**
+     * Not the backslash, MySQL's default: the JSON-encoded name is full of backslashes (\/, \u00c4) that would
+     * all need escaping, and a backslash in the ESCAPE clause depends on the NO_BACKSLASH_ESCAPES SQL mode.
+     * "!" means the same in every mode.
+     */
+    private const LIKE_ESCAPE = '!';
+
     private JobNameColumnCheckerInterface $jobNameColumnChecker;
 
     public function __construct(
@@ -223,6 +230,8 @@ final readonly class JobRunRepository implements JobRunRepositoryInterface
     {
         // a name that is not valid UTF-8 encodes to false and matches nothing
         $pattern = '{"name":' . $this->escapeLike((string) json_encode($name)) . ',%';
+        // the runs without a jobName are read first: while the backfill moves rows from NULL to named, a run
+        // missed here has been named already and is found by the query below, so it never drops out of sight
         $latest = $this->findLatestBySerializedJob($pattern);
 
         if ($this->jobNameColumnChecker->exists()) {
@@ -233,7 +242,7 @@ final readonly class JobRunRepository implements JobRunRepositoryInterface
             );
 
             // runs created before the column existed (or with a name too long for it) have no jobName
-            $latest = $this->newerOf($named ?: null, $latest);
+            $latest = $this->newerOf($named === false ? null : $named, $latest);
         }
 
         if ($latest === null) {
@@ -292,11 +301,12 @@ final readonly class JobRunRepository implements JobRunRepositoryInterface
 
         $row = $this->db->fetchAssociative(
             'SELECT id, modificationDate FROM ' . TableConstants::JOB_RUN_TABLE
-            . ' WHERE ' . $where . 'serializedJob LIKE :pattern ORDER BY modificationDate DESC, id DESC LIMIT 1',
+            . ' WHERE ' . $where . 'serializedJob LIKE :pattern ESCAPE ' . $this->db->quote(self::LIKE_ESCAPE)
+            . ' ORDER BY modificationDate DESC, id DESC LIMIT 1',
             ['pattern' => $pattern]
         );
 
-        return $row ?: null;
+        return $row === false ? null : $row;
     }
 
     /**
@@ -319,6 +329,8 @@ final readonly class JobRunRepository implements JobRunRepositoryInterface
 
     private function escapeLike(string $value): string
     {
-        return str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $value);
+        $escape = self::LIKE_ESCAPE;
+
+        return str_replace([$escape, '%', '_'], [$escape . $escape, $escape . '%', $escape . '_'], $value);
     }
 }

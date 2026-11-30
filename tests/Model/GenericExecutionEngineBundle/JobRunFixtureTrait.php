@@ -19,6 +19,7 @@ use Pimcore\Bundle\GenericExecutionEngineBundle\Model\Job;
 use Pimcore\Bundle\GenericExecutionEngineBundle\Model\JobStep;
 use Pimcore\Bundle\GenericExecutionEngineBundle\Repository\JobRunRepositoryInterface;
 use Pimcore\Bundle\GenericExecutionEngineBundle\Utils\Constants\TableConstants;
+use Pimcore\Db;
 
 /**
  * Creates job runs through the repository and tracks them, so a test can remove exactly what it created.
@@ -65,13 +66,15 @@ trait JobRunFixtureTrait
     private function getFixtureRepository(): JobRunRepositoryInterface
     {
         $container = Pimcore::getContainer();
-        $container = $container->has('test.service_container') ? $container->get('test.service_container') : $container;
+        if ($container->has('test.service_container')) {
+            $container = $container->get('test.service_container');
+        }
 
         return $container->get(JobRunRepositoryInterface::class);
     }
 
     private function getFixtureConnection(): Connection
     {
-        return Pimcore\Db::get();
+        return Db::get();
     }
 }

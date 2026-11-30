@@ -37,7 +37,9 @@ class ConfigurationTest extends TestCase
 
     public function testCleanupAcceptsLimits(): void
     {
-        $config = $this->process(['cleanup' => ['enabled' => true, 'older_than_days' => 30, 'max_entries' => 5000]]);
+        $config = $this->process(
+            ['cleanup' => ['enabled' => true, 'older_than_days' => 30, 'max_entries' => 5000]]
+        );
 
         $this->assertSame(
             ['enabled' => true, 'older_than_days' => 30, 'max_entries' => 5000],

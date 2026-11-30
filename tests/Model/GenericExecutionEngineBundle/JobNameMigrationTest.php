@@ -118,6 +118,9 @@ class JobNameMigrationTest extends ModelTestCase
         $slashId = $this->insertRun($this->serializedJob('Feed/Sync'));
         // the step carries a name as well, the job's own name must win
         $collisionId = $this->insertRun($this->serializedJob('Outer Ä Job', 'Inner step'));
+        $umlautJob = $this->serializedJob('Äpfel_Import');
+        $this->assertStringContainsString('"name":"\\u00c4pfel_Import"', $umlautJob);
+        $umlautId = $this->insertRun($umlautJob);
 
         $this->runMigration('up');
 
@@ -128,6 +131,7 @@ class JobNameMigrationTest extends ModelTestCase
         $this->assertSame('A', $this->jobName($plainId));
         $this->assertSame('Feed/Sync', $this->jobName($slashId));
         $this->assertSame('Outer Ä Job', $this->jobName($collisionId));
+        $this->assertSame('Äpfel_Import', $this->jobName($umlautId));
     }
 
     public function testBackfillLeavesLongAndInvalidNamesNull(): void
@@ -199,11 +203,24 @@ class JobNameMigrationTest extends ModelTestCase
         }
     }
 
+    /**
+     * Encoded like the serializer stores a job: "/" becomes "\/" and non-ASCII characters become \uXXXX.
+     */
     private function serializedJob(string $name, string $stepName = 'Probe step'): string
     {
-        return '{"name":"' . str_replace('/', '\/', $name) . '","steps":[{"name":"' . $stepName
-            . '","messageFQCN":"X","config":[],"condition":"","selectionProcessingMode":"for_each",'
-            . '"state":"not_started"}],"selectedElements":[],"environmentData":[]}';
+        return (string) json_encode([
+            'name' => $name,
+            'steps' => [[
+                'name' => $stepName,
+                'messageFQCN' => 'X',
+                'config' => [],
+                'condition' => '',
+                'selectionProcessingMode' => 'for_each',
+                'state' => 'not_started',
+            ]],
+            'selectedElements' => [],
+            'environmentData' => [],
+        ]);
     }
 
     private function insertRun(?string $serializedJob): int

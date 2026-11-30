@@ -123,7 +123,8 @@ final class Version20261201000000 extends BundleAwareMigration
             return;
         }
 
-        // CASE evaluates lazily, SQL does not guarantee AND short-circuiting and MySQL 8 raises on JSON_EXTRACT of invalid JSON
+        // CASE evaluates lazily, SQL does not guarantee AND short-circuiting
+        // and MySQL 8 raises on JSON_EXTRACT of invalid JSON
         $name = "CASE WHEN JSON_VALID(serializedJob) THEN JSON_UNQUOTE(JSON_EXTRACT(serializedJob, '$.name')) END";
         $update = 'UPDATE ' . TableConstants::JOB_RUN_TABLE
             . ' SET ' . self::COLUMN . ' = ' . $name

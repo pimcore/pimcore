@@ -90,6 +90,29 @@ class JobRunLookupTest extends ModelTestCase
         $this->assertSame($umlaut, $this->lookupId('Äpfel_Import'));
     }
 
+    public function testEscapedNamesWithoutJobNameAreFoundThroughTheFallback(): void
+    {
+        $slash = $this->createRun('Feed/Sync', 100);
+        $umlaut = $this->createRun('Äpfel_Import', 100);
+        $this->clearJobName($slash);
+        $this->clearJobName($umlaut);
+
+        $this->assertSame($slash, $this->lookupId('Feed/Sync'));
+        $this->assertSame($umlaut, $this->lookupId('Äpfel_Import'));
+    }
+
+    public function testEscapedNamesAreFoundWithoutColumn(): void
+    {
+        $slash = $this->createRun('Feed/Sync', 100);
+        $umlaut = $this->createRun('Äpfel_Import', 100);
+        $this->dropIndexesAndColumn();
+
+        $repository = $this->createRepository(new JobNameColumnChecker($this->db));
+
+        $this->assertSame($slash, $repository->getLastJobRunByName('Feed/Sync')?->getId());
+        $this->assertSame($umlaut, $repository->getLastJobRunByName('Äpfel_Import')?->getId());
+    }
+
     public function testAccentAndCaseVariantsAreDistinct(): void
     {
         $own = $this->createRun('Äpfel_Import', 100);
@@ -183,6 +206,17 @@ class JobRunLookupTest extends ModelTestCase
         $id = $this->createRun('Äpfel_Import', 100);
 
         $this->assertSame('Äpfel_Import', $this->storedJobName($id));
+    }
+
+    /**
+     * Leaves the run as one created before the column existed; its serializedJob is what the serializer stored.
+     */
+    private function clearJobName(int $id): void
+    {
+        $this->db->executeStatement(
+            'UPDATE ' . TableConstants::JOB_RUN_TABLE . ' SET jobName = NULL WHERE id = :id',
+            ['id' => $id]
+        );
     }
 
     private function lookupId(string $name): ?int

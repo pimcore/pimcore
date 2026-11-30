@@ -41,7 +41,10 @@ class Configuration implements ConfigurationInterface
                         ->defaultFalse()
                     ->end()
                     ->scalarNode('older_than_days')
-                        ->info('Deletes finished runs older than this many days. Null or 0 means no age limit.')
+                        ->info(
+                            'Deletes runs in a final state (finished, finished with errors, failed, cancelled)'
+                            . ' older than this many days. Null or 0 means no age limit.'
+                        )
                         ->defaultNull()
                         ->validate()
                             ->ifTrue(self::isInvalidLimit(...))
@@ -49,7 +52,7 @@ class Configuration implements ConfigurationInterface
                         ->end()
                     ->end()
                     ->scalarNode('max_entries')
-                        ->info('Deletes the oldest finished runs while there are more runs than this.'
+                        ->info('Deletes the oldest runs in a final state while there are more runs than this.'
                             . ' Null or 0 means no count limit.')
                         ->defaultNull()
                         ->validate()

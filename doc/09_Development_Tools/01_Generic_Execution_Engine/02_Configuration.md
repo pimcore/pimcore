@@ -68,8 +68,9 @@ pimcore_generic_execution_engine:
 - `older_than_days` - Delete job runs that were last modified more than this many days ago. An integer of 0 or
   higher, or `null` (default). `0` and `null` mean no age limit.
 - `max_entries` - If the job run table still holds more runs after the age limit was applied, delete the oldest
-  deletable runs until it is back at this number. An integer of 0 or higher, or `null` (default). `0` and `null` mean
-  no limit.
+  deletable runs until it is back at this number or no deletable run is left. The table can stay above the limit,
+  because the newest run of every job name, runs not in a final state and runs without a stored job name are kept.
+  An integer of 0 or higher, or `null` (default). `0` and `null` mean no limit.
 
 The cleanup does nothing while `enabled` is `false` or while both limits are `null` or `0`.
 
