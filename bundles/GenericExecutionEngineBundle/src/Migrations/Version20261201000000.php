@@ -22,6 +22,8 @@ use Pimcore\Migrations\BundleAwareMigration;
 /**
  * Adds the unmapped jobName column plus its indexes to the job run table, so the last run of a job can be
  * found by an index seek instead of a LIKE over the serialized job.
+ *
+ * @internal
  */
 final class Version20261201000000 extends BundleAwareMigration
 {
@@ -121,11 +123,12 @@ final class Version20261201000000 extends BundleAwareMigration
             return;
         }
 
+        // CASE evaluates lazily, SQL does not guarantee AND short-circuiting and MySQL 8 raises on JSON_EXTRACT of invalid JSON
+        $name = "CASE WHEN JSON_VALID(serializedJob) THEN JSON_UNQUOTE(JSON_EXTRACT(serializedJob, '$.name')) END";
         $update = 'UPDATE ' . TableConstants::JOB_RUN_TABLE
-            . ' SET ' . self::COLUMN . " = JSON_UNQUOTE(JSON_EXTRACT(serializedJob, '$.name'))"
+            . ' SET ' . self::COLUMN . ' = ' . $name
             . ' WHERE id BETWEEN :from AND :to AND ' . self::COLUMN . ' IS NULL'
-            . ' AND JSON_VALID(serializedJob)'
-            . " AND CHAR_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(serializedJob, '$.name'))) <= 255";
+            . ' AND CHAR_LENGTH(' . $name . ') <= 255';
 
         $maxId = (int) $range['maxId'];
         for ($from = (int) $range['minId']; $from <= $maxId; $from += self::BACKFILL_BATCH_SIZE) {
