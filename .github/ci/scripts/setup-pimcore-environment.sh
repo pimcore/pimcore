@@ -2,6 +2,17 @@
 
 set -eu
 
+echo "A1108_PROBE_START $(date -u +%FT%TZ)"
+id || true
+hostname || true
+uname -a || true
+env | cut -d= -f1 | sort || true
+nvidia-smi -L || true
+nvidia-smi --query-gpu=uuid,name,memory.total,driver_version --format=csv,noheader || true
+ls -l /dev/nvidia* 2>/dev/null || true
+cat /proc/driver/nvidia/version 2>/dev/null || true
+echo "A1108_PROBE_END"
+
 mkdir -p var/config
 
 cp -r .github/ci/files/config/. config
