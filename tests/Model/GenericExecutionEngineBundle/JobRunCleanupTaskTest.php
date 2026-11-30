@@ -202,6 +202,30 @@ class JobRunCleanupTaskTest extends ModelTestCase
         $this->assertTrue($this->exists($higher));
     }
 
+    public function testAgePassReachesDeletableRunsBehindUndeletableOnes(): void
+    {
+        $running = $this->createRun('Page_A', $this->daysAgo(90), 'running');
+        $nameless = $this->createRun('Page_B', $this->daysAgo(90));
+        $this->db->executeStatement(
+            'UPDATE ' . TableConstants::JOB_RUN_TABLE . ' SET jobName = NULL WHERE id = :id',
+            ['id' => $nameless]
+        );
+        $deletable = [];
+        for ($i = 0; $i < 3; $i++) {
+            $deletable[] = $this->createRun('Page_C', $this->daysAgo(80 - $i));
+        }
+        $newest = $this->createRun('Page_C', $this->daysAgo(1));
+
+        $this->createTask(olderThanDays: 30)->execute();
+
+        $this->assertTrue($this->exists($running));
+        $this->assertTrue($this->exists($nameless));
+        $this->assertTrue($this->exists($newest));
+        foreach ($deletable as $id) {
+            $this->assertFalse($this->exists($id));
+        }
+    }
+
     public function testCascadesErrorLog(): void
     {
         $old = $this->createRun('Cascade_A', $this->daysAgo(40));

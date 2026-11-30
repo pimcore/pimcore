@@ -40,6 +40,28 @@ class ConfigurationTest extends TestCase
         );
     }
 
+    public function testCleanupAcceptsExplicitNullLimits(): void
+    {
+        $config = $this->process(['cleanup' => ['older_than_days' => null, 'max_entries' => null]]);
+
+        $this->assertNull($config['cleanup']['older_than_days']);
+        $this->assertNull($config['cleanup']['max_entries']);
+    }
+
+    public function testRejectsNegativeAndNonIntegerLimits(): void
+    {
+        foreach ([-1, '30', 1.5, true] as $invalid) {
+            foreach (['older_than_days', 'max_entries'] as $key) {
+                try {
+                    $this->process(['cleanup' => [$key => $invalid]]);
+                    $this->fail(sprintf('%s: %s should be rejected', $key, var_export($invalid, true)));
+                } catch (InvalidConfigurationException) {
+                    $this->addToAssertionCount(1);
+                }
+            }
+        }
+    }
+
     public function testRejectsZeroDays(): void
     {
         $this->expectException(InvalidConfigurationException::class);

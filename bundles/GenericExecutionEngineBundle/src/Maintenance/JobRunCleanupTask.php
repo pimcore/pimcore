@@ -93,16 +93,20 @@ final class JobRunCleanupTask implements TaskInterface
     {
         $cutoff = time() - $days * 86400;
         $total = 0;
+        $lastId = 0;
 
+        // keyset pagination: old rows that can never be deleted (newest of their name, not final, no name)
+        // are passed once instead of being evaluated again by every batch
         do {
             $ids = $this->selectCandidateIds(
-                'AND r.modificationDate < :cutoff ORDER BY r.id',
+                'AND r.modificationDate < :cutoff AND r.id > :lastId ORDER BY r.id',
                 self::BATCH_SIZE,
-                ['cutoff' => $cutoff],
-                ['cutoff' => ParameterType::INTEGER]
+                ['cutoff' => $cutoff, 'lastId' => $lastId],
+                ['cutoff' => ParameterType::INTEGER, 'lastId' => ParameterType::INTEGER]
             );
             $total += $this->deleteIds($ids);
             $this->lock->refresh();
+            $lastId = $ids === [] ? $lastId : max($ids);
         } while ($ids !== []);
 
         $this->genericExecutionEngineLogger->info(

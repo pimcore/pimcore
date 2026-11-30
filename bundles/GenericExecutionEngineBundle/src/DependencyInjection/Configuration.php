@@ -40,16 +40,22 @@ class Configuration implements ConfigurationInterface
                         ->info('Runs the cleanup with the maintenance task.')
                         ->defaultFalse()
                     ->end()
-                    ->integerNode('older_than_days')
+                    ->scalarNode('older_than_days')
                         ->info('Deletes finished runs older than this many days. Unset means no age limit.')
-                        ->min(1)
                         ->defaultNull()
+                        ->validate()
+                            ->ifTrue(self::isInvalidLimit(...))
+                            ->thenInvalid('older_than_days must be null or an integer of at least 1.')
+                        ->end()
                     ->end()
-                    ->integerNode('max_entries')
+                    ->scalarNode('max_entries')
                         ->info('Deletes the oldest finished runs while there are more runs than this.'
                             . ' Unset means no count limit.')
-                        ->min(1)
                         ->defaultNull()
+                        ->validate()
+                            ->ifTrue(self::isInvalidLimit(...))
+                            ->thenInvalid('max_entries must be null or an integer of at least 1.')
+                        ->end()
                     ->end()
                 ->end()
             ->end()
@@ -77,5 +83,10 @@ class Configuration implements ConfigurationInterface
             ->end();
 
         return $treeBuilder;
+    }
+
+    private static function isInvalidLimit(mixed $value): bool
+    {
+        return $value !== null && (!is_int($value) || $value < 1);
     }
 }
