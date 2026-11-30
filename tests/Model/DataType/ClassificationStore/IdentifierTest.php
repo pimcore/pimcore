@@ -15,6 +15,7 @@ namespace Pimcore\Tests\Model\DataType\ClassificationStore;
 
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\DriverManager;
+use Doctrine\DBAL\Exception\DeadlockException;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Pimcore\Bundle\CoreBundle\Migrations\Version20261028100000;
 use Pimcore\Db;
@@ -34,6 +35,7 @@ use Psr\Log\NullLogger;
 final class IdentifierTest extends ModelTestCase
 {
     use ClassificationStoreAutoIncrementTrait;
+    use SnapshotIsolationTrait;
 
     private const TABLE_STORES = 'classificationstore_stores';
 
@@ -410,6 +412,7 @@ final class IdentifierTest extends ModelTestCase
         $key->setEnabled(false);
 
         $otherConnection = $this->openSecondConnection();
+        $snapshotIsolation = $this->isSnapshotIsolationEnforced($db);
         $db->beginTransaction();
 
         try {
@@ -432,6 +435,10 @@ final class IdentifierTest extends ModelTestCase
                 $this->fail('An identifier assigned meanwhile must refuse the save');
             } catch (InvalidConfigException $e) {
                 $this->addToAssertionCount(1);
+            } catch (DeadlockException $e) {
+                // MariaDB >= 11.6.2 (innodb_snapshot_isolation): the read or write that would meet the row the other
+                // request committed is rejected instead of being answered from its current state
+                $this->assertTrue($snapshotIsolation, 'only a server that enforces innodb_snapshot_isolation rejects the save this way');
             }
         } finally {
             if ($db->isTransactionActive()) {
@@ -527,6 +534,7 @@ final class IdentifierTest extends ModelTestCase
         }
 
         $otherConnection = $this->openSecondConnection();
+        $snapshotIsolation = $this->isSnapshotIsolationEnforced($db);
         $db->beginTransaction();
 
         try {
@@ -545,6 +553,10 @@ final class IdentifierTest extends ModelTestCase
             } catch (InvalidConfigException $e) {
                 $this->assertSame('The identifier "contested" is already in use.', $e->getMessage());
                 $this->assertInstanceOf(UniqueConstraintViolationException::class, $e->getPrevious());
+            } catch (DeadlockException $e) {
+                // MariaDB >= 11.6.2 (innodb_snapshot_isolation): the read or write that would meet the row the other
+                // request committed is rejected instead of being answered from its current state
+                $this->assertTrue($snapshotIsolation, 'only a server that enforces innodb_snapshot_isolation rejects the save this way');
             }
         } finally {
             if ($db->isTransactionActive()) {
@@ -585,6 +597,7 @@ final class IdentifierTest extends ModelTestCase
         $config->setDescription('after');
 
         $otherConnection = $this->openSecondConnection();
+        $snapshotIsolation = $this->isSnapshotIsolationEnforced($db);
         $db->beginTransaction();
 
         try {
@@ -604,6 +617,10 @@ final class IdentifierTest extends ModelTestCase
             } catch (InvalidConfigException $e) {
                 $this->assertSame('The identifier "contested" is already in use.', $e->getMessage());
                 $this->assertInstanceOf(UniqueConstraintViolationException::class, $e->getPrevious());
+            } catch (DeadlockException $e) {
+                // MariaDB >= 11.6.2 (innodb_snapshot_isolation): the read or write that would meet the row the other
+                // request committed is rejected instead of being answered from its current state
+                $this->assertTrue($snapshotIsolation, 'only a server that enforces innodb_snapshot_isolation rejects the save this way');
             }
         } finally {
             if ($db->isTransactionActive()) {

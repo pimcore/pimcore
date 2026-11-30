@@ -43,6 +43,8 @@ use Psr\Log\NullLogger;
  */
 final class SubGroupTest extends AbstractClassificationStoreTest
 {
+    use SnapshotIsolationTrait;
+
     private const TABLE_SUBGROUPS = 'classificationstore_subgroups';
 
     private const TABLE_RELATIONS = 'classificationstore_relations';
@@ -769,6 +771,9 @@ final class SubGroupTest extends AbstractClassificationStoreTest
      * deletion runs in. Inside an enclosing transaction whose snapshot predates a committed tag, a plain
      * read would report the assignment as untagged, skip the clearing altogether, and still delete the
      * entry - leaving a tag that resolves to nothing, and a group whose cache was never invalidated.
+     *
+     * MariaDB >= 11.6.2 enables innodb_snapshot_isolation by default: there the locking read of the deletion is
+     * rejected instead (error 1020), and the rolled back transaction leaves the tag and the entry as they were.
      */
     public function testDeletionClearsATagCommittedAfterTheSnapshotOfItsTransaction(): void
     {
@@ -779,6 +784,7 @@ final class SubGroupTest extends AbstractClassificationStoreTest
 
         $db = Db::get();
         $otherConnection = $this->openSecondConnection();
+        $snapshotIsolation = $this->isSnapshotIsolationEnforced($db);
 
         $db->beginTransaction();
 
@@ -795,14 +801,32 @@ final class SubGroupTest extends AbstractClassificationStoreTest
             // committed, and still invisible from inside the snapshot - which is what a plain read would see
             $this->assertNull($this->fetchTag($group, $keyConfig));
 
-            $subGroup->delete();
+            if ($snapshotIsolation) {
+                $this->assertRejectedBySnapshotIsolation(static fn () => $subGroup->delete());
+            } else {
+                $subGroup->delete();
 
-            $db->commit();
+                $db->commit();
+            }
         } finally {
             if ($db->isTransactionActive()) {
                 $db->rollBack();
             }
             $otherConnection->close();
+        }
+
+        if ($snapshotIsolation) {
+            $this->assertSame(
+                $subGroup->getIdentifier(),
+                $this->fetchTag($group, $keyConfig),
+                'the rejected deletion left the tag the other transaction committed'
+            );
+            $this->assertSame(
+                1,
+                (int) $db->fetchOne('SELECT COUNT(*) FROM ' . self::TABLE_SUBGROUPS . ' WHERE id = ?', [$subGroup->getId()])
+            );
+
+            return;
         }
 
         $this->assertNull(
