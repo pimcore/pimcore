@@ -311,6 +311,9 @@ class Dao extends Model\Element\Dao
      * row lock is enough, the other saves of the asset hold it until they commit. But a plain read only sees what was
      * committed before the snapshot of the transaction was taken (with REPEATABLE READ: at its first plain read), so
      * this has to be the first read of the transaction to see the versions of the previous holder of the row lock.
+     * That is only certain for a transaction of its own: nested in a transaction of the caller (a savepoint), the
+     * snapshot may have been taken before, so the versions are read with a lock then, which sees the latest
+     * committed versions regardless of the snapshot.
      *
      * @internal
      */
@@ -322,7 +325,9 @@ class Dao extends Model\Element\Dao
 
         $this->db->fetchOne('SELECT id FROM assets WHERE id = ? FOR UPDATE', [$this->model->getId()]);
 
-        return (bool) $this->db->fetchOne("SELECT 1 FROM versions WHERE cid = ? AND ctype = 'asset' LIMIT 1", [$this->model->getId()]);
+        $lock = $this->db->getTransactionNestingLevel() > 1 ? ' FOR UPDATE' : '';
+
+        return (bool) $this->db->fetchOne("SELECT 1 FROM versions WHERE cid = ? AND ctype = 'asset' LIMIT 1" . $lock, [$this->model->getId()]);
     }
 
     public function getVersionCountForUpdate(): int

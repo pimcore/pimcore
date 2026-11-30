@@ -330,6 +330,44 @@ class SkipInitialVersionTest extends ModelTestCase
      * settings are only read from the database if they aren't loaded for the request yet, e.g. on the first save of a
      * process, so they are dropped before the save.
      */
+    /**
+     * Saved in a transaction of the caller, the check runs nested in it (a savepoint) and can't rely on taking the
+     * snapshot itself: a version committed after the caller's first read has to be seen all the same.
+     */
+    public function testCheckNestedInATransactionOfTheCallerSeesVersionsCommittedAfterItsSnapshot(): void
+    {
+        $asset = TestHelper::createImageAsset();
+
+        $connection = Db::get();
+        $otherConnection = $this->openSecondConnection();
+        $versionId = null;
+
+        $connection->beginTransaction();
+
+        try {
+            // the caller's plain read takes the snapshot of its transaction
+            $connection->fetchOne('SELECT id FROM assets WHERE id = ?', [$asset->getId()]);
+
+            // a concurrent first modification of the asset commits its version afterwards
+            $versionId = $this->insertVersionRow($otherConnection, $asset);
+
+            // nested, like retryableFunction() in a transaction of the caller
+            $connection->beginTransaction();
+
+            try {
+                $this->assertTrue($asset->getDao()->hasVersionsForUpdate());
+            } finally {
+                $connection->rollBack();
+            }
+        } finally {
+            $connection->rollBack();
+            if ($versionId !== null) {
+                $otherConnection->delete('versions', ['id' => $versionId]);
+            }
+            $otherConnection->close();
+        }
+    }
+
     public function testConcurrentFirstModificationOfTheSameAssetIsVersionedOnlyOnce(): void
     {
         $asset = TestHelper::createImageAsset();
