@@ -79,6 +79,17 @@ services:
         class: Pimcore\Bundle\GenericExecutionEngineBundle\Extractor\JobRunExtractor
 
     # ---------------------
+    # Maintenance
+    # ---------------------
+    Pimcore\Bundle\GenericExecutionEngineBundle\Maintenance\JobRunCleanupTask:
+        arguments:
+            $enabled: '%pimcore_generic_execution_engine.cleanup.enabled%'
+            $olderThanDays: '%pimcore_generic_execution_engine.cleanup.older_than_days%'
+            $maxEntries: '%pimcore_generic_execution_engine.cleanup.max_entries%'
+        tags:
+            - { name: pimcore.maintenance.task, type: generic_execution_engine_cleanup }
+
+    # ---------------------
     # Utils
     # ---------------------
     Pimcore\Bundle\GenericExecutionEngineBundle\Utils\LogParser: ~
