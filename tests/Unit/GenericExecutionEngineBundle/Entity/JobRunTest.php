@@ -16,6 +16,9 @@ namespace Pimcore\Tests\Unit\GenericExecutionEngineBundle\Entity;
 use Doctrine\ORM\Mapping\ClassMetadata;
 use Doctrine\ORM\Mapping\Driver\AttributeDriver;
 use Pimcore\Bundle\GenericExecutionEngineBundle\Entity\JobRun;
+use Pimcore\Bundle\GenericExecutionEngineBundle\Messenger\Messages\AbstractExecutionEngineMessage;
+use Pimcore\Bundle\GenericExecutionEngineBundle\Model\Job;
+use Pimcore\Bundle\GenericExecutionEngineBundle\Model\JobStep;
 use Pimcore\Tests\Support\Test\TestCase;
 
 class JobRunTest extends TestCase
@@ -37,5 +40,18 @@ class JobRunTest extends TestCase
     public function testContextIsNullByDefault(): void
     {
         $this->assertNull((new JobRun())->getContext());
+    }
+
+    public function testGetJobNameReturnsTheJobsName(): void
+    {
+        $jobRun = new JobRun();
+        $jobRun->setJob(new Job('Feed/Sync', [new JobStep('step', AbstractExecutionEngineMessage::class, '', [])]));
+
+        $this->assertSame('Feed/Sync', $jobRun->getJobName());
+    }
+
+    public function testGetJobNameIsNullWithoutJob(): void
+    {
+        $this->assertNull((new JobRun())->getJobName());
     }
 }

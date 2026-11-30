@@ -34,6 +34,16 @@ class PimcoreGenericExecutionEngineExtension extends Extension
         $loader = new YamlFileLoader($container, new FileLocator(__DIR__ . '/../../config'));
         $loader->load('services.yaml');
 
+        $container->setParameter('pimcore_generic_execution_engine.cleanup.enabled', $config['cleanup']['enabled']);
+        $container->setParameter(
+            'pimcore_generic_execution_engine.cleanup.older_than_days',
+            $config['cleanup']['older_than_days']
+        );
+        $container->setParameter(
+            'pimcore_generic_execution_engine.cleanup.max_entries',
+            $config['cleanup']['max_entries']
+        );
+
         $definition = $container->getDefinition(ExecutionContextInterface::class);
         $definition->setArgument('$contexts', $config['execution_context'] ?? []);
 
