@@ -68,6 +68,13 @@ services:
                 priority: 500
                 connection: 'default'
 
+    Pimcore\Bundle\GenericExecutionEngineBundle\EventSubscriber\JobRunJobNameWriter:
+        tags:
+            -
+                name: 'doctrine.event_listener'
+                event: 'postPersist'
+                connection: 'default'
+
     Pimcore\Bundle\GenericExecutionEngineBundle\Extractor\JobRunExtractorInterface:
         class: Pimcore\Bundle\GenericExecutionEngineBundle\Extractor\JobRunExtractor
 
