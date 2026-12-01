@@ -61,8 +61,81 @@ class TextTest extends ModelTestCase
             $this->testingDocument->getId()
         );
 
-        $this->assertSame($text, Text::wysiwygText($text));
-        $this->assertSame($text, Text::wysiwygTextKeepingLinks($text));
+        $this->assertSame(
+            sprintf('Link <a href="#" pimcore_id="%s" pimcore_type="document">The link</a>', $this->testingDocument->getId()),
+            Text::wysiwygText($text)
+        );
+        $keeping = Text::wysiwygTextKeepingLinks($text);
+        $this->assertStringContainsString('pimcore_id="' . $this->testingDocument->getId() . '"', $keeping);
+        $this->assertStringContainsString('http://example2.com/testing', $keeping);
+        $this->assertStringNotContainsString('/stored', $keeping);
+    }
+
+    public function testSingleQuotedHrefIsMaskedForUserWithoutViewPermission(): void
+    {
+        RuntimeCache::clear();
+        $this->setBackendUser($this->createBackendUser(false));
+
+        $text = sprintf(
+            "<a href='/stored' pimcore_id=\"%s\" pimcore_type=\"document\">The link</a>",
+            $this->testingDocument->getId()
+        );
+
+        $this->assertSame(
+            sprintf('<a href="#" pimcore_id="%s" pimcore_type="document">The link</a>', $this->testingDocument->getId()),
+            Text::maskReferencesNotViewableByCurrentUser($text)
+        );
+    }
+
+    public function testQuotedGreaterThanSignDoesNotEndTheTagWhenMasking(): void
+    {
+        RuntimeCache::clear();
+        $this->setBackendUser($this->createBackendUser(false));
+
+        $text = sprintf(
+            '<a pimcore_id="%s" pimcore_type="document" title="a>b" href="/stored">The link</a>',
+            $this->testingDocument->getId()
+        );
+
+        $result = (string) Text::maskReferencesNotViewableByCurrentUser($text);
+        $this->assertStringNotContainsString('/stored', $result);
+        $this->assertStringContainsString('href="#"', $result);
+    }
+
+    public function testLazyImageUrlsAreMaskedForUserWithoutViewPermission(): void
+    {
+        RuntimeCache::clear();
+        $asset = TestHelper::createImageAsset('wysiwyg-lazy-');
+        $this->setBackendUser($this->createBackendUser(false));
+
+        $text = sprintf(
+            '<img src="/a.png" srcset="/a.png 1x" data-src="/a.png" data-srcset="/a.png 1x" pimcore_id="%s" pimcore_type="asset">',
+            $asset->getId()
+        );
+
+        $result = (string) Text::maskReferencesNotViewableByCurrentUser($text);
+        $this->assertStringNotContainsString('/a.png', $result);
+        $this->assertStringContainsString('pimcore_id="' . $asset->getId() . '"', $result);
+    }
+
+    public function testEditableEditmodeMasksReferenceForUserWithoutViewPermission(): void
+    {
+        RuntimeCache::clear();
+        $this->setBackendUser($this->createBackendUser(false));
+
+        $editable = new Document\Editable\Wysiwyg();
+        $editable->setDocument($this->testingDocument);
+        $editable->setDataFromResource(sprintf(
+            '<p><a href="/stored" pimcore_id="%s" pimcore_type="document">The link</a></p>',
+            $this->testingDocument->getId()
+        ));
+
+        $result = (string) $editable->getDataEditmode();
+        $this->assertStringContainsString('href="#"', $result);
+        $this->assertStringContainsString('pimcore_id="' . $this->testingDocument->getId() . '"', $result);
+        $this->assertStringContainsString('pimcore_type="document"', $result);
+        $this->assertStringNotContainsString('/stored', $result);
+        $this->assertStringNotContainsString('example2.com', $result);
     }
 
     public function testImageIsKeptAsStoredForUserWithoutViewPermission(): void
@@ -73,8 +146,12 @@ class TextTest extends ModelTestCase
 
         $text = sprintf('<img src="/stored.png" pimcore_id="%s" pimcore_type="asset">', $asset->getId());
 
-        $this->assertSame($text, Text::wysiwygText($text));
-        $this->assertSame($text, Text::wysiwygTextKeepingLinks($text));
+        $masked = Text::wysiwygText($text);
+        $this->assertStringContainsString('pimcore_id="' . $asset->getId() . '"', $masked);
+        $this->assertStringContainsString('src=""', $masked);
+        $this->assertStringNotContainsString('srcset', $masked);
+        $this->assertStringNotContainsString('/stored.png', $masked);
+        $this->assertStringNotContainsString($asset->getKey(), $masked);
     }
 
     public function testLinkIsResolvedForAdminAndForUserWithViewPermission(): void

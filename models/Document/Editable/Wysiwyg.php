@@ -81,7 +81,7 @@ class Wysiwyg extends Model\Document\Editable implements IdRewriterInterface, Ed
     {
         $document = $this->getDocument();
 
-        return Text::wysiwygTextKeepingLinks(self::sanitize($this->text), [
+        return Text::wysiwygTextKeepingLinksForCurrentUser(self::sanitize($this->text), [
             'document' => $document,
             'context' => $this,
         ]);

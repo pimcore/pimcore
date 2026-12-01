@@ -42,7 +42,7 @@ class Text
      */
     public static function wysiwygText(?string $text, array $params = []): ?string
     {
-        return self::resolveWysiwygText($text, $params, false);
+        return self::maskReferencesNotViewableByCurrentUser(self::resolveWysiwygText($text, $params, false, true));
     }
 
     /**
@@ -54,8 +54,24 @@ class Text
         return self::resolveWysiwygText($text, $params, true);
     }
 
-    private static function resolveWysiwygText(?string $text, array $params, bool $keepUnpublished): ?string
+    /**
+     * Like wysiwygTextKeepingLinks(), for handing the value out to the current backend user: references to elements
+     * the user may not view are not resolved (no thumbnail or link generation) and are shown without their path.
+     * Use wysiwygTextKeepingLinks() to store the value.
+     *
+     * @internal
+     */
+    public static function wysiwygTextKeepingLinksForCurrentUser(?string $text, array $params = []): ?string
     {
+        return self::maskReferencesNotViewableByCurrentUser(self::resolveWysiwygText($text, $params, true, true));
+    }
+
+    private static function resolveWysiwygText(
+        ?string $text,
+        array $params,
+        bool $keepUnpublished,
+        bool $skipNotViewable = false
+    ): ?string {
         if (empty($text)) {
             return $text;
         }
@@ -63,7 +79,7 @@ class Text
         $matches = self::getElementsTagsInWysiwyg($text);
 
         if (count($matches[2]) > 0) {
-            $user = Admin::getCurrentUser();
+            $user = $skipNotViewable ? Admin::getCurrentUser() : null;
 
             for ($i = 0; $i < count($matches[2]); $i++) {
                 preg_match('/[0-9]+/', $matches[2][$i], $idMatches);
@@ -79,7 +95,7 @@ class Text
 
                 if ($element instanceof Element\ElementInterface) {
                     if ($user !== null && !$element->isAllowed('view', $user)) {
-                        // the current backend user may not view the element: keep the tag as stored
+                        // not resolved, the caller masks the tag
                         continue;
                     }
 
@@ -231,13 +247,13 @@ class Text
     }
 
     /**
-     * Removes the pimcore_id / pimcore_type attributes from links and images whose element the current backend user
-     * may not view. The tag itself, its stored href/src and the link text are kept. Without a backend user the text
-     * is returned unchanged.
+     * Replaces the href / src of links and images whose element the current backend user may not view by a neutral
+     * value ('#' for links, '' for images) and removes their srcset and data-srcset, blanks data-src. pimcore_id / pimcore_type, the other attributes
+     * and the link text are kept. Without a backend user the text is returned unchanged.
      *
      * @internal
      */
-    public static function removeReferencesNotViewableByCurrentUser(?string $text): ?string
+    public static function maskReferencesNotViewableByCurrentUser(?string $text): ?string
     {
         if ($text === null || $text === '') {
             return $text;
@@ -248,24 +264,35 @@ class Text
             return $text;
         }
 
-        $matches = self::getElementsTagsInWysiwyg($text);
+        // an attribute with a double-quoted, single-quoted or unquoted value
+        $attributePattern = static fn (string $name): string => '/(\s)' . $name . '\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)/i';
 
-        for ($i = 0; $i < count($matches[2]); $i++) {
-            preg_match('/[0-9]+/', $matches[2][$i], $idMatches);
-            preg_match('/asset|object|document/', $matches[3][$i], $typeMatches);
-
-            if (!isset($idMatches[0], $typeMatches[0])) {
-                continue;
+        $masked = preg_replace_callback('@<(a|img)\b(?:[^>"\']|"[^"]*"|\'[^\']*\')*>@i', static function (array $match) use ($user, $attributePattern): string {
+            $tag = $match[0];
+            if (!preg_match('/\bpimcore_id\s*=\s*["\']?(\d+)["\']?/i', $tag, $idMatch)
+                || !preg_match('/\bpimcore_type\s*=\s*["\']?(asset|document|object)["\']?/i', $tag, $typeMatch)
+            ) {
+                return $tag;
             }
 
-            $element = Element\Service::getElementById($typeMatches[0], (int) $idMatches[0]);
+            $element = Element\Service::getElementById(strtolower($typeMatch[1]), (int) $idMatch[1]);
             if (!$element instanceof Element\ElementInterface || $element->isAllowed('view', $user)) {
-                continue;
+                return $tag;
             }
 
-            $oldTag = $matches[0][$i];
-            $newTag = preg_replace('/\s+pimcore_(?:id|type)="[^"]*"/i', '', $oldTag);
-            $text = str_replace($oldTag, $newTag, $text);
+            if (strtolower($match[1]) === 'a') {
+                return preg_replace($attributePattern('href'), '$1href="#"', $tag);
+            }
+
+            $tag = preg_replace($attributePattern('srcset'), '', $tag);
+            $tag = preg_replace($attributePattern('data-srcset'), '', $tag);
+            $tag = preg_replace($attributePattern('data-src'), '$1data-src=""', $tag);
+
+            return preg_replace($attributePattern('src'), '$1src=""', $tag);
+        }, $text);
+
+        if ($masked !== null) {
+            $text = $masked;
         }
 
         return $text;
