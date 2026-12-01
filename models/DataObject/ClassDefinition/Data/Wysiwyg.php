@@ -104,8 +104,21 @@ class Wysiwyg extends Data implements ResourcePersistenceAwareInterface, QueryRe
      */
     public function getDataForResource(mixed $data, ?DataObject\Concrete $object = null, array $params = []): ?string
     {
+        return $this->prepareDataForResource($data, $params, true);
+    }
+
+    /**
+     * @param bool $isSave whether the value is about to be stored; then references to elements the current backend
+     *                     user may not view are dropped
+     */
+    private function prepareDataForResource(mixed $data, array $params, bool $isSave): ?string
+    {
         if (is_string($data) && ($params['sanitize'] ?? true)) {
             $data = self::getWysiwygSanitizer()->sanitizeFor('body', $data);
+        }
+
+        if ($isSave && is_string($data)) {
+            $data = Text::removeReferencesNotViewableByCurrentUser($data);
         }
 
         return Text::wysiwygTextKeepingLinks($data, [
@@ -171,7 +184,7 @@ class Wysiwyg extends Data implements ResourcePersistenceAwareInterface, QueryRe
             $data = self::sanitize($data);
         }
 
-        return $this->getDataForResource($data, $object, array_merge($params, ['sanitize' => false]));
+        return $this->prepareDataForResource($data, array_merge($params, ['sanitize' => false]), false);
     }
 
     /**
