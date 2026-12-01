@@ -87,12 +87,29 @@ class TextTest extends ModelTestCase
         );
     }
 
+    public function testLazyImageUrlsAreMaskedForUserWithoutViewPermission(): void
+    {
+        RuntimeCache::clear();
+        $asset = TestHelper::createImageAsset('wysiwyg-lazy-');
+        $this->setBackendUser($this->createBackendUser(false));
+
+        $text = sprintf(
+            '<img src="/a.png" srcset="/a.png 1x" data-src="/a.png" data-srcset="/a.png 1x" pimcore_id="%s" pimcore_type="asset">',
+            $asset->getId()
+        );
+
+        $result = (string) Text::maskReferencesNotViewableByCurrentUser($text);
+        $this->assertStringNotContainsString('/a.png', $result);
+        $this->assertStringContainsString('pimcore_id="' . $asset->getId() . '"', $result);
+    }
+
     public function testEditableEditmodeMasksReferenceForUserWithoutViewPermission(): void
     {
         RuntimeCache::clear();
         $this->setBackendUser($this->createBackendUser(false));
 
         $editable = new Document\Editable\Wysiwyg();
+        $editable->setDocument($this->testingDocument);
         $editable->setDataFromResource(sprintf(
             '<p><a href="/stored" pimcore_id="%s" pimcore_type="document">The link</a></p>',
             $this->testingDocument->getId()

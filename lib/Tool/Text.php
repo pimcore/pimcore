@@ -248,7 +248,7 @@ class Text
 
     /**
      * Replaces the href / src of links and images whose element the current backend user may not view by a neutral
-     * value ('#' for links, '' for images) and removes their srcset. pimcore_id / pimcore_type, the other attributes
+     * value ('#' for links, '' for images) and removes their srcset and data-srcset, blanks data-src. pimcore_id / pimcore_type, the other attributes
      * and the link text are kept. Without a backend user the text is returned unchanged.
      *
      * @internal
@@ -285,6 +285,8 @@ class Text
             }
 
             $tag = preg_replace($attributePattern('srcset'), '', $tag);
+            $tag = preg_replace($attributePattern('data-srcset'), '', $tag);
+            $tag = preg_replace($attributePattern('data-src'), '$1data-src=""', $tag);
 
             return preg_replace($attributePattern('src'), '$1src=""', $tag);
         }, $text);
