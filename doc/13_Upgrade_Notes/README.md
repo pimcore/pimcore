@@ -111,7 +111,7 @@
 ## Pimcore 2026.3.9
 
 ### [Data Objects]
-- [Security] [WYSIWYG] Internal links and images (`pimcore_id` / `pimcore_type`) in WYSIWYG texts are now resolved with respect to the permissions of the logged-in backend user. `Pimcore\Tool\Text::wysiwygText()` and `wysiwygTextKeepingLinks()` (used by the data object `Wysiwyg` field and the document `Wysiwyg` editable) keep the stored `href` / `src` of a tag unchanged when the current backend user may not view the linked element, instead of writing the element's current path into it. When a data object `Wysiwyg` field is saved by a backend user, `pimcore_id` / `pimcore_type` are removed from tags whose element that user may not view; the tag, its `href` / `src` and the link text stay. Note that this also applies to references added earlier by a more privileged user: the dependency and later path updates of such a link are lost. Without a backend user (frontend rendering, CLI, maintenance) nothing changes.
+- WYSIWYG links and images to elements the current backend user may not view are shown without their path.
 
 ## Pimcore 2026.3.8
 
