@@ -28,6 +28,8 @@ use function sprintf;
  */
 class AssetUpdateTasksHandler
 {
+    private const EMBEDDED_METADATA_SETTINGS = ['embeddedMetaData', 'embeddedMetaDataExtracted'];
+
     public function __construct(
         protected LoggerInterface $logger,
         protected LongRunningHelper $longRunningHelper,
@@ -59,6 +61,42 @@ class AssetUpdateTasksHandler
         $this->lockFactory->createLock($asset->getUpdateQueueLockId())->release();
     }
 
+    /**
+     * The asset may have changed or been deleted while it was processed: only the computed settings go onto its
+     * current state.
+     *
+     * @param string[] $computedSettings
+     */
+    private function saveComputedSettings(Asset $processed, array $computedSettings, array $saveParams = []): ?Asset
+    {
+        $current = Asset::getById($processed->getId(), ['force' => true]);
+        if (!$current) {
+            $this->logger->debug(sprintf('Asset with ID %s was deleted during processing', $processed->getId()));
+
+            return null;
+        }
+
+        // file not readable (e.g. moved before it was read): the values describe an empty placeholder
+        if ($processed->isStreamPlaceholder()) {
+            $this->logger->debug(sprintf('Asset with ID %s: file not readable during processing', $processed->getId()));
+
+            return null;
+        }
+
+        foreach ([Asset::CUSTOM_SETTING_PROCESSING_FAILED, ...$computedSettings] as $key) {
+            $value = $processed->getCustomSetting($key);
+            if ($value === null) {
+                $current->removeCustomSetting($key);
+            } else {
+                $current->setCustomSetting($key, $value);
+            }
+        }
+
+        $this->saveAsset($current, $saveParams);
+
+        return $current;
+    }
+
     private function saveAsset(Asset $asset, array $saveParams = []): void
     {
         Version::disable();
@@ -88,12 +126,22 @@ class AssetUpdateTasksHandler
             }
         }
 
-        if ($asset->isThumbnailsEnabled() && !$asset->getCustomSetting(Asset::CUSTOM_SETTING_PROCESSING_FAILED)) {
-            $asset->getImageThumbnail(Asset\Image\Thumbnail\Config::getPreviewConfig())->generate(false);
+        if ($save) {
+            $asset = $this->saveComputedSettings(
+                $asset,
+                [Asset\Document::CUSTOM_SETTING_PDF_SCAN_STATUS, 'document_page_count'],
+                $saveParams
+            );
+        } else {
+            $asset = Asset::getById($asset->getId(), ['force' => true]);
         }
 
-        if ($save) {
-            $this->saveAsset($asset, $saveParams);
+        if (!$asset instanceof Asset\Document) {
+            return;
+        }
+
+        if ($asset->isThumbnailsEnabled() && !$asset->getCustomSetting(Asset::CUSTOM_SETTING_PROCESSING_FAILED)) {
+            $asset->getImageThumbnail(Asset\Image\Thumbnail\Config::getPreviewConfig())->generate(false);
         }
     }
 
@@ -117,7 +165,16 @@ class AssetUpdateTasksHandler
         }
 
         $asset->handleEmbeddedMetaData();
-        $this->saveAsset($asset);
+        $asset = $this->saveComputedSettings($asset, [
+            'duration',
+            'videoWidth',
+            'videoHeight',
+            'SphericalMetaData',
+            ...self::EMBEDDED_METADATA_SETTINGS,
+        ]);
+        if (!$asset instanceof Asset\Video) {
+            return;
+        }
 
         if ($asset->getCustomSetting('videoWidth') && $asset->getCustomSetting('videoHeight')) {
             $asset->getImageThumbnail(Asset\Image\Thumbnail\Config::getPreviewConfig())->generate(false);
@@ -151,7 +208,9 @@ class AssetUpdateTasksHandler
         $imageDimensionsCalculated = false;
 
         try {
-            $dimensions = $image->getDimensions(null, true);
+            // getDimensions(force: true) would persist all custom settings of this stale instance
+            $path = $image->getLocalFile();
+            $dimensions = $path ? $image->getDimensionsFromFile($path) : null;
             if ($dimensions && $dimensions['width']) {
                 $image->setCustomSetting('imageWidth', $dimensions['width']);
                 $image->setCustomSetting('imageHeight', $dimensions['height']);
@@ -166,7 +225,15 @@ class AssetUpdateTasksHandler
         // calculate the dimensions on every request an also will create a version, ...
         $image->setCustomSetting('imageDimensionsCalculated', $imageDimensionsCalculated);
         $image->handleEmbeddedMetaData();
-        $this->saveAsset($image);
+        $image = $this->saveComputedSettings($image, [
+            'imageWidth',
+            'imageHeight',
+            'imageDimensionsCalculated',
+            ...self::EMBEDDED_METADATA_SETTINGS,
+        ]);
+        if (!$image instanceof Asset\Image) {
+            return;
+        }
 
         // generating the thumbnails must be after saving the image, because otherwise the generated
         // thumbnail would be invalidated on the next call, because it's older than the modification date of the asset
