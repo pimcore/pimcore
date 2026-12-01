@@ -267,7 +267,7 @@ class Text
         // an attribute with a double-quoted, single-quoted or unquoted value
         $attributePattern = static fn (string $name): string => '/(\s)' . $name . '\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)/i';
 
-        $masked = preg_replace_callback('@<(a|img)\b[^>]*>@i', static function (array $match) use ($user, $attributePattern): string {
+        $masked = preg_replace_callback('@<(a|img)\b(?:[^>"\']|"[^"]*"|\'[^\']*\')*>@i', static function (array $match) use ($user, $attributePattern): string {
             $tag = $match[0];
             if (!preg_match('/\bpimcore_id\s*=\s*["\']?(\d+)["\']?/i', $tag, $idMatch)
                 || !preg_match('/\bpimcore_type\s*=\s*["\']?(asset|document|object)["\']?/i', $tag, $typeMatch)

@@ -87,6 +87,21 @@ class TextTest extends ModelTestCase
         );
     }
 
+    public function testQuotedGreaterThanSignDoesNotEndTheTagWhenMasking(): void
+    {
+        RuntimeCache::clear();
+        $this->setBackendUser($this->createBackendUser(false));
+
+        $text = sprintf(
+            '<a pimcore_id="%s" pimcore_type="document" title="a>b" href="/stored">The link</a>',
+            $this->testingDocument->getId()
+        );
+
+        $result = (string) Text::maskReferencesNotViewableByCurrentUser($text);
+        $this->assertStringNotContainsString('/stored', $result);
+        $this->assertStringContainsString('href="#"', $result);
+    }
+
     public function testLazyImageUrlsAreMaskedForUserWithoutViewPermission(): void
     {
         RuntimeCache::clear();
