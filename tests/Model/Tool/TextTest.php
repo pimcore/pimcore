@@ -61,8 +61,14 @@ class TextTest extends ModelTestCase
             $this->testingDocument->getId()
         );
 
-        $this->assertSame($text, Text::wysiwygText($text));
-        $this->assertSame($text, Text::wysiwygTextKeepingLinks($text));
+        $this->assertSame(
+            sprintf('Link <a href="#" pimcore_id="%s" pimcore_type="document">The link</a>', $this->testingDocument->getId()),
+            Text::wysiwygText($text)
+        );
+        $keeping = Text::wysiwygTextKeepingLinks($text);
+        $this->assertStringContainsString('pimcore_id="' . $this->testingDocument->getId() . '"', $keeping);
+        $this->assertStringContainsString('http://example2.com/testing', $keeping);
+        $this->assertStringNotContainsString('/stored', $keeping);
     }
 
     public function testImageIsKeptAsStoredForUserWithoutViewPermission(): void
@@ -73,8 +79,12 @@ class TextTest extends ModelTestCase
 
         $text = sprintf('<img src="/stored.png" pimcore_id="%s" pimcore_type="asset">', $asset->getId());
 
-        $this->assertSame($text, Text::wysiwygText($text));
-        $this->assertSame($text, Text::wysiwygTextKeepingLinks($text));
+        $masked = Text::wysiwygText($text);
+        $this->assertStringContainsString('pimcore_id="' . $asset->getId() . '"', $masked);
+        $this->assertStringContainsString('src=""', $masked);
+        $this->assertStringNotContainsString('srcset', $masked);
+        $this->assertStringNotContainsString('/stored.png', $masked);
+        $this->assertStringNotContainsString($asset->getKey(), $masked);
     }
 
     public function testLinkIsResolvedForAdminAndForUserWithViewPermission(): void

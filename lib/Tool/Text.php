@@ -42,7 +42,7 @@ class Text
      */
     public static function wysiwygText(?string $text, array $params = []): ?string
     {
-        return self::resolveWysiwygText($text, $params, false);
+        return self::maskReferencesNotViewableByCurrentUser(self::resolveWysiwygText($text, $params, false));
     }
 
     /**
@@ -63,8 +63,6 @@ class Text
         $matches = self::getElementsTagsInWysiwyg($text);
 
         if (count($matches[2]) > 0) {
-            $user = Admin::getCurrentUser();
-
             for ($i = 0; $i < count($matches[2]); $i++) {
                 preg_match('/[0-9]+/', $matches[2][$i], $idMatches);
                 preg_match('/asset|object|document/', $matches[3][$i], $typeMatches);
@@ -78,11 +76,6 @@ class Text
                 $oldTag = $matches[0][$i];
 
                 if ($element instanceof Element\ElementInterface) {
-                    if ($user !== null && !$element->isAllowed('view', $user)) {
-                        // the current backend user may not view the element: keep the tag as stored
-                        continue;
-                    }
-
                     if ($matches[1][$i] == 'a') {
                         $linkAttr = 'href';
                         $path = $element->getFullPath();
@@ -231,13 +224,13 @@ class Text
     }
 
     /**
-     * Removes the pimcore_id / pimcore_type attributes from links and images whose element the current backend user
-     * may not view. The tag itself, its stored href/src and the link text are kept. Without a backend user the text
-     * is returned unchanged.
+     * Replaces the href / src of links and images whose element the current backend user may not view by a neutral
+     * value ('#' for links, '' for images) and removes their srcset. pimcore_id / pimcore_type, the other attributes
+     * and the link text are kept. Without a backend user the text is returned unchanged.
      *
      * @internal
      */
-    public static function removeReferencesNotViewableByCurrentUser(?string $text): ?string
+    public static function maskReferencesNotViewableByCurrentUser(?string $text): ?string
     {
         if ($text === null || $text === '') {
             return $text;
@@ -248,24 +241,30 @@ class Text
             return $text;
         }
 
-        $matches = self::getElementsTagsInWysiwyg($text);
-
-        for ($i = 0; $i < count($matches[2]); $i++) {
-            preg_match('/[0-9]+/', $matches[2][$i], $idMatches);
-            preg_match('/asset|object|document/', $matches[3][$i], $typeMatches);
-
-            if (!isset($idMatches[0], $typeMatches[0])) {
-                continue;
+        $masked = preg_replace_callback('@<(a|img)\b[^>]*>@i', static function (array $match) use ($user): string {
+            $tag = $match[0];
+            if (!preg_match('/\bpimcore_id="(\d+)"/i', $tag, $idMatch)
+                || !preg_match('/\bpimcore_type="(asset|document|object)"/i', $tag, $typeMatch)
+            ) {
+                return $tag;
             }
 
-            $element = Element\Service::getElementById($typeMatches[0], (int) $idMatches[0]);
+            $element = Element\Service::getElementById(strtolower($typeMatch[1]), (int) $idMatch[1]);
             if (!$element instanceof Element\ElementInterface || $element->isAllowed('view', $user)) {
-                continue;
+                return $tag;
             }
 
-            $oldTag = $matches[0][$i];
-            $newTag = preg_replace('/\s+pimcore_(?:id|type)="[^"]*"/i', '', $oldTag);
-            $text = str_replace($oldTag, $newTag, $text);
+            if (strtolower($match[1]) === 'a') {
+                return preg_replace('/(\s)href="[^"]*"/i', '$1href="#"', $tag);
+            }
+
+            $tag = preg_replace('/\s+srcset="[^"]*"/i', '', $tag);
+
+            return preg_replace('/(\s)src="[^"]*"/i', '$1src=""', $tag);
+        }, $text);
+
+        if ($masked !== null) {
+            $text = $masked;
         }
 
         return $text;

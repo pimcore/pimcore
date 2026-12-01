@@ -73,10 +73,15 @@ class WysiwygTest extends ModelTestCase
         $field->setName('description');
 
         $result = (string)$field->getDataForResource($data, null, ['sanitize' => false]);
-        $this->assertStringNotContainsString('pimcore_id', $result);
-        $this->assertStringNotContainsString('pimcore_type', $result);
-        $this->assertStringContainsString('href="/stored"', $result);
+        $this->assertStringContainsString('pimcore_id="' . $document->getId() . '"', $result);
+        $this->assertStringContainsString('pimcore_type="document"', $result);
+        $this->assertStringNotContainsString('href="/stored"', $result);
+        $this->assertStringContainsString($document->getKey(), $result);
         $this->assertStringContainsString('Text</a>', $result);
+        $this->assertContainsEquals(
+            ['type' => 'document', 'id' => $document->getId()],
+            $field->resolveDependencies($data)
+        );
     }
 
     public function testEditmodeAndLoadKeepStoredReferenceWithoutViewPermission(): void
@@ -89,8 +94,55 @@ class WysiwygTest extends ModelTestCase
         $field = new Wysiwyg();
         $field->setName('description');
 
-        $this->assertSame($data, $field->getDataForEditmode($data));
-        $this->assertSame($data, $field->getDataFromResource($data));
+        $editmode = (string)$field->getDataForEditmode($data);
+        $this->assertStringContainsString('href="#"', $editmode);
+        $this->assertStringContainsString('pimcore_id="' . $document->getId() . '"', $editmode);
+        $this->assertStringNotContainsString('/stored', $editmode);
+        $this->assertStringNotContainsString($document->getKey(), $editmode);
+
+        $loaded = (string)$field->getDataFromResource($data);
+        $this->assertStringContainsString($document->getKey(), $loaded);
+        $this->assertStringNotContainsString('/stored', $loaded);
+    }
+
+    public function testMaskedValueSavedBackRestoresPath(): void
+    {
+        RuntimeCache::clear();
+        $document = $this->createPage('wysiwyg-roundtrip');
+        $this->setBackendUser($this->createBackendUser(false));
+
+        $data = sprintf('<p><a href="/stored" pimcore_id="%s" pimcore_type="document">Text</a></p>', $document->getId());
+        $field = new Wysiwyg();
+        $field->setName('description');
+
+        $masked = (string)$field->getDataForEditmode($data);
+        $this->assertStringContainsString('href="#"', $masked);
+
+        $result = (string)$field->getDataForResource($masked, null, ['sanitize' => false]);
+        $this->assertStringContainsString('pimcore_id="' . $document->getId() . '"', $result);
+        $this->assertStringContainsString($document->getKey(), $result);
+        $this->assertStringNotContainsString('href="#"', $result);
+    }
+
+    public function testObjectGetterMasksReferenceWithoutViewPermission(): void
+    {
+        RuntimeCache::clear();
+        $document = $this->createPage('wysiwyg-getter');
+        $data = sprintf('<p><a href="/stored" pimcore_id="%s" pimcore_type="document">Text</a></p>', $document->getId());
+
+        $object = new Unittest();
+        $object->setWysiwyg($data);
+
+        $this->setBackendUser($this->createBackendUser(false));
+        $value = (string)$object->getWysiwyg();
+        $this->assertStringContainsString('href="#"', $value);
+        $this->assertStringContainsString('pimcore_id="' . $document->getId() . '"', $value);
+        $this->assertStringNotContainsString($document->getKey(), $value);
+
+        $this->setBackendUser($this->createBackendUser(true));
+        $value = (string)$object->getWysiwyg();
+        $this->assertStringContainsString($document->getKey(), $value);
+        $this->assertStringNotContainsString('href="#"', $value);
     }
 
     public function testSaveKeepsReferenceWithViewPermission(): void
