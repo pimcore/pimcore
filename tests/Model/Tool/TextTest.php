@@ -14,17 +14,17 @@ declare(strict_types=1);
 namespace Pimcore\Tests\Model\Tool;
 
 use Pimcore;
-use Pimcore\Model\User;
-use Pimcore\Security\User\TokenStorageUserResolver;
-use Pimcore\Security\User\User as SecurityUser;
-use ReflectionProperty;
-use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
 use Pimcore\Cache\RuntimeCache;
 use Pimcore\Model\Document;
 use Pimcore\Model\Site;
+use Pimcore\Model\User;
+use Pimcore\Security\User\TokenStorageUserResolver;
+use Pimcore\Security\User\User as SecurityUser;
 use Pimcore\Tests\Support\Test\ModelTestCase;
-use Pimcore\Tool\Text;
 use Pimcore\Tests\Support\Util\TestHelper;
+use Pimcore\Tool\Text;
+use ReflectionProperty;
+use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
 
 class TextTest extends ModelTestCase
 {
