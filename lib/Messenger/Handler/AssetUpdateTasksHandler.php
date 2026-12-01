@@ -76,6 +76,13 @@ class AssetUpdateTasksHandler
             return null;
         }
 
+        // file not readable (e.g. moved before it was read): the values describe an empty placeholder
+        if ($processed->isStreamPlaceholder()) {
+            $this->logger->debug(sprintf('Asset with ID %s: file not readable during processing', $processed->getId()));
+
+            return null;
+        }
+
         foreach ([Asset::CUSTOM_SETTING_PROCESSING_FAILED, ...$computedSettings] as $key) {
             $value = $processed->getCustomSetting($key);
             if ($value === null) {

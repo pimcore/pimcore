@@ -61,7 +61,10 @@ final class AssetUpdateTasksConcurrentChangesTest extends ModelTestCase
             $current->save();
         });
 
-        $this->assertSame($filename, $this->reload($image)->getFilename());
+        $reloaded = $this->reload($image);
+        $this->assertSame($filename, $reloaded->getFilename());
+        // the processing read the old path: its values must not be stored
+        $this->assertNotSame(false, $reloaded->getCustomSetting('imageDimensionsCalculated'));
     }
 
     public function testFocalPointSetDuringProcessingIsKept(): void
