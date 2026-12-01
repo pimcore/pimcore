@@ -108,6 +108,11 @@
 ### [Security]
 - [2FA] When `pimcore.general.domain` is configured, it is now used as the default `scheb_two_factor.google.server_name`, so new Google Authenticator enrolments show the account as `<username>@<domain>` instead of just the username. The issuer is not changed. Existing enrolments keep working, as the shared secret is unchanged and only the label of new QR codes is affected. An explicitly configured `scheb_two_factor.google.server_name` still takes precedence. Without a configured domain nothing changes.
 
+## Pimcore 2026.3.9
+
+### [Data Objects]
+- [Security] [WYSIWYG] Internal links and images (`pimcore_id` / `pimcore_type`) in WYSIWYG texts are now resolved with respect to the permissions of the logged-in backend user. `Pimcore\Tool\Text::wysiwygText()` and `wysiwygTextKeepingLinks()` (used by the data object `Wysiwyg` field and the document `Wysiwyg` editable) keep the stored `href` / `src` of a tag unchanged when the current backend user may not view the linked element, instead of writing the element's current path into it. When a data object `Wysiwyg` field is saved by a backend user, `pimcore_id` / `pimcore_type` are removed from tags whose element that user may not view; the tag, its `href` / `src` and the link text stay. Note that this also applies to references added earlier by a more privileged user: the dependency and later path updates of such a link are lost. Without a backend user (frontend rendering, CLI, maintenance) nothing changes.
+
 ## Pimcore 2026.3.8
 
 ### [Assets]

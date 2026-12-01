@@ -22,6 +22,11 @@ use Pimcore\Model\DataObject\Data\BlockElement;
 use Pimcore\Model\DataObject\Unittest;
 use Pimcore\Model\DataObject\UnittestWysiwygBlock;
 use Pimcore\Model\Document;
+use Pimcore\Model\User;
+use Pimcore\Security\User\TokenStorageUserResolver;
+use Pimcore\Security\User\User as SecurityUser;
+use ReflectionProperty;
+use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
 use Pimcore\Tests\Support\Test\ModelTestCase;
 use Pimcore\Tests\Support\Util\TestHelper;
 use RuntimeException;
@@ -57,8 +62,69 @@ class WysiwygTest extends ModelTestCase
         $this->assertEquals('Link to a document Link text', $field->getVersionPreview($data));
     }
 
+    public function testSaveDropsElementReferenceWithoutViewPermission(): void
+    {
+        RuntimeCache::clear();
+        $document = $this->createPage('wysiwyg-save-perm');
+        $this->setBackendUser($this->createBackendUser(false));
+
+        $data = sprintf('<p><a href="/stored" pimcore_id="%s" pimcore_type="document">Text</a></p>', $document->getId());
+        $field = new Wysiwyg();
+        $field->setName('description');
+
+        $result = (string)$field->getDataForResource($data, null, ['sanitize' => false]);
+        $this->assertStringNotContainsString('pimcore_id', $result);
+        $this->assertStringNotContainsString('pimcore_type', $result);
+        $this->assertStringContainsString('href="/stored"', $result);
+        $this->assertStringContainsString('Text</a>', $result);
+    }
+
+    public function testEditmodeAndLoadKeepStoredReferenceWithoutViewPermission(): void
+    {
+        RuntimeCache::clear();
+        $document = $this->createPage('wysiwyg-load-perm');
+        $this->setBackendUser($this->createBackendUser(false));
+
+        $data = sprintf('<p><a href="/stored" pimcore_id="%s" pimcore_type="document">Text</a></p>', $document->getId());
+        $field = new Wysiwyg();
+        $field->setName('description');
+
+        $this->assertSame($data, $field->getDataForEditmode($data));
+        $this->assertSame($data, $field->getDataFromResource($data));
+    }
+
+    public function testSaveKeepsReferenceWithViewPermission(): void
+    {
+        RuntimeCache::clear();
+        $document = $this->createPage('wysiwyg-save-viewable');
+        $this->setBackendUser($this->createBackendUser(false, $document));
+
+        $data = sprintf('<a href="/old" pimcore_id="%s" pimcore_type="document">Text</a>', $document->getId());
+        $field = new Wysiwyg();
+        $field->setName('description');
+
+        $result = (string)$field->getDataForResource($data, null, ['sanitize' => false]);
+        $this->assertStringContainsString('pimcore_id="' . $document->getId() . '"', $result);
+        $this->assertStringNotContainsString('href="/old"', $result);
+    }
+
+    private function createPage(string $key): Document\Page
+    {
+        $document = new Document\Page();
+        $document->setKey($key . uniqid());
+        $document->setPublished(true);
+        $document->setParentId(1);
+        $document->setUserOwner(1);
+        $document->setUserModification(1);
+        $document->setCreationDate(time());
+        $document->save();
+
+        return $document;
+    }
+
     protected function tearDown(): void
     {
+        $this->setBackendUser(null);
         Pimcore::unsetAdminMode();
 
         parent::tearDown();
@@ -133,6 +199,7 @@ class WysiwygTest extends ModelTestCase
             sprintf('pimcore_id="%d" pimcore_type="object"', $unpublishedObject->getId()),
             $reloaded->getWysiwyg()
         );
+        $this->setBackendUser(null);
         Pimcore::unsetAdminMode();
         $frontend = $reloaded->getWysiwyg();
         $this->assertStringContainsString('unpublished object', $frontend);
@@ -164,6 +231,7 @@ class WysiwygTest extends ModelTestCase
     public function testLinksToUnpublishedElementsSurviveSaveWithoutAdminMode(): void
     {
         RuntimeCache::clear();
+        $this->setBackendUser(null);
         Pimcore::unsetAdminMode();
 
         $unpublishedObject = TestHelper::createEmptyObject('wysiwyg-nonadmin-target-', true, false);
@@ -197,6 +265,7 @@ class WysiwygTest extends ModelTestCase
     public function testLinksToUnpublishedElementsInBlockSurviveSaveWithoutAdminMode(): void
     {
         RuntimeCache::clear();
+        $this->setBackendUser(null);
         Pimcore::unsetAdminMode();
         $this->tester->setupPimcoreClass_WysiwygBlock();
 
@@ -235,6 +304,7 @@ class WysiwygTest extends ModelTestCase
     public function testLinksToUnpublishedElementsSurviveCopyAndRewriteIdsWithoutAdminMode(): void
     {
         RuntimeCache::clear();
+        $this->setBackendUser(null);
         Pimcore::unsetAdminMode();
         $this->tester->setupPimcoreClass_WysiwygBlock();
 
@@ -316,6 +386,35 @@ class WysiwygTest extends ModelTestCase
             $expected,
             $object->getLocalizedfields()->getLocalizedValue('lwysiwyg', 'en', true)
         );
+        $this->setBackendUser(null);
         Pimcore::unsetAdminMode();
+    }
+
+    private function setBackendUser(?User $user): void
+    {
+        $resolver = Pimcore::getContainer()->get(TokenStorageUserResolver::class);
+        $storage = (new ReflectionProperty(TokenStorageUserResolver::class, 'tokenStorage'))->getValue($resolver);
+        $storage->setToken($user === null ? null : new UsernamePasswordToken(new SecurityUser($user), 'pimcore_admin'));
+    }
+
+    private function createBackendUser(bool $admin, ?Document\Page $viewable = null): User
+    {
+        $user = new User();
+        $user->setParentId(0);
+        $user->setName('wysiwyg-links-' . uniqid());
+        $user->setActive(true);
+        $user->setAdmin($admin);
+        $user->setPermissions(['documents', 'objects', 'assets']);
+        if ($viewable !== null) {
+            $workspace = new User\Workspace\Document();
+            $workspace->setCid($viewable->getId());
+            $workspace->setCpath($viewable->getRealFullPath());
+            $workspace->setList(true);
+            $workspace->setView(true);
+            $user->setWorkspacesDocument([$workspace]);
+        }
+        $user->save();
+
+        return $user;
     }
 }

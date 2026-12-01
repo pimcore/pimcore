@@ -63,6 +63,8 @@ class Text
         $matches = self::getElementsTagsInWysiwyg($text);
 
         if (count($matches[2]) > 0) {
+            $user = Admin::getCurrentUser();
+
             for ($i = 0; $i < count($matches[2]); $i++) {
                 preg_match('/[0-9]+/', $matches[2][$i], $idMatches);
                 preg_match('/asset|object|document/', $matches[3][$i], $typeMatches);
@@ -76,6 +78,11 @@ class Text
                 $oldTag = $matches[0][$i];
 
                 if ($element instanceof Element\ElementInterface) {
+                    if ($user !== null && !$element->isAllowed('view', $user)) {
+                        // the current backend user may not view the element: keep the tag as stored
+                        continue;
+                    }
+
                     if ($matches[1][$i] == 'a') {
                         $linkAttr = 'href';
                         $path = $element->getFullPath();
@@ -218,6 +225,47 @@ class Text
                     }
                 }
             }
+        }
+
+        return $text;
+    }
+
+    /**
+     * Removes the pimcore_id / pimcore_type attributes from links and images whose element the current backend user
+     * may not view. The tag itself, its stored href/src and the link text are kept. Without a backend user the text
+     * is returned unchanged.
+     *
+     * @internal
+     */
+    public static function removeReferencesNotViewableByCurrentUser(?string $text): ?string
+    {
+        if ($text === null || $text === '') {
+            return $text;
+        }
+
+        $user = Admin::getCurrentUser();
+        if ($user === null) {
+            return $text;
+        }
+
+        $matches = self::getElementsTagsInWysiwyg($text);
+
+        for ($i = 0; $i < count($matches[2]); $i++) {
+            preg_match('/[0-9]+/', $matches[2][$i], $idMatches);
+            preg_match('/asset|object|document/', $matches[3][$i], $typeMatches);
+
+            if (!isset($idMatches[0], $typeMatches[0])) {
+                continue;
+            }
+
+            $element = Element\Service::getElementById($typeMatches[0], (int) $idMatches[0]);
+            if (!$element instanceof Element\ElementInterface || $element->isAllowed('view', $user)) {
+                continue;
+            }
+
+            $oldTag = $matches[0][$i];
+            $newTag = preg_replace('/\s+pimcore_(?:id|type)="[^"]*"/i', '', $oldTag);
+            $text = str_replace($oldTag, $newTag, $text);
         }
 
         return $text;
