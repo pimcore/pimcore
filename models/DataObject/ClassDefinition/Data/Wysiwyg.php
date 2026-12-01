@@ -176,9 +176,11 @@ class Wysiwyg extends Data implements ResourcePersistenceAwareInterface, QueryRe
             $data = self::sanitize($data);
         }
 
-        return Text::maskReferencesNotViewableByCurrentUser(
-            $this->prepareDataForResource($data, array_merge($params, ['sanitize' => false]))
-        );
+        return Text::wysiwygTextKeepingLinksForCurrentUser($data, [
+            'object' => $params['owner'] ?? null,
+            'context' => $this,
+            'language' => $params['language'] ?? null,
+        ]);
     }
 
     /**
@@ -244,7 +246,7 @@ class Wysiwyg extends Data implements ResourcePersistenceAwareInterface, QueryRe
         // the editor and the save keep links to unpublished elements, everywhere else (frontend, CLI) they are
         // reduced to their text
         if (Pimcore::inAdmin() || WysiwygPersistingScope::isActive()) {
-            return Text::maskReferencesNotViewableByCurrentUser(Text::wysiwygTextKeepingLinks($data, $textParams));
+            return Text::wysiwygTextKeepingLinksForCurrentUser($data, $textParams);
         }
 
         return Text::wysiwygText($data, $textParams);

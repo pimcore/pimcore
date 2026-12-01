@@ -42,7 +42,7 @@ class Text
      */
     public static function wysiwygText(?string $text, array $params = []): ?string
     {
-        return self::maskReferencesNotViewableByCurrentUser(self::resolveWysiwygText($text, $params, false));
+        return self::maskReferencesNotViewableByCurrentUser(self::resolveWysiwygText($text, $params, false, true));
     }
 
     /**
@@ -54,8 +54,24 @@ class Text
         return self::resolveWysiwygText($text, $params, true);
     }
 
-    private static function resolveWysiwygText(?string $text, array $params, bool $keepUnpublished): ?string
+    /**
+     * Like wysiwygTextKeepingLinks(), for handing the value out to the current backend user: references to elements
+     * the user may not view are not resolved (no thumbnail or link generation) and are shown without their path.
+     * Use wysiwygTextKeepingLinks() to store the value.
+     *
+     * @internal
+     */
+    public static function wysiwygTextKeepingLinksForCurrentUser(?string $text, array $params = []): ?string
     {
+        return self::maskReferencesNotViewableByCurrentUser(self::resolveWysiwygText($text, $params, true, true));
+    }
+
+    private static function resolveWysiwygText(
+        ?string $text,
+        array $params,
+        bool $keepUnpublished,
+        bool $skipNotViewable = false
+    ): ?string {
         if (empty($text)) {
             return $text;
         }
@@ -63,6 +79,8 @@ class Text
         $matches = self::getElementsTagsInWysiwyg($text);
 
         if (count($matches[2]) > 0) {
+            $user = $skipNotViewable ? Admin::getCurrentUser() : null;
+
             for ($i = 0; $i < count($matches[2]); $i++) {
                 preg_match('/[0-9]+/', $matches[2][$i], $idMatches);
                 preg_match('/asset|object|document/', $matches[3][$i], $typeMatches);
@@ -76,6 +94,11 @@ class Text
                 $oldTag = $matches[0][$i];
 
                 if ($element instanceof Element\ElementInterface) {
+                    if ($user !== null && !$element->isAllowed('view', $user)) {
+                        // not resolved, the caller masks the tag
+                        continue;
+                    }
+
                     if ($matches[1][$i] == 'a') {
                         $linkAttr = 'href';
                         $path = $element->getFullPath();
