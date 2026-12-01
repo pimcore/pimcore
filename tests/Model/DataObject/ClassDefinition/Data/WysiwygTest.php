@@ -25,11 +25,11 @@ use Pimcore\Model\Document;
 use Pimcore\Model\User;
 use Pimcore\Security\User\TokenStorageUserResolver;
 use Pimcore\Security\User\User as SecurityUser;
-use ReflectionProperty;
-use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
 use Pimcore\Tests\Support\Test\ModelTestCase;
 use Pimcore\Tests\Support\Util\TestHelper;
+use ReflectionProperty;
 use RuntimeException;
+use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
 
 class WysiwygTest extends ModelTestCase
 {
