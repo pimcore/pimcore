@@ -198,7 +198,9 @@ class AssetUpdateTasksHandler
         $imageDimensionsCalculated = false;
 
         try {
-            $dimensions = $image->getDimensions(null, true);
+            // getDimensions(force: true) would persist all custom settings of this stale instance
+            $path = $image->getLocalFile();
+            $dimensions = $path ? $image->getDimensionsFromFile($path) : null;
             if ($dimensions && $dimensions['width']) {
                 $image->setCustomSetting('imageWidth', $dimensions['width']);
                 $image->setCustomSetting('imageHeight', $dimensions['height']);
