@@ -132,9 +132,12 @@ class AssetUpdateTasksHandler
                 [Asset\Document::CUSTOM_SETTING_PDF_SCAN_STATUS, 'document_page_count'],
                 $saveParams
             );
-            if (!$asset instanceof Asset\Document) {
-                return;
-            }
+        } else {
+            $asset = Asset::getById($asset->getId(), ['force' => true]);
+        }
+
+        if (!$asset instanceof Asset\Document) {
+            return;
         }
 
         if ($asset->isThumbnailsEnabled() && !$asset->getCustomSetting(Asset::CUSTOM_SETTING_PROCESSING_FAILED)) {
