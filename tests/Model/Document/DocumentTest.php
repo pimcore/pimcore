@@ -20,6 +20,7 @@ use Pimcore\Db;
 use Pimcore\Db\Helper as DbHelper;
 use Pimcore\Event\DocumentEvents;
 use Pimcore\Event\Model\DocumentEvent;
+use Pimcore\Model\Asset;
 use Pimcore\Model\Document;
 use Pimcore\Model\Document\Editable\Input;
 use Pimcore\Model\Document\Email;
@@ -333,6 +334,72 @@ class DocumentTest extends ModelTestCase
         $linkDocument = Link::getById($linkDocument->getId());
         $newTarget = $linkDocument->getElement();
         $this->assertEquals($target->getId(), $newTarget->getId());
+    }
+
+    /**
+     * A link loaded from the database holds its target element; clearing the target must forget it.
+     *
+     * @dataProvider clearLinkTargetProvider
+     */
+    public function testLinkClearedTargetIsForgotten(bool $clearId, bool $clearType): void
+    {
+        $target = TestHelper::createEmptyDocumentPage();
+        $linkDocument = $this->createInternalLink('document', $target->getId());
+
+        $this->assertEquals($target->getId(), $linkDocument->getElement()?->getId());
+
+        if ($clearType) {
+            $linkDocument->setInternalType(null);
+        }
+        if ($clearId) {
+            $linkDocument->setInternal(null);
+        }
+
+        $this->assertNull($linkDocument->getElement()?->getId());
+        $this->assertSame('', $linkDocument->getHref());
+        $this->assertNotContains(null, array_column($linkDocument->resolveDependencies(), 'type'));
+
+        $linkDocument->save();
+
+        $requires = Link::getById($linkDocument->getId(), ['force' => true])->getDependencies()->getRequires();
+        $this->assertNotContains($target->getId(), array_column($requires, 'id'));
+    }
+
+    public static function clearLinkTargetProvider(): array
+    {
+        return [
+            'id and type' => [true, true],
+            'id only' => [true, false],
+            'type only' => [false, true],
+        ];
+    }
+
+    public function testLinkTargetFollowsTypeSetAfterId(): void
+    {
+        $asset = TestHelper::createImageAsset();
+        $linkDocument = $this->createInternalLink('asset', $asset->getId());
+
+        $this->assertSame($asset->getId(), $linkDocument->getElement()?->getId());
+
+        // id 1 exists as an asset and as a document, so the old type would load the wrong element
+        $linkDocument->setInternal(1);
+        $linkDocument->setInternalType('document');
+
+        $element = $linkDocument->getElement();
+        $this->assertSame('document', $element === null ? null : ElementService::getElementType($element));
+        $this->assertSame(1, $element->getId());
+    }
+
+    private function createInternalLink(string $type, int $targetId): Link
+    {
+        /** @var Link $linkDocument */
+        $linkDocument = TestHelper::createEmptyDocument('', true, true, '\\Pimcore\\Model\\Document\\Link');
+        $linkDocument->setLinktype('internal');
+        $linkDocument->setInternalType($type);
+        $linkDocument->setInternal($targetId);
+        $linkDocument->save();
+
+        return Link::getById($linkDocument->getId(), ['force' => true]);
     }
 
     public function testLinkItself(): void
