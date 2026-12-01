@@ -124,6 +124,23 @@ class WysiwygTest extends ModelTestCase
         $this->assertStringNotContainsString('href="#"', $result);
     }
 
+    public function testDiffPreviewMasksReferenceWithoutViewPermission(): void
+    {
+        RuntimeCache::clear();
+        $document = $this->createPage('wysiwyg-diff-perm');
+        $this->setBackendUser($this->createBackendUser(false));
+
+        $data = sprintf('<p><a href="/stored" pimcore_id="%s" pimcore_type="document">Text</a></p>', $document->getId());
+        $field = new Wysiwyg();
+        $field->setName('description');
+
+        $preview = $field->getDiffVersionPreview($data);
+        $this->assertIsArray($preview);
+        $this->assertStringContainsString('href="#"', $preview['html']);
+        $this->assertStringContainsString('pimcore_id="' . $document->getId() . '"', $preview['html']);
+        $this->assertStringNotContainsString('/stored', $preview['html']);
+    }
+
     public function testObjectGetterMasksReferenceWithoutViewPermission(): void
     {
         RuntimeCache::clear();
