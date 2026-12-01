@@ -264,10 +264,13 @@ class Text
             return $text;
         }
 
-        $masked = preg_replace_callback('@<(a|img)\b[^>]*>@i', static function (array $match) use ($user): string {
+        // an attribute with a double-quoted, single-quoted or unquoted value
+        $attributePattern = static fn (string $name): string => '/(\s)' . $name . '\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)/i';
+
+        $masked = preg_replace_callback('@<(a|img)\b[^>]*>@i', static function (array $match) use ($user, $attributePattern): string {
             $tag = $match[0];
-            if (!preg_match('/\bpimcore_id="(\d+)"/i', $tag, $idMatch)
-                || !preg_match('/\bpimcore_type="(asset|document|object)"/i', $tag, $typeMatch)
+            if (!preg_match('/\bpimcore_id\s*=\s*["\']?(\d+)["\']?/i', $tag, $idMatch)
+                || !preg_match('/\bpimcore_type\s*=\s*["\']?(asset|document|object)["\']?/i', $tag, $typeMatch)
             ) {
                 return $tag;
             }
@@ -278,12 +281,12 @@ class Text
             }
 
             if (strtolower($match[1]) === 'a') {
-                return preg_replace('/(\s)href="[^"]*"/i', '$1href="#"', $tag);
+                return preg_replace($attributePattern('href'), '$1href="#"', $tag);
             }
 
-            $tag = preg_replace('/\s+srcset="[^"]*"/i', '', $tag);
+            $tag = preg_replace($attributePattern('srcset'), '', $tag);
 
-            return preg_replace('/(\s)src="[^"]*"/i', '$1src=""', $tag);
+            return preg_replace($attributePattern('src'), '$1src=""', $tag);
         }, $text);
 
         if ($masked !== null) {

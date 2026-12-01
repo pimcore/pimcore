@@ -71,6 +71,41 @@ class TextTest extends ModelTestCase
         $this->assertStringNotContainsString('/stored', $keeping);
     }
 
+    public function testSingleQuotedHrefIsMaskedForUserWithoutViewPermission(): void
+    {
+        RuntimeCache::clear();
+        $this->setBackendUser($this->createBackendUser(false));
+
+        $text = sprintf(
+            "<a href='/stored' pimcore_id=\"%s\" pimcore_type=\"document\">The link</a>",
+            $this->testingDocument->getId()
+        );
+
+        $this->assertSame(
+            sprintf('<a href="#" pimcore_id="%s" pimcore_type="document">The link</a>', $this->testingDocument->getId()),
+            Text::maskReferencesNotViewableByCurrentUser($text)
+        );
+    }
+
+    public function testEditableEditmodeMasksReferenceForUserWithoutViewPermission(): void
+    {
+        RuntimeCache::clear();
+        $this->setBackendUser($this->createBackendUser(false));
+
+        $editable = new Document\Editable\Wysiwyg();
+        $editable->setDataFromResource(sprintf(
+            '<p><a href="/stored" pimcore_id="%s" pimcore_type="document">The link</a></p>',
+            $this->testingDocument->getId()
+        ));
+
+        $result = (string) $editable->getDataEditmode();
+        $this->assertStringContainsString('href="#"', $result);
+        $this->assertStringContainsString('pimcore_id="' . $this->testingDocument->getId() . '"', $result);
+        $this->assertStringContainsString('pimcore_type="document"', $result);
+        $this->assertStringNotContainsString('/stored', $result);
+        $this->assertStringNotContainsString('example2.com', $result);
+    }
+
     public function testImageIsKeptAsStoredForUserWithoutViewPermission(): void
     {
         RuntimeCache::clear();
