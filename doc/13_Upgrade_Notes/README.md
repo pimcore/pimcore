@@ -113,6 +113,9 @@
 ### [Data Objects]
 - WYSIWYG links and images to elements the current backend user may not view are shown without their path.
 
+### [Documents]
+- [Security] With `pimcore.documents.editables.link_sanitizer.strict: true`, the URL policy now also applies to `Pimcore\Model\Document\Link::getHref()` and `getLink()`, and thus to navigations built from Link documents. A direct link with a rejected URL (e.g. `javascript:`) returns an empty href. `getRawHref()` and `getDirect()` still return the stored value. Nothing changes under the default (permissive) policy.
+
 ## Pimcore 2026.3.8
 
 ### [Assets]
