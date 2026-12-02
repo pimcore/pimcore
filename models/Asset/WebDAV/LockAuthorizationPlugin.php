@@ -19,6 +19,7 @@ use Pimcore\Model\User;
 use Pimcore\Tool\Admin;
 use Sabre\DAV\Exception\Forbidden;
 use Sabre\DAV\Server;
+use Sabre\DAV\Locks\Plugin as LocksPlugin;
 use Sabre\DAV\ServerPlugin;
 use Sabre\HTTP\RequestInterface;
 use Sabre\HTTP\ResponseInterface;
@@ -37,8 +38,11 @@ final class LockAuthorizationPlugin extends ServerPlugin
 {
     private const DENIED_MESSAGE = 'No permission to lock this resource';
 
+    private ?Server $server = null;
+
     public function initialize(Server $server): void
     {
+        $this->server = $server;
         // after AuthenticationPlugin (10), ahead of the default priority (100) of Sabre's lock plugin
         $server->on('beforeMethod:LOCK', [$this, 'beforeLock'], 20);
     }
@@ -57,6 +61,9 @@ final class LockAuthorizationPlugin extends ServerPlugin
         $body = $request->getBodyAsString();
         $request->setBody($body);
         $isNewLock = $body !== '';
+        if (!$isNewLock) {
+            $this->rejectRecursiveLocks($request);
+        }
 
         $segments = $this->normalizePath($request->getPath());
         $asset = $segments === [] ? Asset::getById(1) : Asset::getByPath('/' . implode('/', $segments));
@@ -90,6 +97,26 @@ final class LockAuthorizationPlugin extends ServerPlugin
 
         if ($isNewLock && $asset instanceof Asset\Folder && !$this->isDepthZero($request)) {
             throw new Forbidden(self::DENIED_MESSAGE);
+        }
+    }
+
+    /**
+     * A refresh keeps the depth of the stored lock, so recursive locks stored before this check existed
+     * must not be extended: refuse to refresh any lock with a non-zero depth covering the target.
+     *
+     * @throws Forbidden
+     */
+    private function rejectRecursiveLocks(RequestInterface $request): void
+    {
+        $locksPlugin = $this->server?->getPlugin('locks');
+        if (!$locksPlugin instanceof LocksPlugin) {
+            return;
+        }
+
+        foreach ($locksPlugin->getLocks($request->getPath()) as $lock) {
+            if ($lock->depth !== 0) {
+                throw new Forbidden(self::DENIED_MESSAGE);
+            }
         }
     }
 
