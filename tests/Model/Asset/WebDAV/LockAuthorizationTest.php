@@ -1,0 +1,189 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * This source file is available under the terms of the
+ * Pimcore Open Core License (POCL)
+ * Full copyright and license information is available in
+ * LICENSE.md which is distributed with this source code.
+ *
+ *  @copyright  Copyright (c) Pimcore GmbH (https://www.pimcore.com)
+ *  @license    Pimcore Open Core License (POCL)
+ */
+
+namespace Pimcore\Tests\Model\Asset\WebDAV;
+
+use Pimcore;
+use Pimcore\Model\Asset;
+use Pimcore\Model\Asset\WebDAV\Service;
+use Pimcore\Model\User;
+use Pimcore\Security\User\TokenStorageUserResolver;
+use Pimcore\Security\User\User as SecurityUser;
+use Pimcore\Tests\Support\Test\ModelTestCase;
+use ReflectionProperty;
+use Sabre\DAV\Locks\Backend\BackendInterface;
+use Sabre\DAV\Locks\Plugin as LocksPlugin;
+use Sabre\DAV\Server;
+use Sabre\HTTP\Request;
+use Sabre\HTTP\Response;
+use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
+use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
+use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
+
+/**
+ * @group model.asset.webdav
+ */
+class LockAuthorizationTest extends ModelTestCase
+{
+    private const BASE_URI = '/asset/webdav/';
+
+    private const LOCK_BODY = '<?xml version="1.0" encoding="utf-8" ?>'
+        . '<D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope>'
+        . '<D:locktype><D:write/></D:locktype><D:owner><D:href>mailto:a@example.com</D:href></D:owner></D:lockinfo>';
+
+    private ?User $createdUser = null;
+
+    private ?TokenInterface $originalToken = null;
+
+    private ?Asset $asset = null;
+
+    /** @var string[] */
+    private array $lockedPaths = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->originalToken = $this->tokenStorage()->getToken();
+    }
+
+    protected function tearDown(): void
+    {
+        $server = Service::createServer(self::BASE_URI);
+        $backend = $this->lockBackend($server);
+        foreach ($this->lockedPaths as $path) {
+            foreach ($backend->getLocks($path, false) as $lock) {
+                $backend->unlock($path, $lock);
+            }
+        }
+        $this->tokenStorage()->setToken($this->originalToken);
+        $this->asset?->delete();
+        $this->createdUser?->delete();
+
+        parent::tearDown();
+    }
+
+    public function testLockRootRequiresWritePermission(): void
+    {
+        $server = Service::createServer(self::BASE_URI);
+        $this->lockedPaths[] = '';
+        $this->loginAs($this->createUser(false));
+
+        $response = $this->dispatch($server, 'LOCK', '', ['Depth' => 'infinity', 'Timeout' => 'Second-600']);
+
+        $this->assertSame(403, $response->getStatus());
+        $this->assertCount(0, $this->lockBackend($server)->getLocks('', false));
+    }
+
+    public function testLockRequiresPublishPermissionOnFile(): void
+    {
+        $server = Service::createServer(self::BASE_URI);
+        $name = $this->createFile();
+        $this->lockedPaths[] = $name;
+        $this->loginAs($this->createUser(false));
+
+        $response = $this->dispatch($server, 'LOCK', $name, ['Depth' => '0', 'Timeout' => 'Second-600']);
+
+        $this->assertSame(403, $response->getStatus());
+        $this->assertCount(0, $this->lockBackend($server)->getLocks($name, false));
+    }
+
+    public function testRecursiveCollectionLockIsRejected(): void
+    {
+        $server = Service::createServer(self::BASE_URI);
+        $this->lockedPaths[] = '';
+        $this->loginAs($this->createUser(true));
+
+        $response = $this->dispatch($server, 'LOCK', '', ['Depth' => 'infinity', 'Timeout' => 'Second-600']);
+
+        $this->assertSame(403, $response->getStatus());
+        $this->assertCount(0, $this->lockBackend($server)->getLocks('', false));
+    }
+
+    public function testLockOfPermittedFileStillWorks(): void
+    {
+        $server = Service::createServer(self::BASE_URI);
+        $name = $this->createFile();
+        $this->lockedPaths[] = $name;
+        $this->loginAs($this->createUser(true));
+
+        $response = $this->dispatch($server, 'LOCK', $name, ['Depth' => '0', 'Timeout' => 'Second-600']);
+
+        $this->assertSame(200, $response->getStatus());
+        $this->assertCount(1, $this->lockBackend($server)->getLocks($name, false));
+    }
+
+    private function createFile(): string
+    {
+        $asset = new Asset();
+        $asset->setParent(Asset::getByPath('/'));
+        $asset->setFilename('lock-authz-' . uniqid() . '.txt');
+        $asset->setData('some content');
+        $asset->save();
+        $this->asset = $asset;
+
+        return $asset->getFilename();
+    }
+
+    private function dispatch(Server $server, string $method, string $path, array $headers = []): Response
+    {
+        $request = new Request($method, self::BASE_URI . $path, $headers);
+        $request->setBaseUrl($server->getBaseUri());
+        $request->setBody(self::LOCK_BODY);
+        $response = new Response();
+
+        $server->httpRequest = $request;
+        $server->httpResponse = $response;
+
+        try {
+            $server->invokeMethod($request, $response, false);
+        } catch (\Sabre\DAV\Exception $e) {
+            $response->setStatus($e->getHTTPCode());
+        }
+
+        return $response;
+    }
+
+    private function lockBackend(Server $server): BackendInterface
+    {
+        $plugin = $server->getPlugin('locks');
+        $this->assertInstanceOf(LocksPlugin::class, $plugin);
+
+        return (new ReflectionProperty(LocksPlugin::class, 'locksBackend'))->getValue($plugin);
+    }
+
+    private function createUser(bool $admin): User
+    {
+        $user = new User();
+        $user->setParentId(0);
+        $user->setName('webdav_lock_user_' . uniqid());
+        $user->setActive(true);
+        $user->setPassword('hashed-password-placeholder');
+        $user->setAdmin($admin);
+        $user->save();
+        $this->createdUser = $user;
+
+        return $user;
+    }
+
+    private function loginAs(User $user): void
+    {
+        $this->tokenStorage()->setToken(new UsernamePasswordToken(new SecurityUser($user), 'pimcore_admin'));
+    }
+
+    private function tokenStorage(): TokenStorageInterface
+    {
+        $resolver = Pimcore::getContainer()->get(TokenStorageUserResolver::class);
+
+        return (new ReflectionProperty(TokenStorageUserResolver::class, 'tokenStorage'))->getValue($resolver);
+    }
+}
