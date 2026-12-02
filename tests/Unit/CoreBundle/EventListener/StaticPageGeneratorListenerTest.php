@@ -49,7 +49,7 @@ class StaticPageGeneratorListenerTest extends TestCase
         (new ReflectionProperty(Site::class, 'currentSite'))->setValue(null, $site);
     }
 
-    private function enterSite(string $rootPath): void
+    private function enterSite(string $rootPath, ?int $id = null): void
     {
         $rootDocument = $this->createMock(Page::class);
         $rootDocument->method('getKey')->willReturn(basename($rootPath));
@@ -57,6 +57,9 @@ class StaticPageGeneratorListenerTest extends TestCase
         $site = new Site();
         $site->setRootDocument($rootDocument);
         $site->setRootPath($rootPath);
+        if ($id !== null) {
+            $site->setId($id);
+        }
         $this->setCurrentSite($site);
     }
 
@@ -309,15 +312,16 @@ class StaticPageGeneratorListenerTest extends TestCase
 
     /**
      * @param list<string> $files
+     * @param array<string, int> $siteMapping
      */
-    private function lookupResponse(array $files, string $requestPath): ?Response
+    private function lookupResponse(array $files, string $requestPath, array $siteMapping = ['/site1' => 1]): ?Response
     {
         $configProperty = new ReflectionProperty(PimcoreConfig::class, 'systemConfig');
         $previousConfig = $configProperty->getValue();
         $configProperty->setValue(null, ['documents' => [
             'static_page_router' => ['enabled' => true, 'route_pattern' => null],
         ]]);
-        RuntimeCache::set('sites_path_mapping', ['/site1' => 1]);
+        RuntimeCache::set('sites_path_mapping', $siteMapping);
 
         $storage = Storage::get('document_static');
         try {
@@ -404,5 +408,27 @@ class StaticPageGeneratorListenerTest extends TestCase
         $response = $this->lookupResponse(['/de.html', '/sites/de.html'], '/');
         $this->assertNotNull($response);
         $this->assertSame('cached:/sites/de.html', $response->getContent());
+    }
+
+    public function testParentSiteRequestIsNotAnsweredFromNestedSitePage(): void
+    {
+        $this->enterSite('/site', 1);
+        $this->assertNull($this->lookupResponse(
+            ['/site/child/page.html'],
+            '/child/page',
+            ['/site/child' => 2, '/site' => 1]
+        ));
+    }
+
+    public function testParentSiteRequestStillServesItsOwnPage(): void
+    {
+        $this->enterSite('/site', 1);
+        $response = $this->lookupResponse(
+            ['/site/page.html'],
+            '/page',
+            ['/site/child' => 2, '/site' => 1]
+        );
+        $this->assertNotNull($response);
+        $this->assertSame('cached:/site/page.html', $response->getContent());
     }
 }
