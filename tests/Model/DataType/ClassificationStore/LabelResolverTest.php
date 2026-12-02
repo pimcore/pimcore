@@ -24,7 +24,9 @@ use Pimcore\Model\DataObject\Classificationstore\Label\Dao as LabelDao;
 use Pimcore\Model\DataObject\Classificationstore\LabelEntityType;
 use Pimcore\Model\DataObject\Classificationstore\LabelResolver;
 use Pimcore\Model\DataObject\Classificationstore\LabelResolverInterface;
+use Pimcore\Model\DataObject\Classificationstore\ResolvedLabel;
 use Pimcore\Model\DataObject\Classificationstore\StoreConfig;
+use Pimcore\Model\DataObject\Classificationstore\SubGroupConfig;
 use Pimcore\SystemSettingsConfig;
 use Pimcore\Tests\Support\Helper\Pimcore as PimcoreModule;
 use Pimcore\Tests\Support\Test\ModelTestCase;
@@ -67,18 +69,21 @@ final class LabelResolverTest extends ModelTestCase
     private const DESCRIPTION_EN = 'The height of the article';
 
     /**
-     * Store, collection and group have no title column, so their title chain has no title rung.
+     * Store, collection, group and sub-group have no title column, so their title chain has no
+     * title rung.
      */
     private const TITLELESS_TYPES = [
         LabelEntityType::Store,
         LabelEntityType::Collection,
         LabelEntityType::Group,
+        LabelEntityType::SubGroup,
     ];
 
     private const ALL_TYPES = [
         LabelEntityType::Store,
         LabelEntityType::Collection,
         LabelEntityType::Group,
+        LabelEntityType::SubGroup,
         LabelEntityType::Key,
     ];
 
@@ -482,9 +487,147 @@ final class LabelResolverTest extends ModelTestCase
         );
     }
 
+    /**
+     * A sub-group is an entity like any other: its label row has to be reached, and a sub-group
+     * without one has to keep rendering its name.
+     */
+    public function testASubGroupResolvesItsLabelRowAndFallsBackToItsName(): void
+    {
+        $subGroup = $this->createEntity(LabelEntityType::SubGroup);
+        $this->assertInstanceOf(SubGroupConfig::class, $subGroup);
+        $subGroupId = (int) $subGroup->getId();
+
+        $this->assertSame($subGroup->getName(), $this->resolver()->getTitle($subGroup, self::LANGUAGE_DE));
+        $this->assertNull($this->resolver()->getStoredTitle($subGroup, self::LANGUAGE_DE));
+
+        $this->writeLabel(LabelEntityType::SubGroup, $subGroupId, self::LANGUAGE_DE, self::TITLE_DE, null);
+        $this->assertSame(self::TITLE_DE, $this->resolver()->getTitle($subGroup, self::LANGUAGE_DE));
+
+        $this->writeLabel(
+            LabelEntityType::SubGroup,
+            $subGroupId,
+            self::LANGUAGE_EN,
+            null,
+            self::DESCRIPTION_EN
+        );
+        $this->assertSame(
+            self::DESCRIPTION_EN,
+            $this->resolver()->getDescription($subGroup, self::LANGUAGE_DE),
+            'a sub-group description reaches the fallback language like any other entity'
+        );
+    }
+
+    /**
+     * The point of the provenance signal. A key created with no title of its own has the technical
+     * name written into its title column, so the stored title answers while nothing was ever
+     * labelled - which is exactly the false positive a caller deciding "do not translate this
+     * again" must not take.
+     */
+    public function testOnlyALabelRowIsReportedAsOneEvenWhereTheTitleColumnAnswers(): void
+    {
+        $key = $this->createEntity(LabelEntityType::Key);
+        $this->assertInstanceOf(KeyConfig::class, $key);
+        $keyId = (int) $key->getId();
+
+        $nothingStored = $this->resolver()->resolveTitle($key, self::LANGUAGE_DE);
+        $this->assertNull($nothingStored->getValue());
+        $this->assertFalse($nothingStored->isFromLabelRow());
+
+        // what the create path writes for a key whose title was left null
+        $key->setTitle($key->getName());
+        $fromColumn = $this->resolver()->resolveTitle($key, self::LANGUAGE_DE);
+        $this->assertSame($key->getName(), $fromColumn->getValue(), 'the title column still answers');
+        $this->assertFalse(
+            $fromColumn->isFromLabelRow(),
+            'the title column is a legacy rung, not a label anybody wrote'
+        );
+
+        $this->writeLabel(LabelEntityType::Key, $keyId, self::LANGUAGE_DE, self::TITLE_DE, null);
+        $fromRow = $this->resolver()->resolveTitle($key, self::LANGUAGE_DE);
+        $this->assertSame(self::TITLE_DE, $fromRow->getValue());
+        $this->assertTrue($fromRow->isFromLabelRow());
+    }
+
+    /**
+     * A row reached through the fallback chain is still a row: the signal says where the string
+     * came from, not whether it came from the language that was asked for.
+     */
+    public function testARowReachedThroughTheFallbackChainCountsAsALabelRow(): void
+    {
+        $group = $this->createEntity(LabelEntityType::Group);
+        $groupId = (int) $group->getId();
+
+        $this->writeLabel(LabelEntityType::Group, $groupId, self::LANGUAGE_EN, self::TITLE_EN, self::DESCRIPTION_EN);
+
+        $title = $this->resolver()->resolveTitle($group, self::LANGUAGE_DE_AT);
+        $this->assertSame(self::TITLE_EN, $title->getValue());
+        $this->assertTrue($title->isFromLabelRow());
+
+        $description = $this->resolver()->resolveDescription($group, self::LANGUAGE_DE_AT);
+        $this->assertSame(self::DESCRIPTION_EN, $description->getValue());
+        $this->assertTrue($description->isFromLabelRow());
+    }
+
+    /**
+     * The description has the same three rungs, and its own column is the one that is not a label.
+     */
+    public function testADescriptionFromTheEntityColumnIsNotReportedAsALabelRow(): void
+    {
+        $collection = $this->createEntity(LabelEntityType::Collection);
+        $collectionId = (int) $collection->getId();
+
+        $this->assertFalse($this->resolver()->resolveDescription($collection, self::LANGUAGE_DE)->isFromLabelRow());
+
+        $collection->setDescription(self::OWN_DESCRIPTION);
+        $fromColumn = $this->resolver()->resolveDescription($collection, self::LANGUAGE_DE);
+        $this->assertSame(self::OWN_DESCRIPTION, $fromColumn->getValue());
+        $this->assertFalse($fromColumn->isFromLabelRow());
+
+        $this->writeLabel(
+            LabelEntityType::Collection,
+            $collectionId,
+            self::LANGUAGE_DE,
+            null,
+            self::DESCRIPTION_DE
+        );
+        $fromRow = $this->resolver()->resolveDescription($collection, self::LANGUAGE_DE);
+        $this->assertSame(self::DESCRIPTION_DE, $fromRow->getValue());
+        $this->assertTrue($fromRow->isFromLabelRow());
+    }
+
+    /**
+     * The convenience accessors are the value of the resolved answer and nothing else, so the two
+     * cannot drift apart.
+     */
+    public function testTheAccessorsAreTheValueOfTheResolvedAnswer(): void
+    {
+        $key = $this->createEntity(LabelEntityType::Key);
+        $this->assertInstanceOf(KeyConfig::class, $key);
+        $key->setTitle(self::OWN_TITLE);
+        $key->setDescription(self::OWN_DESCRIPTION);
+        $keyId = (int) $key->getId();
+
+        $this->writeLabel(LabelEntityType::Key, $keyId, self::LANGUAGE_EN, self::TITLE_EN, self::DESCRIPTION_EN);
+
+        foreach ([self::LANGUAGE_DE, self::LANGUAGE_FR] as $language) {
+            $this->assertSame(
+                $this->resolver()->resolveTitle($key, $language)->getValue(),
+                $this->resolver()->getStoredTitle($key, $language),
+                self::because(LabelEntityType::Key)
+            );
+            $this->assertSame(
+                $this->resolver()->resolveDescription($key, $language)->getValue(),
+                $this->resolver()->getDescription($key, $language),
+                self::because(LabelEntityType::Key)
+            );
+        }
+
+        $this->assertInstanceOf(ResolvedLabel::class, $this->resolver()->resolveTitle($key, self::LANGUAGE_DE));
+    }
+
     private function assertBothTitlesAre(
         string $expected,
-        StoreConfig|CollectionConfig|GroupConfig|KeyConfig $entity
+        StoreConfig|CollectionConfig|GroupConfig|SubGroupConfig|KeyConfig $entity
     ): void {
         $this->assertSame($expected, $this->resolver()->getStoredTitle($entity, self::LANGUAGE_DE));
         $this->assertSame($expected, $this->resolver()->getTitle($entity, self::LANGUAGE_DE));

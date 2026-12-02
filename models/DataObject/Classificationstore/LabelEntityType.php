@@ -14,10 +14,8 @@ declare(strict_types=1);
 namespace Pimcore\Model\DataObject\Classificationstore;
 
 /**
- * The kind of classification store entity a {@see Label} row addresses.
- *
- * SubGroup has no entity in this release. It is part of the enum so that labels imported for
- * sub-groups are stored rather than refused; nothing resolves against it until the entity exists.
+ * The kind of classification store entity a {@see Label} row addresses. Every case has an entity
+ * and {@see LabelResolver} resolves against all of them.
  */
 enum LabelEntityType: string
 {

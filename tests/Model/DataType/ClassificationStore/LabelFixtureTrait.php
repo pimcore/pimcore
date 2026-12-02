@@ -23,6 +23,7 @@ use Pimcore\Model\DataObject\Classificationstore\Label\Dao as LabelDao;
 use Pimcore\Model\DataObject\Classificationstore\LabelEntityType;
 use Pimcore\Model\DataObject\Classificationstore\LabelResolver;
 use Pimcore\Model\DataObject\Classificationstore\StoreConfig;
+use Pimcore\Model\DataObject\Classificationstore\SubGroupConfig;
 
 /**
  * The configuration entities and label rows the label tests write, and their cleanup.
@@ -36,6 +37,7 @@ trait LabelFixtureTrait
     private const STORE_SCOPED_TABLES = [
         'classificationstore_collections',
         'classificationstore_groups',
+        'classificationstore_subgroups',
         'classificationstore_keys',
     ];
 
@@ -82,7 +84,7 @@ trait LabelFixtureTrait
     protected function createEntity(
         LabelEntityType $entityType,
         ?int $storeId = null
-    ): StoreConfig|CollectionConfig|GroupConfig|KeyConfig {
+    ): StoreConfig|CollectionConfig|GroupConfig|SubGroupConfig|KeyConfig {
         if ($entityType === LabelEntityType::Store) {
             return $this->createStore();
         }
@@ -90,6 +92,7 @@ trait LabelFixtureTrait
         $entity = match ($entityType) {
             LabelEntityType::Collection => new CollectionConfig(),
             LabelEntityType::Group => new GroupConfig(),
+            LabelEntityType::SubGroup => new SubGroupConfig(),
             default => new KeyConfig(),
         };
 
