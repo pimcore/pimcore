@@ -52,8 +52,7 @@ class StaticPageGeneratorListener implements EventSubscriberInterface
         protected DocumentResolver $documentResolver,
         protected RequestHelper $requestHelper,
         private Config $config,
-        private SessionStatus $sessionStatus,
-        private SystemSettingsConfig $settingsConfig
+        private SessionStatus $sessionStatus
     ) {
     }
 
@@ -261,7 +260,7 @@ class StaticPageGeneratorListener implements EventSubscriberInterface
             return false;
         }
 
-        $systemDomain = $this->settingsConfig->getSystemSettingsConfig()['general']['domain'] ?? null;
+        $systemDomain = SystemSettingsConfig::get()['general']['domain'] ?? null;
 
         return $firstSegment === $systemDomain || Site::getByDomain($firstSegment) instanceof Site;
     }
