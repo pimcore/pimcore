@@ -29,6 +29,7 @@ use Pimcore\Logger;
 use Pimcore\Model\Document\Page;
 use Pimcore\Model\Document\PageSnippet;
 use Pimcore\Model\Site;
+use Pimcore\Tool\Frontend;
 use Pimcore\Tool\Storage;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Symfony\Component\HttpFoundation\Request;
@@ -86,10 +87,15 @@ class StaticPageGeneratorListener implements EventSubscriberInterface
             return;
         }
 
-        $storage = Storage::get('document_static');
-
         try {
-            $filename = $this->resolveRequestDocumentPath($request) . '.html';
+            $documentPath = $this->resolveRequestDocumentPath($request);
+            if ($documentPath === null || !$this->isCacheLookupAllowed($documentPath)) {
+                // let the router decide, it enforces the site isolation of documents
+                return;
+            }
+
+            $filename = $documentPath . '.html';
+            $storage = Storage::get('document_static');
 
             if ($storage->fileExists($filename)) {
                 $content = $storage->read($filename);
@@ -159,10 +165,15 @@ class StaticPageGeneratorListener implements EventSubscriberInterface
      */
     private function matchesRequestPath(Request $request, Page $document): bool
     {
+        $decodedPath = rawurldecode($request->getPathInfo());
+        if (!$this->isSafeDecodedPath($decodedPath)) {
+            return false;
+        }
+
         // pretty URLs are site-relative and routed against the original request path
         // (see DocumentRouteHandler::matchRequest()), so they must not get the site root prefix
         if ($prettyUrl = $document->getPrettyUrl()) {
-            return $prettyUrl === rawurldecode($request->getPathInfo());
+            return $prettyUrl === $decodedPath;
         }
 
         try {
@@ -179,10 +190,53 @@ class StaticPageGeneratorListener implements EventSubscriberInterface
         return $document->getRealFullPath() === $requestPath;
     }
 
-    private function resolveRequestDocumentPath(Request $request): string
+    /**
+     * Only paths owned by the context of the current request may be answered from the static storage:
+     * on a site request the key must be inside the current site root, otherwise it must not belong to any site.
+     */
+    private function isCacheLookupAllowed(string $documentPath): bool
+    {
+        if (Site::isSiteRequest()) {
+            $site = Site::getCurrentSite();
+            $rootDocumentKey = '/' . $site->getRootDocument()->getKey();
+
+            return $documentPath === $rootDocumentKey
+                || str_starts_with($documentPath . '/', rtrim($site->getRootPath(), '/') . '/');
+        }
+
+        if (str_starts_with($documentPath, '/%site_')) {
+            return false;
+        }
+
+        return Frontend::getSiteIdForPath($documentPath) === null;
+    }
+
+    /**
+     * Rejects decoded paths with relative segments, backslashes or NUL bytes, which never address a document.
+     */
+    private function isSafeDecodedPath(string $path): bool
+    {
+        if (str_contains($path, '\\') || str_contains($path, "\0")) {
+            return false;
+        }
+
+        foreach (explode('/', $path) as $segment) {
+            if ($segment === '.' || $segment === '..') {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function resolveRequestDocumentPath(Request $request): ?string
     {
         $path = '';
         $filename = rawurldecode($request->getPathInfo());
+
+        if (!$this->isSafeDecodedPath($filename)) {
+            return null;
+        }
 
         if (Site::isSiteRequest()) {
             if ($request->getPathInfo() === '/') {

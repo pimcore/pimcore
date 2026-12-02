@@ -162,6 +162,40 @@ try_files $static_page_root$static_page_site$static_page_uri.html $uri /index.ph
 ```
 With `use_main_domain: true` the host is part of the path already (see below).
 
+### Keep the static pages of a site on the hosts of that site
+Pages of a site are only valid on the hosts of that site. Pimcore's routing refuses to deliver a site document on
+another host, but direct delivery by the web server does not run any PHP code: the rules above map the request URI to a
+file in the storage, no matter which host the request was sent to. The static pages of documents without pretty URL
+are stored under their full path (e.g. `/<site root>/page.html`), and the pages of site documents with pretty URL under
+`/%site_<site id>/...`, so they can be reached through any host that uses the same storage.
+
+If you use sites, restrict the direct delivery so that it only serves files owned by the requested host:
+
+- Preferably enable `use_main_domain: true` and use the `$host`-scoped root (see below), so each host only reaches the
+  files stored for its own domain.
+- Otherwise, do not deliver `/%site_...` files or files below a site root path on hosts that do not belong to that
+  site. With NGINX, e.g. disable the static page lookup for these URIs on the main host:
+  ```nginx
+  map "$host:$uri" $static_page_root_for_host {
+      default                                 $static_page_root;
+      # main host: never deliver static pages of a site
+      "~^www\.main\.example:/%site_"           /var/nonexistent;
+      "~^www\.main\.example:/site-a-root(/|$)" /var/nonexistent;
+      "~^www\.main\.example:/site-b-root(/|$)" /var/nonexistent;
+  }
+  ```
+  and use `$static_page_root_for_host` instead of `$static_page_root` in `try_files`. With Apache, add conditions to
+  the static page rewrite rule, e.g.:
+  ```apache
+  RewriteCond %{HTTP_HOST}     !^www\.main\.example$ [OR]
+  RewriteCond %{REQUEST_URI}   !^/(%site_|site-a-root(/|$)|site-b-root(/|$))
+  ```
+  On the hosts of a site, apply the same idea to the paths of the main site and of the other sites.
+
+The static page router of Pimcore (`static_page_router`) checks this itself: on a host that does not belong to a site,
+it does not deliver static pages that belong to a site, and it never delivers paths with relative segments (`.`, `..`).
+Such requests are passed on to the regular routing.
+
 ## Use Static Page HTML files with mainDomain instead path
 Enable the main domain option to get the static pages with starting main domain instead of the keys from Pimcore documents.
 

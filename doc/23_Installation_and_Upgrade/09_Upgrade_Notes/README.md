@@ -1,5 +1,21 @@
 # Upgrade Notes
 
+## Pimcore 2026.3.9
+
+### [Documents] Static page router only delivers static pages owned by the requested site
+
+When the static page router (`pimcore.documents.static_page_router.enabled`) is enabled, it no longer delivers the
+static page of a site document on a host that does not belong to that site, and it no longer delivers request paths
+with relative segments (`.`, `..`), backslashes or NUL bytes. These requests are passed on to the regular routing, which
+delivers the main site document or a 404, as it does without the static page cache.
+
+If your web server delivers the static pages directly from the storage (`public/var/tmp/pages`), it does not run this
+check. When you use sites, update the web server configuration as described in
+[Static Page Generator](../../01_Documents/12_Static_Page_Generator.md#keep-the-static-pages-of-a-site-on-the-hosts-of-that-site),
+so that the static pages of a site are only delivered on the hosts of that site.
+
+The new method `Pimcore\Tool\Frontend::getSiteIdForPath()` returns the id of the site a document path belongs to.
+
 ## Pimcore 2026.3.7
 
 ### [Documents] Ghostscript is always run in SAFER mode
