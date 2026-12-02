@@ -66,6 +66,10 @@ final class LockAuthorizationPlugin extends ServerPlugin
         }
 
         $segments = $this->normalizePath($request->getPath());
+        // the lock is stored under the requested path, so it must be the canonical path that is authorized
+        if (implode('/', $segments) !== trim($request->getPath(), '/')) {
+            throw new Forbidden(self::DENIED_MESSAGE);
+        }
         $asset = $segments === [] ? Asset::getById(1) : Asset::getByPath('/' . implode('/', $segments));
 
         if ($asset instanceof Asset) {
