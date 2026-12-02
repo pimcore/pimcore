@@ -352,7 +352,7 @@ class StaticPageGeneratorListenerTest extends TestCase
                 }
             }
             $configProperty->setValue(null, $previousConfig);
-            RuntimeCache::set('sites_path_mapping', null);
+            RuntimeCache::getInstance()->offsetUnset('sites_path_mapping');
         }
     }
 
@@ -521,7 +521,7 @@ class StaticPageGeneratorListenerTest extends TestCase
             ));
         } finally {
             $site->delete();
-            RuntimeCache::set('pimcore_system_settings_config', null);
+            RuntimeCache::getInstance()->offsetUnset('pimcore_system_settings_config');
         }
     }
 }

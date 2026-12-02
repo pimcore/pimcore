@@ -23,7 +23,7 @@ class FrontendSitePathTest extends TestCase
 {
     protected function tearDown(): void
     {
-        RuntimeCache::set('sites_path_mapping', null);
+        RuntimeCache::getInstance()->offsetUnset('sites_path_mapping');
         parent::tearDown();
     }
 
