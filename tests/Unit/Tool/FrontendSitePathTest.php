@@ -38,6 +38,24 @@ class FrontendSitePathTest extends TestCase
 
     }
 
+    public function testGetSiteIdForPathWithRootSite(): void
+    {
+        RuntimeCache::set('sites_path_mapping', ['/' => 7]);
+
+        $this->assertSame(7, Frontend::getSiteIdForPath('/'));
+        $this->assertSame(7, Frontend::getSiteIdForPath('/foo'));
+        $this->assertSame(7, Frontend::getSiteIdForPath('/foo/bar'));
+        $this->assertSame(7, Frontend::getSiteIdForDocument($this->doc('/foo')));
+    }
+
+    public function testGetSiteIdForPathPrefersLongerSiteOverRootSite(): void
+    {
+        RuntimeCache::set('sites_path_mapping', ['/site1' => 1, '/' => 7]);
+
+        $this->assertSame(1, Frontend::getSiteIdForPath('/site1/x'));
+        $this->assertSame(7, Frontend::getSiteIdForPath('/site10/x'));
+    }
+
     private function doc(string $path): Document
     {
         $document = $this->createMock(Document::class);
