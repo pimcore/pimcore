@@ -200,7 +200,7 @@ class StaticPageGeneratorListener implements EventSubscriberInterface
 
             // the owning site must be the current one, pages of nested sites belong to their own site
             return str_starts_with(rtrim($documentPath, '/') . '/', $rootPath . '/')
-                && Frontend::getSiteIdForPath($documentPath) === $site->getId();
+                && Frontend::getSiteIdForPath($documentPath) === Frontend::getSiteIdForPath($rootPath);
         }
 
         if (str_starts_with($documentPath, '/%site_') || $this->isSiteDomainStoragePath($documentPath)) {
