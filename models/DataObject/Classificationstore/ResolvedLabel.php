@@ -29,8 +29,8 @@ namespace Pimcore\Model\DataObject\Classificationstore;
  * the named constructors are the only way in, and the chain skips a row whose field is NULL or
  * empty, so `isFromLabelRow()` implies a non-null value.
  *
- * Part of {@see LabelResolverInterface} rather than @internal: the packages bound to that contract
- * read this.
+ * Part of {@see ResolvedLabelProviderInterface} rather than @internal: the packages bound to that
+ * contract read this.
  */
 final readonly class ResolvedLabel
 {

@@ -41,7 +41,7 @@ use Symfony\Contracts\Service\ResetInterface;
  *
  * @internal
  */
-final class LabelResolver implements LabelResolverInterface, ResetInterface
+final class LabelResolver implements ResolvedLabelProviderInterface, ResetInterface
 {
     /**
      * @var array<string, array<int, array<string, Label|null>>> entity type => entity id => language => label

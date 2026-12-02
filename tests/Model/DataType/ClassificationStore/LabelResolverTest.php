@@ -25,13 +25,21 @@ use Pimcore\Model\DataObject\Classificationstore\LabelEntityType;
 use Pimcore\Model\DataObject\Classificationstore\LabelResolver;
 use Pimcore\Model\DataObject\Classificationstore\LabelResolverInterface;
 use Pimcore\Model\DataObject\Classificationstore\ResolvedLabel;
+use Pimcore\Model\DataObject\Classificationstore\ResolvedLabelProviderInterface;
 use Pimcore\Model\DataObject\Classificationstore\StoreConfig;
 use Pimcore\Model\DataObject\Classificationstore\SubGroupConfig;
 use Pimcore\SystemSettingsConfig;
 use Pimcore\Tests\Support\Helper\Pimcore as PimcoreModule;
+use Pimcore\Tests\Support\Model\ShippedLabelContractResolver;
 use Pimcore\Tests\Support\Test\ModelTestCase;
 use Pimcore\Tool;
+use ReflectionClass;
+use ReflectionMethod;
 use Symfony\Contracts\Service\ResetInterface;
+use function array_map;
+use function is_subclass_of;
+use function method_exists;
+use function sort;
 
 /**
  * The title and description chains. The test environment configures `de` to fall back to `en` and
@@ -57,6 +65,24 @@ final class LabelResolverTest extends ModelTestCase
     private const TITLE_DE = 'Höhe';
 
     private const OWN_TITLE = 'Key title';
+
+    private const DESCRIPTION_ACCESSOR = 'getDescription';
+
+    /**
+     * @var list<string> sorted, as methodNamesOf() returns them
+     */
+    private const SHIPPED_CONTRACT_METHODS = ['getStoredTitle', 'getTitle', 'preload'];
+
+    /**
+     * @var list<string> the shipped three plus the two provenance lookups, inherited ones included
+     */
+    private const PROVENANCE_CONTRACT_METHODS = [
+        'getStoredTitle',
+        'getTitle',
+        'preload',
+        'resolveDescription',
+        'resolveTitle',
+    ];
 
     private const OWN_DESCRIPTION = 'Own description';
 
@@ -272,6 +298,75 @@ final class LabelResolverTest extends ModelTestCase
 
         $this->assertTrue($container->has(LabelResolverInterface::class));
         $this->assertSame($this->resolver(), $container->get(LabelResolverInterface::class));
+    }
+
+    /**
+     * The regression this pins: the contract a third party implements may not grow. A class written
+     * against the three methods that shipped has to keep satisfying it, so every addition belongs on
+     * {@see ResolvedLabelProviderInterface} instead.
+     */
+    public function testADoubleOfOnlyTheShippedMethodsStillSatisfiesTheContract(): void
+    {
+        $this->assertInstanceOf(LabelResolverInterface::class, new ShippedLabelContractResolver());
+    }
+
+    /**
+     * The same promise stated as the method set, so that an addition fails here by name rather than
+     * as an abstract-method error somewhere downstream.
+     */
+    public function testTheShippedContractDeclaresOnlyItsThreeMethods(): void
+    {
+        $this->assertSame(self::SHIPPED_CONTRACT_METHODS, self::methodNamesOf(LabelResolverInterface::class));
+    }
+
+    /**
+     * The two provenance lookups live one level down, on an interface that extends the shipped one -
+     * so a consumer injects a single contract and still reaches preload() and the plain titles.
+     */
+    public function testTheProvenanceContractExtendsTheShippedOneAndAddsTheTwoLookups(): void
+    {
+        $this->assertTrue(is_subclass_of(ResolvedLabelProviderInterface::class, LabelResolverInterface::class));
+        $this->assertSame(
+            self::PROVENANCE_CONTRACT_METHODS,
+            self::methodNamesOf(ResolvedLabelProviderInterface::class)
+        );
+    }
+
+    public function testTheProvenanceInterfaceIdResolvesToTheResolver(): void
+    {
+        $container = Pimcore::getContainer();
+
+        $this->assertTrue($container->has(ResolvedLabelProviderInterface::class));
+        $this->assertSame($this->resolver(), $container->get(ResolvedLabelProviderInterface::class));
+    }
+
+    /**
+     * getDescription() is a method of the implementation, never of the contract: nothing reaches it
+     * through an interface, and it was public on the class before the provenance lookups existed.
+     */
+    public function testTheDescriptionAccessorStaysOnTheImplementationOnly(): void
+    {
+        $this->assertTrue(method_exists(LabelResolver::class, self::DESCRIPTION_ACCESSOR));
+        $this->assertTrue((new ReflectionMethod(LabelResolver::class, self::DESCRIPTION_ACCESSOR))->isPublic());
+        $this->assertNotContains(self::DESCRIPTION_ACCESSOR, self::methodNamesOf(LabelResolverInterface::class));
+        $this->assertNotContains(
+            self::DESCRIPTION_ACCESSOR,
+            self::methodNamesOf(ResolvedLabelProviderInterface::class)
+        );
+    }
+
+    /**
+     * @return list<string> every method the interface answers to, own and inherited, sorted
+     */
+    private static function methodNamesOf(string $interface): array
+    {
+        $names = array_map(
+            static fn (ReflectionMethod $method): string => $method->getName(),
+            (new ReflectionClass($interface))->getMethods()
+        );
+        sort($names);
+
+        return $names;
     }
 
     public function testAKeyWithANullOwnTitleFallsThroughToItsName(): void
