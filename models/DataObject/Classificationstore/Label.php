@@ -112,7 +112,7 @@ final class Label extends Model\AbstractModel
 
     public function setTitle(?string $title): void
     {
-        $this->title = $title;
+        $this->title = self::absentWhenEmpty($title);
     }
 
     public function getDescription(): ?string
@@ -122,6 +122,23 @@ final class Label extends Model\AbstractModel
 
     public function setDescription(?string $description): void
     {
-        $this->description = $description;
+        $this->description = self::absentWhenEmpty($description);
+    }
+
+    /**
+     * The row carries no text at all, so it says nothing the resolver would not say without it.
+     */
+    public function isEmpty(): bool
+    {
+        return $this->title === null && $this->description === null;
+    }
+
+    /**
+     * The resolver skips an empty string as it skips NULL, so storing one would be a row that
+     * changes nothing and still reads as a written translation.
+     */
+    private static function absentWhenEmpty(?string $value): ?string
+    {
+        return $value === '' ? null : $value;
     }
 }

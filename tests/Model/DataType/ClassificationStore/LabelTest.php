@@ -24,6 +24,7 @@ use Pimcore\Model\DataObject\Classificationstore\Label\Dao as LabelDao;
 use Pimcore\Model\DataObject\Classificationstore\LabelEntityType;
 use Pimcore\Model\Exception\InvalidConfigException;
 use Pimcore\Tests\Support\Test\ModelTestCase;
+use Pimcore\Tool;
 use Psr\Log\NullLogger;
 use Symfony\Component\Console\Tester\CommandTester;
 
@@ -60,6 +61,8 @@ final class LabelTest extends ModelTestCase
     private const LANGUAGE_MAX = 'zh_Hant_TW_x_pri';
 
     private const LANGUAGE_OVERLENGTH = 'zh_Hant_TW_x_priv';
+
+    private const LANGUAGE_UNCONFIGURED = 'es_MX';
 
     protected function tearDown(): void
     {
@@ -198,6 +201,60 @@ final class LabelTest extends ModelTestCase
 
         $this->assertSame(0, $this->countLabels(LabelEntityType::Key, 4712));
         $this->assertNull(Label::getByEntity(LabelEntityType::Key, 4712, self::LANGUAGE_DE));
+    }
+
+    /**
+     * The resolver skips an empty string as it skips NULL, so the two say the same thing to every
+     * reader and would be two different rows for one state - which a write path has to be able to
+     * tell apart to express "fall back again".
+     */
+    public function testAnEmptyTextIsStoredAsAbsentRatherThanAsAnEmptyString(): void
+    {
+        $this->writeLabel(LabelEntityType::Key, 4716, self::LANGUAGE_DE, '', 'Die Höhe');
+
+        $row = Db::get()->fetchAssociative(
+            'SELECT `title`, `description` FROM `' . self::TABLE_LABELS . '`'
+            . ' WHERE `entityType` = ? AND `entityId` = ? AND `language` = ?',
+            [LabelEntityType::Key->value, 4716, self::LANGUAGE_DE]
+        );
+
+        $this->assertIsArray($row);
+        $this->assertNull($row['title']);
+        $this->assertSame('Die Höhe', $row['description']);
+    }
+
+    /**
+     * The locale is data, not a setting: a label for one the installation has not enabled yet is
+     * kept and simply not reached until it is, which is what an import of a store carrying more
+     * locales than the target needs.
+     */
+    public function testALabelForALocaleTheInstallationHasNotEnabledIsStoredAndReadBack(): void
+    {
+        $this->assertNotContains(
+            self::LANGUAGE_UNCONFIGURED,
+            Tool::getValidLanguages(),
+            'the premise of this test is that the locale is not one of the configured languages'
+        );
+
+        $this->writeLabel(LabelEntityType::Key, 4717, self::LANGUAGE_UNCONFIGURED, 'Peso', null);
+
+        $label = Label::getByEntity(LabelEntityType::Key, 4717, self::LANGUAGE_UNCONFIGURED);
+
+        $this->assertNotNull($label);
+        $this->assertSame('Peso', $label->getTitle());
+    }
+
+    public function testALabelCarryingNeitherTitleNorDescriptionReportsItselfEmpty(): void
+    {
+        $label = new Label();
+        $label->setTitle('');
+        $label->setDescription(null);
+
+        $this->assertTrue($label->isEmpty(), 'an empty string is no more text than NULL is');
+
+        $label->setTitle(self::TITLE_DE);
+
+        $this->assertFalse($label->isEmpty());
     }
 
     /**

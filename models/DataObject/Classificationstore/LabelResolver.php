@@ -13,7 +13,6 @@ declare(strict_types=1);
 
 namespace Pimcore\Model\DataObject\Classificationstore;
 
-use Pimcore\Tool;
 use Symfony\Contracts\Service\ResetInterface;
 
 /**
@@ -49,18 +48,9 @@ final class LabelResolver implements LabelResolverInterface, ResetInterface
      */
     private array $labels = [];
 
-    /**
-     * @var array<string, list<string>> language => resolved fallback chain
-     *
-     * The chain is a pure function of the language and the system settings,
-     * neither of which changes within a request, but it was rebuilt per key:
-     * `languageChain()` calls `Tool::getFallbackLanguagesFor()` and
-     * `Tool::getDefaultLanguage()`, and both read `settings_store`. Measured on
-     * an object layout carrying 600 classification store values: 1,266
-     * `SELECT * FROM settings_store WHERE id = 'system_settings'` in one
-     * request. Cleared by reset() with the labels.
-     */
-    private array $languageChains = [];
+    public function __construct(private readonly LanguageChainResolver $languageChainResolver)
+    {
+    }
 
     public function getTitle(
         StoreConfig|CollectionConfig|GroupConfig|SubGroupConfig|KeyConfig $entity,
@@ -118,7 +108,7 @@ final class LabelResolver implements LabelResolverInterface, ResetInterface
      */
     public function preload(LabelEntityType $entityType, array $entityIds, string $language): void
     {
-        $this->loadChain($entityType, $entityIds, $this->languageChain($language));
+        $this->loadChain($entityType, $entityIds, $this->languageChainResolver->get($language));
     }
 
     /**
@@ -132,7 +122,6 @@ final class LabelResolver implements LabelResolverInterface, ResetInterface
     public function reset(): void
     {
         $this->labels = [];
-        $this->languageChains = [];
     }
 
     /**
@@ -176,7 +165,7 @@ final class LabelResolver implements LabelResolverInterface, ResetInterface
         string $language,
         callable $read
     ): ?string {
-        $languages = $this->languageChain($language);
+        $languages = $this->languageChainResolver->get($language);
         $this->loadChain($entityType, [$entityId], $languages);
 
         foreach ($languages as $chainLanguage) {
@@ -235,49 +224,6 @@ final class LabelResolver implements LabelResolverInterface, ResetInterface
         foreach ($loaded as $label) {
             $this->labels[$entityType->value][$label->getEntityId()][$label->getLanguage()] = $label;
         }
-    }
-
-    /**
-     * The requested language, then the languages configured as its fallbacks - transitively, as a
-     * fallback language may configure fallbacks of its own - and last the default language, which
-     * is the rung that answers the ordinary installation: fallback_languages is empty until an
-     * operator fills it in, and without this step every such installation falls through to the
-     * technical name.
-     *
-     * The chain doubles as the visited set, so a cycle among the configured fallbacks ends here
-     * rather than looping.
-     *
-     * @return string[]
-     */
-    private function languageChain(string $language): array
-    {
-        return $this->languageChains[$language] ??= $this->buildLanguageChain($language);
-    }
-
-    private function buildLanguageChain(string $language): array
-    {
-        $chain = [];
-        $pending = [$language];
-
-        while ($pending !== []) {
-            $current = array_shift($pending);
-            if (in_array($current, $chain, true)) {
-                continue;
-            }
-
-            $chain[] = $current;
-            // breadth first, like the fallback walk of Classificationstore::getFallbackValue()
-            foreach (Tool::getFallbackLanguagesFor($current) as $fallbackLanguage) {
-                $pending[] = $fallbackLanguage;
-            }
-        }
-
-        $defaultLanguage = Tool::getDefaultLanguage();
-        if ($defaultLanguage !== null && !in_array($defaultLanguage, $chain, true)) {
-            $chain[] = $defaultLanguage;
-        }
-
-        return $chain;
     }
 
     /**
