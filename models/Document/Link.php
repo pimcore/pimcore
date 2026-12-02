@@ -114,6 +114,8 @@ class Link extends Model\Document
     /**
      * Returns the plain text path of the link
      *
+     * A direct link whose URL is rejected by the active AttributeSanitizer policy
+     * (e.g. javascript: under the strict policy) results in an empty string.
      */
     public function getHref(): string
     {
@@ -136,7 +138,8 @@ class Link extends Model\Document
                 }
             }
         } else {
-            $path = $this->getDirect();
+            $direct = $this->getDirect();
+            $path = AttributeSanitizer::getInstance()->isUrlAllowed($direct) ? $direct : '';
         }
 
         $this->href = $path;
