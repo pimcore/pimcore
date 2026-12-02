@@ -178,9 +178,7 @@ class StaticPageGeneratorListener implements EventSubscriberInterface
 
         try {
             // the site root document is not necessarily a top-level document, so compare with its full path
-            $requestPath = Site::isSiteRequest() && $request->getPathInfo() === '/'
-                ? Site::getCurrentSite()->getRootPath()
-                : $this->resolveRequestDocumentPath($request);
+            $requestPath = $this->resolveRequestDocumentPath($request);
         } catch (Exception $e) {
             Logger::error($e->getMessage());
 
@@ -198,17 +196,37 @@ class StaticPageGeneratorListener implements EventSubscriberInterface
     {
         if (Site::isSiteRequest()) {
             $site = Site::getCurrentSite();
-            $rootDocumentKey = '/' . $site->getRootDocument()->getKey();
+            $rootPath = rtrim($site->getRootPath(), '/');
 
-            return $documentPath === $rootDocumentKey
-                || str_starts_with($documentPath . '/', rtrim($site->getRootPath(), '/') . '/');
+            // the owning site must be the current one, pages of nested sites belong to their own site
+            return str_starts_with(rtrim($documentPath, '/') . '/', $rootPath . '/')
+                && Frontend::getSiteIdForPath($documentPath) === $site->getId();
         }
 
-        if (str_starts_with($documentPath, '/%site_')) {
+        if (str_starts_with($documentPath, '/%site_') || $this->isSiteDomainStoragePath($documentPath)) {
             return false;
         }
 
         return Frontend::getSiteIdForPath($documentPath) === null;
+    }
+
+    /**
+     * With the main domain storage layout, pages of sites are stored below a folder named after the site domain.
+     */
+    private function isSiteDomainStoragePath(string $documentPath): bool
+    {
+        if (!($this->config['documents']['static_page_generator']['use_main_domain'] ?? false)) {
+            return false;
+        }
+
+        $firstSegment = explode('/', ltrim($documentPath, '/'))[0];
+        foreach ((new Site\Listing())->load() as $site) {
+            if ($site->getMainDomain() === $firstSegment || in_array($firstSegment, $site->getDomains(), true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -240,10 +258,11 @@ class StaticPageGeneratorListener implements EventSubscriberInterface
 
         if (Site::isSiteRequest()) {
             if ($request->getPathInfo() === '/') {
-                $filename = '/' . Site::getCurrentSite()->getRootDocument()->getKey();
-            } else {
-                $path = Site::getCurrentSite()->getRootPath();
+                // the site root document is not necessarily a top-level document
+                return Site::getCurrentSite()->getRootPath();
             }
+
+            $path = Site::getCurrentSite()->getRootPath();
         }
 
         return $path . $filename;
