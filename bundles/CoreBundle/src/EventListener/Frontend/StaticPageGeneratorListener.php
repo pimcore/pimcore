@@ -29,6 +29,7 @@ use Pimcore\Logger;
 use Pimcore\Model\Document\Page;
 use Pimcore\Model\Document\PageSnippet;
 use Pimcore\Model\Site;
+use Pimcore\SystemSettingsConfig;
 use Pimcore\Tool\Frontend;
 use Pimcore\Tool\Storage;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
@@ -51,7 +52,8 @@ class StaticPageGeneratorListener implements EventSubscriberInterface
         protected DocumentResolver $documentResolver,
         protected RequestHelper $requestHelper,
         private Config $config,
-        private SessionStatus $sessionStatus
+        private SessionStatus $sessionStatus,
+        private SystemSettingsConfig $settingsConfig
     ) {
     }
 
@@ -94,10 +96,17 @@ class StaticPageGeneratorListener implements EventSubscriberInterface
                 return;
             }
 
-            $filename = $documentPath . '.html';
             $storage = Storage::get('document_static');
+            $filename = null;
+            foreach ($this->getStorageCandidates($request, $documentPath) as $candidate) {
+                if ($storage->fileExists($candidate)) {
+                    $filename = $candidate;
 
-            if ($storage->fileExists($filename)) {
+                    break;
+                }
+            }
+
+            if ($filename !== null) {
                 $content = $storage->read($filename);
                 $date = date(DateTimeInterface::ATOM, $storage->lastModified($filename));
 
@@ -211,7 +220,35 @@ class StaticPageGeneratorListener implements EventSubscriberInterface
     }
 
     /**
-     * With the main domain storage layout, pages of sites are stored below a folder named after the site domain.
+     * Storage keys to look up: the document path and, on a site request, the pretty URL key of the current site
+     * (see StaticPageGenerator::getStoragePath()), which is not below the site root.
+     *
+     * @return string[]
+     */
+    private function getStorageCandidates(Request $request, string $documentPath): array
+    {
+        $candidates = [$documentPath . '.html'];
+
+        $prettyUrl = rawurldecode($request->getPathInfo());
+        if (!Site::isSiteRequest() || $prettyUrl === '/') {
+            return $candidates;
+        }
+
+        $site = Site::getCurrentSite();
+        if ($this->config['documents']['static_page_generator']['use_main_domain'] ?? false) {
+            if ($site->getMainDomain()) {
+                $candidates[] = '/' . $site->getMainDomain() . $prettyUrl . '.html';
+            }
+        } elseif ($site->getId()) {
+            $candidates[] = '/%site_' . $site->getId() . $prettyUrl . '.html';
+        }
+
+        return $candidates;
+    }
+
+    /**
+     * With the main domain storage layout, pages are stored below a folder named after the domain of their site,
+     * or after the system domain for sites without a main domain.
      */
     private function isSiteDomainStoragePath(string $documentPath): bool
     {
@@ -220,13 +257,13 @@ class StaticPageGeneratorListener implements EventSubscriberInterface
         }
 
         $firstSegment = explode('/', ltrim($documentPath, '/'))[0];
-        foreach ((new Site\Listing())->load() as $site) {
-            if ($site->getMainDomain() === $firstSegment || in_array($firstSegment, $site->getDomains(), true)) {
-                return true;
-            }
+        if ($firstSegment === '') {
+            return false;
         }
 
-        return false;
+        $systemDomain = $this->settingsConfig->getSystemSettingsConfig()['general']['domain'] ?? null;
+
+        return $firstSegment === $systemDomain || Site::getByDomain($firstSegment) instanceof Site;
     }
 
     /**
