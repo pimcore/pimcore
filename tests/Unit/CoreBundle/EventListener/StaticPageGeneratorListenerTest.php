@@ -37,6 +37,11 @@ use Symfony\Component\HttpKernel\HttpKernelInterface;
 
 class StaticPageGeneratorListenerTest extends TestCase
 {
+    protected function needsDb(): bool
+    {
+        return true;
+    }
+
     protected function tearDown(): void
     {
         $this->setCurrentSite(null);
