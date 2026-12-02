@@ -35,6 +35,7 @@ use Pimcore\Model\Version\Adapter\FileSystemVersionStorageAdapter;
 use Pimcore\SystemSettingsConfig;
 use Pimcore\Tests\Support\Helper\Pimcore as PimcoreHelper;
 use Pimcore\Tests\Support\Test\ModelTestCase;
+use Pimcore\Tests\Support\Test\SnapshotIsolationTrait;
 use Pimcore\Tests\Support\Util\TestHelper;
 use Pimcore\Tool\Storage;
 use Psr\Container\ContainerInterface;
@@ -51,6 +52,8 @@ use Throwable;
  */
 class SkipInitialVersionTest extends ModelTestCase
 {
+    use SnapshotIsolationTrait;
+
     private const INITIAL_VERSION_SKIPPED = 'pimcore-asset-initial-version-skipped';
 
     private ?array $originalAssetsConfig = null;
@@ -333,6 +336,9 @@ class SkipInitialVersionTest extends ModelTestCase
     /**
      * Saved in a transaction of the caller, the check runs nested in it (a savepoint) and can't rely on taking the
      * snapshot itself: a version committed after the caller's first read has to be seen all the same.
+     *
+     * MariaDB >= 11.6.2 enables innodb_snapshot_isolation by default: there the locking read is rejected instead
+     * (error 1020), which is all that can be asked of it, as the transaction of the caller is gone then.
      */
     public function testCheckNestedInATransactionOfTheCallerSeesVersionsCommittedAfterItsSnapshot(): void
     {
@@ -340,6 +346,7 @@ class SkipInitialVersionTest extends ModelTestCase
 
         $connection = Db::get();
         $otherConnection = $this->openSecondConnection();
+        $snapshotIsolation = $this->isSnapshotIsolationEnforced($connection);
         $versionId = null;
 
         $connection->beginTransaction();
@@ -354,13 +361,22 @@ class SkipInitialVersionTest extends ModelTestCase
             // nested, like retryableFunction() in a transaction of the caller
             $connection->beginTransaction();
 
-            try {
-                $this->assertTrue($asset->getDao()->hasVersionsForUpdate());
-            } finally {
-                $connection->rollBack();
+            if ($snapshotIsolation) {
+                // MariaDB >= 11.6.2: the locking read is rejected instead of seeing the version (error 1020), and the
+                // server rolls the transaction of the caller back, savepoint included
+                $this->assertRejectedBySnapshotIsolation(static fn () => $asset->getDao()->hasVersionsForUpdate());
+                $this->resetTransactionStateAfterServerRollback($connection);
+            } else {
+                try {
+                    $this->assertTrue($asset->getDao()->hasVersionsForUpdate());
+                } finally {
+                    $connection->rollBack();
+                }
             }
         } finally {
-            $connection->rollBack();
+            while ($connection->isTransactionActive()) {
+                $connection->rollBack();
+            }
             if ($versionId !== null) {
                 $otherConnection->delete('versions', ['id' => $versionId]);
             }

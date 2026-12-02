@@ -33,6 +33,31 @@ $this->jobRunRepository->updateLogLocalized(
 );
 ```
 
+## Job Name and Lookup by Name
+
+`JobRun::getJobName()` returns the name of the job the run belongs to, or `null` if the run has no job. The name does
+not change during the life of a run.
+
+`JobRunRepositoryInterface::getLastJobRunByName()` returns the most recently modified job run of a job:
+
+```php
+$jobRun = $this->jobRunRepository->getLastJobRunByName('my_job_name');
+```
+
+The method matches the job's own name only: step names are not searched and `%` and `_` are ordinary characters. For
+job runs with a stored `jobName`, the comparison is byte for byte, so case, accents and trailing spaces make names
+distinct. Names with characters that are escaped in the stored job, such as `Feed/Sync` or `Äpfel`, are found.
+
+The lookup is indexed through the `jobName` column that the migration
+`Pimcore\Bundle\GenericExecutionEngineBundle\Migrations\Version20261201000000` adds. Before the migration has run,
+and for job runs without a stored name (names longer than 255 characters, or rows written by code that was not yet
+updated), the lookup falls back to matching the serialized job. That is slower on large tables and compares with the
+table collation, which ignores case, accents and trailing spaces, so a run whose name differs only in these can be
+found.
+
+The `jobName` column and its indexes are not part of the Doctrine mapping. `doctrine:schema:update` would drop them,
+and the lookup would then fall back to the slower query on the serialized job.
+
 ## Accessing JobStep in Handler
 
 Access the `JobStep` object in a handler via the job run's step list.

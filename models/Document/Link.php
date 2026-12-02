@@ -217,6 +217,9 @@ class Link extends Model\Document
 
     public function setInternal(?int $internal): static
     {
+        // the loaded element belongs to the previous target
+        $this->object = null;
+
         if (!empty($internal)) {
             $this->internal = $internal;
             $this->setObjectFromId();
@@ -248,6 +251,10 @@ class Link extends Model\Document
 
     public function setInternalType(?string $type): static
     {
+        if ($type !== $this->internalType) {
+            // reloaded by getElement() with the new type
+            $this->object = null;
+        }
         $this->internalType = $type;
 
         return $this;

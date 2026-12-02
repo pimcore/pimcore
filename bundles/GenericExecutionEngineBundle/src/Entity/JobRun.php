@@ -178,6 +178,11 @@ class JobRun
         return $this->job;
     }
 
+    public function getJobName(): ?string
+    {
+        return $this->getJob()?->getName();
+    }
+
     public function setJob(Job $job): void
     {
         $this->job = $job;

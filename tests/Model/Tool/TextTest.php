@@ -13,11 +13,18 @@ declare(strict_types=1);
 
 namespace Pimcore\Tests\Model\Tool;
 
+use Pimcore;
 use Pimcore\Cache\RuntimeCache;
 use Pimcore\Model\Document;
 use Pimcore\Model\Site;
+use Pimcore\Model\User;
+use Pimcore\Security\User\TokenStorageUserResolver;
+use Pimcore\Security\User\User as SecurityUser;
 use Pimcore\Tests\Support\Test\ModelTestCase;
+use Pimcore\Tests\Support\Util\TestHelper;
 use Pimcore\Tool\Text;
+use ReflectionProperty;
+use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
 
 class TextTest extends ModelTestCase
 {
@@ -35,6 +42,136 @@ class TextTest extends ModelTestCase
     protected function needsDb(): bool
     {
         return true;
+    }
+
+    protected function tearDown(): void
+    {
+        $this->setBackendUser(null);
+
+        parent::tearDown();
+    }
+
+    public function testLinkIsKeptAsStoredForUserWithoutViewPermission(): void
+    {
+        RuntimeCache::clear();
+        $this->setBackendUser($this->createBackendUser(false));
+
+        $text = sprintf(
+            'Link <a href="/stored" pimcore_id="%s" pimcore_type="document">The link</a>',
+            $this->testingDocument->getId()
+        );
+
+        $this->assertSame(
+            sprintf('Link <a href="#" pimcore_id="%s" pimcore_type="document">The link</a>', $this->testingDocument->getId()),
+            Text::wysiwygText($text)
+        );
+        $keeping = Text::wysiwygTextKeepingLinks($text);
+        $this->assertStringContainsString('pimcore_id="' . $this->testingDocument->getId() . '"', $keeping);
+        $this->assertStringContainsString('http://example2.com/testing', $keeping);
+        $this->assertStringNotContainsString('/stored', $keeping);
+    }
+
+    public function testSingleQuotedHrefIsMaskedForUserWithoutViewPermission(): void
+    {
+        RuntimeCache::clear();
+        $this->setBackendUser($this->createBackendUser(false));
+
+        $text = sprintf(
+            "<a href='/stored' pimcore_id=\"%s\" pimcore_type=\"document\">The link</a>",
+            $this->testingDocument->getId()
+        );
+
+        $this->assertSame(
+            sprintf('<a href="#" pimcore_id="%s" pimcore_type="document">The link</a>', $this->testingDocument->getId()),
+            Text::maskReferencesNotViewableByCurrentUser($text)
+        );
+    }
+
+    public function testQuotedGreaterThanSignDoesNotEndTheTagWhenMasking(): void
+    {
+        RuntimeCache::clear();
+        $this->setBackendUser($this->createBackendUser(false));
+
+        $text = sprintf(
+            '<a pimcore_id="%s" pimcore_type="document" title="a>b" href="/stored">The link</a>',
+            $this->testingDocument->getId()
+        );
+
+        $result = (string) Text::maskReferencesNotViewableByCurrentUser($text);
+        $this->assertStringNotContainsString('/stored', $result);
+        $this->assertStringContainsString('href="#"', $result);
+    }
+
+    public function testLazyImageUrlsAreMaskedForUserWithoutViewPermission(): void
+    {
+        RuntimeCache::clear();
+        $asset = TestHelper::createImageAsset('wysiwyg-lazy-');
+        $this->setBackendUser($this->createBackendUser(false));
+
+        $text = sprintf(
+            '<img src="/a.png" srcset="/a.png 1x" data-src="/a.png" data-srcset="/a.png 1x" pimcore_id="%s" pimcore_type="asset">',
+            $asset->getId()
+        );
+
+        $result = (string) Text::maskReferencesNotViewableByCurrentUser($text);
+        $this->assertStringNotContainsString('/a.png', $result);
+        $this->assertStringContainsString('pimcore_id="' . $asset->getId() . '"', $result);
+    }
+
+    public function testEditableEditmodeMasksReferenceForUserWithoutViewPermission(): void
+    {
+        RuntimeCache::clear();
+        $this->setBackendUser($this->createBackendUser(false));
+
+        $editable = new Document\Editable\Wysiwyg();
+        $editable->setDocument($this->testingDocument);
+        $editable->setDataFromResource(sprintf(
+            '<p><a href="/stored" pimcore_id="%s" pimcore_type="document">The link</a></p>',
+            $this->testingDocument->getId()
+        ));
+
+        $result = (string) $editable->getDataEditmode();
+        $this->assertStringContainsString('href="#"', $result);
+        $this->assertStringContainsString('pimcore_id="' . $this->testingDocument->getId() . '"', $result);
+        $this->assertStringContainsString('pimcore_type="document"', $result);
+        $this->assertStringNotContainsString('/stored', $result);
+        $this->assertStringNotContainsString('example2.com', $result);
+    }
+
+    public function testImageIsKeptAsStoredForUserWithoutViewPermission(): void
+    {
+        RuntimeCache::clear();
+        $asset = TestHelper::createImageAsset('wysiwyg-perm-');
+        $this->setBackendUser($this->createBackendUser(false));
+
+        $text = sprintf('<img src="/stored.png" pimcore_id="%s" pimcore_type="asset">', $asset->getId());
+
+        $masked = Text::wysiwygText($text);
+        $this->assertStringContainsString('pimcore_id="' . $asset->getId() . '"', $masked);
+        $this->assertStringContainsString('src=""', $masked);
+        $this->assertStringNotContainsString('srcset', $masked);
+        $this->assertStringNotContainsString('/stored.png', $masked);
+        $this->assertStringNotContainsString($asset->getKey(), $masked);
+    }
+
+    public function testLinkIsResolvedForAdminAndForUserWithViewPermission(): void
+    {
+        RuntimeCache::clear();
+        $text = sprintf(
+            '<a href="/old" pimcore_id="%s" pimcore_type="document">The link</a>',
+            $this->testingDocument->getId()
+        );
+        $expected = sprintf(
+            '<a href="http://example2.com/testing" pimcore_id="%s" pimcore_type="document">The link</a>',
+            $this->testingDocument->getId()
+        );
+
+        $this->setBackendUser($this->createBackendUser(true));
+        $this->assertSame($expected, Text::wysiwygText($text));
+
+        RuntimeCache::clear();
+        $this->setBackendUser($this->createBackendUser(false, $this->testingDocument));
+        $this->assertSame($expected, Text::wysiwygText($text));
     }
 
     public function testWysiwygText(): void
@@ -179,5 +316,33 @@ class TextTest extends ModelTestCase
         $site->save();
 
         return $site;
+    }
+
+    private function setBackendUser(?User $user): void
+    {
+        $resolver = Pimcore::getContainer()->get(TokenStorageUserResolver::class);
+        $storage = (new ReflectionProperty(TokenStorageUserResolver::class, 'tokenStorage'))->getValue($resolver);
+        $storage->setToken($user === null ? null : new UsernamePasswordToken(new SecurityUser($user), 'pimcore_admin'));
+    }
+
+    private function createBackendUser(bool $admin, ?Document\Page $viewable = null): User
+    {
+        $user = new User();
+        $user->setParentId(0);
+        $user->setName('wysiwyg-links-' . uniqid());
+        $user->setActive(true);
+        $user->setAdmin($admin);
+        $user->setPermissions(['documents', 'objects', 'assets']);
+        if ($viewable !== null) {
+            $workspace = new User\Workspace\Document();
+            $workspace->setCid($viewable->getId());
+            $workspace->setCpath($viewable->getRealFullPath());
+            $workspace->setList(true);
+            $workspace->setView(true);
+            $user->setWorkspacesDocument([$workspace]);
+        }
+        $user->save();
+
+        return $user;
     }
 }

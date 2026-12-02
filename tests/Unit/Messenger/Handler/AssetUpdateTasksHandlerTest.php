@@ -208,7 +208,21 @@ class AssetUpdateTasksHandlerTest extends TestCase
 
     private function handle(Asset\Document $document): void
     {
-        $handler = new AssetUpdateTasksHandler(new NullLogger(), $this->longRunningHelper, $this->lockFactory);
+        // the handler reloads the current state from the database before it saves: here that is the mock itself
+        $handler = new class($document, $this->longRunningHelper, $this->lockFactory) extends AssetUpdateTasksHandler {
+            public function __construct(
+                private readonly Asset\Document $current,
+                LongRunningHelper $longRunningHelper,
+                LockFactory $lockFactory
+            ) {
+                parent::__construct(new NullLogger(), $longRunningHelper, $lockFactory);
+            }
+
+            protected function loadCurrentState(int $id): ?Asset
+            {
+                return $this->current;
+            }
+        };
         $handler(new AssetUpdateTasksMessage((int) $document->getId()));
     }
 
