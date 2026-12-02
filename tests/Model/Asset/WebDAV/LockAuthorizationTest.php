@@ -17,9 +17,11 @@ use Pimcore;
 use Pimcore\Model\Asset;
 use Pimcore\Model\Asset\WebDAV\Service;
 use Pimcore\Model\User;
+use Pimcore\Model\User\Workspace\Asset as AssetWorkspace;
 use Pimcore\Security\User\TokenStorageUserResolver;
 use Pimcore\Security\User\User as SecurityUser;
 use Pimcore\Tests\Support\Test\ModelTestCase;
+use Pimcore\Tests\Support\Util\TestHelper;
 use ReflectionProperty;
 use Sabre\DAV\Locks\Backend\BackendInterface;
 use Sabre\DAV\Locks\LockInfo;
@@ -48,6 +50,10 @@ class LockAuthorizationTest extends ModelTestCase
 
     private ?Asset $asset = null;
 
+    private ?Asset\Folder $workspaceFolder = null;
+
+    private ?User\Role $createdRole = null;
+
     /** @var string[] */
     private array $lockedPaths = [];
 
@@ -68,6 +74,8 @@ class LockAuthorizationTest extends ModelTestCase
         }
         $this->tokenStorage()->setToken($this->originalToken);
         $this->asset?->delete();
+        $this->workspaceFolder?->delete();
+        $this->createdRole?->delete();
         $this->createdUser?->delete();
 
         parent::tearDown();
@@ -210,6 +218,66 @@ class LockAuthorizationTest extends ModelTestCase
 
         $this->assertSame(200, $response->getStatus());
         $this->assertCount(1, $this->lockBackend($server)->getLocks($name, false));
+    }
+
+    public function testLockOfMissingPathIsAllowedWithCreatePermissionOnParent(): void
+    {
+        $server = Service::createServer(self::BASE_URI);
+        $this->workspaceFolder = TestHelper::createAssetFolder('lock-authz-ws-');
+        $path = $this->workspaceFolder->getKey() . '/new-resource.txt';
+        $this->lockedPaths[] = $path;
+        $this->loginAs($this->createUserWithWorkspace($this->workspaceFolder, true));
+
+        $response = $this->dispatch($server, 'LOCK', $path, ['Depth' => '0', 'Timeout' => 'Second-600']);
+
+        $this->assertContains($response->getStatus(), [200, 201]);
+        $this->assertCount(1, $this->lockBackend($server)->getLocks($path, false));
+        $this->assertInstanceOf(Asset::class, Asset::getByPath($this->workspaceFolder->getRealFullPath() . '/new-resource.txt'));
+    }
+
+    public function testLockOfMissingPathIsForbiddenWithoutCreatePermissionOnParent(): void
+    {
+        $server = Service::createServer(self::BASE_URI);
+        $this->workspaceFolder = TestHelper::createAssetFolder('lock-authz-ws-');
+        $path = $this->workspaceFolder->getKey() . '/new-resource.txt';
+        $this->lockedPaths[] = $path;
+        $this->loginAs($this->createUserWithWorkspace($this->workspaceFolder, false));
+
+        $response = $this->dispatch($server, 'LOCK', $path, ['Depth' => '0', 'Timeout' => 'Second-600']);
+
+        $this->assertSame(403, $response->getStatus());
+        $this->assertCount(0, $this->lockBackend($server)->getLocks($path, false));
+        $this->assertNull(Asset::getByPath($this->workspaceFolder->getRealFullPath() . '/new-resource.txt'));
+    }
+
+    private function createUserWithWorkspace(Asset $folder, bool $create): User
+    {
+        $workspace = new AssetWorkspace();
+        $workspace->setCid($folder->getId());
+        $workspace->setCpath($folder->getRealFullPath());
+        $workspace->setList(true);
+        $workspace->setView(true);
+        $workspace->setCreate($create);
+
+        $role = new User\Role();
+        $role->setParentId(0);
+        $role->setName('webdav_lock_role_' . uniqid());
+        $role->setPermissions(['assets']);
+        $role->setWorkspacesAsset([$workspace]);
+        $role->save();
+        $this->createdRole = $role;
+
+        $user = new User();
+        $user->setParentId(0);
+        $user->setName('webdav_lock_ws_user_' . uniqid());
+        $user->setActive(true);
+        $user->setAdmin(false);
+        $user->setPermissions(['assets']);
+        $user->setRoles([$role->getId()]);
+        $user->save();
+        $this->createdUser = $user;
+
+        return $user;
     }
 
     private function storeLock(Server $server, string $uri, int $depth): string
