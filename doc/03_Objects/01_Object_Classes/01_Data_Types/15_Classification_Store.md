@@ -180,6 +180,94 @@ Setting a key's `enabled` flag to `false` is not a soft delete. Note the followi
 ![Classification store - group collections](../../../img/Objects_ClassificationStore_group_collections_grid.png)
 
 
+## Localizing the configuration
+
+Two different things are called localization here. They are stored apart, authored apart and
+resolved apart, and confusing them is the usual source of "my translation does not show up":
+
+* **A localized value** is the value of a key, held once per language. It is switched on per key
+  (`KeyConfig::setLocalized()`) and is about what an editor *types into* the key.
+* **A localized label** is what the configuration itself is *called* - the title and description of
+  a store, collection, group, sub group or key, and the labels of a select key's options. It is
+  about what an editor *reads*, and it is what this section describes.
+
+### Where labels are stored
+
+| what | table | addressed by |
+|---|---|---|
+| the title and description of an entity | `classificationstore_labels` | `(entityType, entityId, language)` |
+| the label of one option of a `select` or `multiselect` key | `classificationstore_option_labels` | `(keyId, optionValue, language)` |
+
+A locale is stored **verbatim** and is not validated against the configured languages. A store
+imported with labels in a locale the installation has not enabled keeps them and simply does not
+reach them until that locale is switched on. The column is `VARCHAR(16)`; a longer value is refused
+rather than silently truncated, because strict SQL mode is off in the default connection.
+
+### Where labels are authored
+
+The store editor's **Localization** tab is the one place for entity labels. It lists the store's own
+entities - keys, sub groups, groups or collections - one row each, with a column per language, and
+saves a cell as it is edited. A store that holds no label at all still lists every entity, because
+the rows come from the configuration rather than from the label table.
+
+Option labels keep their own editor, reached from the key definition dialog, because an option label
+is addressed by the option's **value** and that dialog is the only place the value can be rewritten.
+
+### How a label is resolved
+
+A title is resolved in this order, stopping at the first that answers:
+
+1. the requested language,
+2. the languages configured as its fallbacks, transitively,
+3. the installation's default language,
+4. **for a key only**, the key's own `title` column,
+5. the entity's technical `name`.
+
+A description runs the same languages and then stops at the entity's own `description`; it never
+falls through to the name. A stored value that is `NULL` or empty counts as absent, so clearing a
+field and letting the label fall back again are the same gesture.
+
+### Telling a translated label from a technical name
+
+Only rung 1 and rung 2 produce a string that is actually written in the requested language. The ones
+below them do not: a key's own `title` column is filled with the technical name by the create path,
+and a name is the same string in every language.
+
+That is why the layout payloads publish `titleTranslated`, `descriptionTranslated` and
+`tooltipTranslated` beside the values, and why
+`Pimcore\Model\DataObject\Classificationstore\ResolvedLabelProviderInterface` answers a
+`ResolvedLabel` carrying both the value and where it came from. **A consumer renders the string as it
+stands only when the flag is `true`**, and otherwise treats it as something that still wants
+translating. A payload that does not carry the member at all is treated as `false`, which is what an
+older backend produces.
+
+### The relationship with shared translations
+
+An entity that has **no** label row renders its technical name, and Studio looks that name up in the
+shared translations like any other interface string. Studio also collects the keys it did not find
+and creates them empty, so a Classification Store key with no label appears in the Translations grid
+ready to be filled in. This is long-standing behaviour and it is how installations translated the
+configuration before labels existed.
+
+Authoring a label switches that off for the entity in question: the backend reports the label as
+already translated, the editor renders it as it stands, nothing is looked up and no shared
+translation is created. The two mechanisms therefore do not fight - the label wins where there is
+one, and the shared translation keeps answering where there is not.
+
+The auto-creation itself can be switched off installation-wide with
+`pimcore_studio_backend.translations.auto_create_missing_keys: false`; manual creation through the
+Translations screen is unaffected.
+
+### Option labels follow the option's value
+
+An option label is addressed by `(keyId, optionValue, language)`, and nothing in the key definition
+gives an option a stable identity: renaming an option is indistinguishable from removing one and
+adding another. A definition update therefore **drops the option labels of values the key no longer
+declares** - a renamed option starts without labels rather than keeping ones no reader would ever
+reach. Two cases delete nothing: a key whose options come from a provider, and a key whose options
+cannot be resolved at all.
+
+
 ## Class definition
 
 * Localization is chosen per key: a key's own `localized` flag decides
