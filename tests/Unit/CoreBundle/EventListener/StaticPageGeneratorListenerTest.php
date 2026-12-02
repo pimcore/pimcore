@@ -352,7 +352,7 @@ class StaticPageGeneratorListenerTest extends TestCase
                 }
             }
             $configProperty->setValue(null, $previousConfig);
-            RuntimeCache::getInstance()->offsetUnset('sites_path_mapping');
+            RuntimeCache::clear();
         }
     }
 
