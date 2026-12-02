@@ -391,4 +391,18 @@ class StaticPageGeneratorListenerTest extends TestCase
         $this->assertNotNull($response);
         $this->assertSame('cached:/site1/child.html', $response->getContent());
     }
+
+    public function testNestedSiteRootRequestIsNotAnsweredFromBareKeyEntry(): void
+    {
+        $this->enterSite('/sites/de');
+        $this->assertNull($this->lookupResponse(['/de.html'], '/'));
+    }
+
+    public function testNestedSiteRootRequestIsAnsweredFromFullRootPathEntry(): void
+    {
+        $this->enterSite('/sites/de');
+        $response = $this->lookupResponse(['/de.html', '/sites/de.html'], '/');
+        $this->assertNotNull($response);
+        $this->assertSame('cached:/sites/de.html', $response->getContent());
+    }
 }
