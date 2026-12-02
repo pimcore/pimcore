@@ -426,6 +426,31 @@ class StaticPageGeneratorListenerTest extends TestCase
         $this->assertSame('cached:/site1/child.html', $response->getContent());
     }
 
+    public function testSiteRequestServesCachedPrettyUrlPageStoredUnderSiteSpecificPath(): void
+    {
+        $this->enterSite('/site1', 1);
+        $response = $this->lookupResponse(['/%site_1/products.html'], '/products');
+        $this->assertNotNull($response);
+        $this->assertSame('cached:/%site_1/products.html', $response->getContent());
+    }
+
+    public function testSiteRequestServesCachedPrettyUrlPageStoredUnderSiteMainDomain(): void
+    {
+        $this->enterSite('/site1', 1);
+        Site::getCurrentSite()->setMainDomain('site-a.example');
+        $response = $this->lookupResponse(['/site-a.example/products.html'], '/products', ['/site1' => 1], true);
+        $this->assertNotNull($response);
+        $this->assertSame('cached:/site-a.example/products.html', $response->getContent());
+    }
+
+    public function testSiteRequestDoesNotServePrettyUrlPageOfAnotherSite(): void
+    {
+        $this->enterSite('/site1', 1);
+        $this->assertNull(
+            $this->lookupResponse(['/%site_2/products.html'], '/products', ['/site1' => 1, '/site2' => 2])
+        );
+    }
+
     public function testNestedSiteRootRequestIsNotAnsweredFromBareKeyEntry(): void
     {
         $this->enterSite('/sites/de');
