@@ -23,11 +23,15 @@ use Pimcore\Http\Request\Resolver\PimcoreContextResolver;
 use Pimcore\Http\Request\Resolver\StaticPageResolver;
 use Pimcore\Http\RequestHelper;
 use Pimcore\Model\Document\Page;
+use Pimcore\Cache\RuntimeCache;
+use Pimcore\Config as PimcoreConfig;
 use Pimcore\Model\Site;
 use Pimcore\Tests\Support\Test\TestCase;
+use Pimcore\Tool\Storage;
 use ReflectionProperty;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Event\RequestEvent;
 use Symfony\Component\HttpKernel\Event\ResponseEvent;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
 
@@ -301,5 +305,90 @@ class StaticPageGeneratorListenerTest extends TestCase
 
         $request = Request::create('/products', 'GET', [], [], [], ['HTTP_ACCEPT' => 'text/html']);
         $this->dispatchResponse($listener, $request, new Response('body', 200, ['Cache-Control' => 'no-store']));
+    }
+
+    /**
+     * @param list<string> $files
+     */
+    private function lookupResponse(array $files, string $requestPath): ?Response
+    {
+        $configProperty = new ReflectionProperty(PimcoreConfig::class, 'systemConfig');
+        $previousConfig = $configProperty->getValue();
+        $configProperty->setValue(null, ['documents' => [
+            'static_page_router' => ['enabled' => true, 'route_pattern' => null],
+        ]]);
+        RuntimeCache::set('sites_path_mapping', ['/site1' => 1]);
+
+        $storage = Storage::get('document_static');
+        try {
+            foreach ($files as $file) {
+                $storage->write($file, 'cached:' . $file);
+            }
+
+            [$listener] = $this->makeListener(null);
+            $request = Request::create($requestPath, 'GET', [], [], [], ['HTTP_ACCEPT' => 'text/html']);
+            $event = new RequestEvent(
+                $this->createMock(HttpKernelInterface::class),
+                $request,
+                HttpKernelInterface::MAIN_REQUEST
+            );
+            $listener->onKernelRequest($event);
+
+            return $event->getResponse();
+        } finally {
+            foreach ($files as $file) {
+                if ($storage->fileExists($file)) {
+                    $storage->delete($file);
+                }
+            }
+            $configProperty->setValue(null, $previousConfig);
+            RuntimeCache::set('sites_path_mapping', null);
+        }
+    }
+
+    public function testMainDomainDoesNotServeCachedPageInsideSiteRoot(): void
+    {
+        $this->assertNull($this->lookupResponse(['/site1/child.html'], '/site1/child'));
+    }
+
+    public function testMainDomainDoesNotServeCachedSitePrettyUrlEntry(): void
+    {
+        $this->assertNull($this->lookupResponse(['/%site_1/my-pretty-url.html'], '/%25site_1/my-pretty-url'));
+    }
+
+    public function testMainDomainStillServesCachedMainSitePage(): void
+    {
+        $response = $this->lookupResponse(['/en/page.html'], '/en/page');
+        $this->assertNotNull($response);
+        $this->assertSame('cached:/en/page.html', $response->getContent());
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function dotSegmentPaths(): array
+    {
+        return [
+            'dot segment' => ['/./en/page'],
+            'parent segment' => ['/a/../en/page'],
+            'encoded parent segment' => ['/a/..%2Fen/page'],
+            'encoded dot segment' => ['/%2e/en/page'],
+        ];
+    }
+
+    /**
+     * @dataProvider dotSegmentPaths
+     */
+    public function testPathsWithDotSegmentsAreNotServedFromStorage(string $path): void
+    {
+        $this->assertNull($this->lookupResponse(['/en/page.html'], $path));
+    }
+
+    public function testSiteRequestStillServesCachedPageOfItsOwnSite(): void
+    {
+        $this->enterSite('/site1');
+        $response = $this->lookupResponse(['/site1/child.html'], '/child');
+        $this->assertNotNull($response);
+        $this->assertSame('cached:/site1/child.html', $response->getContent());
     }
 }
