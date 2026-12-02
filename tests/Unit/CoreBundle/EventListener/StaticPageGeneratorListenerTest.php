@@ -314,12 +314,13 @@ class StaticPageGeneratorListenerTest extends TestCase
      * @param list<string> $files
      * @param array<string, int> $siteMapping
      */
-    private function lookupResponse(array $files, string $requestPath, array $siteMapping = ['/site1' => 1]): ?Response
+    private function lookupResponse(array $files, string $requestPath, array $siteMapping = ['/site1' => 1], bool $useMainDomain = false): ?Response
     {
         $configProperty = new ReflectionProperty(PimcoreConfig::class, 'systemConfig');
         $previousConfig = $configProperty->getValue();
         $configProperty->setValue(null, ['documents' => [
             'static_page_router' => ['enabled' => true, 'route_pattern' => null],
+            'static_page_generator' => ['use_main_domain' => $useMainDomain],
         ]]);
         RuntimeCache::set('sites_path_mapping', $siteMapping);
 
@@ -430,5 +431,23 @@ class StaticPageGeneratorListenerTest extends TestCase
         );
         $this->assertNotNull($response);
         $this->assertSame('cached:/site/page.html', $response->getContent());
+    }
+
+    public function testMainDomainDoesNotServeCachedPageStoredUnderSiteHostPrefix(): void
+    {
+        // with use_main_domain, pages of a site are stored as /<site main domain>/<path>.html
+        $site = Site::create(['rootId' => 1, 'domains' => [], 'mainDomain' => 'site-a.example']);
+        $site->save();
+
+        try {
+            $this->assertNull($this->lookupResponse(
+                ['/site-a.example/products.html'],
+                '/site-a.example/products',
+                ['/site1' => 1],
+                true
+            ));
+        } finally {
+            $site->delete();
+        }
     }
 }
