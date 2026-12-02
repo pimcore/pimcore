@@ -170,6 +170,63 @@ class LockAuthorizationTest extends ModelTestCase
         $this->assertSame(403, $response->getStatus());
     }
 
+    public function testRefreshWithoutPublishPermissionIsRejectedAndLockRemains(): void
+    {
+        $server = Service::createServer(self::BASE_URI);
+        $name = $this->createFile();
+        $this->lockedPaths[] = $name;
+        $token = $this->storeLock($server, $name, 0);
+        $this->loginAs($this->createUser(false));
+
+        $response = $this->dispatch(
+            $server,
+            'LOCK',
+            $name,
+            ['If' => '(<' . $token . '>)', 'Timeout' => 'Second-600'],
+            ''
+        );
+
+        $this->assertSame(403, $response->getStatus());
+        $locks = $this->lockBackend($server)->getLocks($name, false);
+        $this->assertCount(1, $locks);
+        $this->assertSame('opaquelocktoken:' . $locks[0]->token, $token);
+    }
+
+    public function testRefreshWithPublishPermissionStillWorks(): void
+    {
+        $server = Service::createServer(self::BASE_URI);
+        $name = $this->createFile();
+        $this->lockedPaths[] = $name;
+        $token = $this->storeLock($server, $name, 0);
+        $this->loginAs($this->createUser(true));
+
+        $response = $this->dispatch(
+            $server,
+            'LOCK',
+            $name,
+            ['If' => '(<' . $token . '>)', 'Timeout' => 'Second-600'],
+            ''
+        );
+
+        $this->assertSame(200, $response->getStatus());
+        $this->assertCount(1, $this->lockBackend($server)->getLocks($name, false));
+    }
+
+    private function storeLock(Server $server, string $uri, int $depth): string
+    {
+        $lock = new LockInfo();
+        $lock->owner = 'seeded';
+        $lock->token = uniqid('seeded-', true);
+        $lock->timeout = 600;
+        $lock->created = time();
+        $lock->scope = LockInfo::EXCLUSIVE;
+        $lock->depth = $depth;
+        $lock->uri = $uri;
+        $this->lockBackend($server)->lock($uri, $lock);
+
+        return 'opaquelocktoken:' . $lock->token;
+    }
+
     private function storeRecursiveLock(Server $server, string $uri): string
     {
         $lock = new LockInfo();
