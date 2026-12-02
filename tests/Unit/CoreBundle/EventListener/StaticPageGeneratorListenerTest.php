@@ -474,4 +474,24 @@ class StaticPageGeneratorListenerTest extends TestCase
             $site->delete();
         }
     }
+
+    public function testMainDomainDoesNotServeCachedPageStoredUnderSystemDomainPrefixOfSiteWithoutMainDomain(): void
+    {
+        // with use_main_domain, a site without a main domain is stored below the system domain folder
+        RuntimeCache::set('pimcore_system_settings_config', ['general' => ['domain' => 'main.example']]);
+        $site = Site::create(['rootId' => 1, 'domains' => ['site-b.example'], 'mainDomain' => '']);
+        $site->save();
+
+        try {
+            $this->assertNull($this->lookupResponse(
+                ['/main.example/products.html'],
+                '/main.example/products',
+                ['/site1' => 1],
+                true
+            ));
+        } finally {
+            $site->delete();
+            RuntimeCache::set('pimcore_system_settings_config', null);
+        }
+    }
 }
