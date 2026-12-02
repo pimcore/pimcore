@@ -250,6 +250,27 @@ class LockAuthorizationTest extends ModelTestCase
         $this->assertNull(Asset::getByPath($this->workspaceFolder->getRealFullPath() . '/new-resource.txt'));
     }
 
+    public function testLockPathWithReservedCharactersIsNotStoredUnderNonCanonicalUri(): void
+    {
+        $server = Service::createServer(self::BASE_URI);
+        $asset = new Asset();
+        $asset->setParent(Asset::getByPath('/'));
+        $asset->setFilename('lock-authz-' . uniqid() . '-reserved.txt');
+        $asset->setData('some content');
+        $asset->save();
+        $this->asset = $asset;
+
+        $rawName = str_replace('-reserved', '#reserved', $asset->getFilename());
+        $this->lockedPaths[] = $rawName;
+        $this->lockedPaths[] = $asset->getFilename();
+        $this->loginAs($this->createUser(true));
+
+        $this->dispatch($server, 'LOCK', str_replace('#', '%23', $rawName), ['Depth' => '0', 'Timeout' => 'Second-600']);
+
+        // a lock must never be recorded under a URI other than the one that was authorized
+        $this->assertCount(0, $this->lockBackend($server)->getLocks($rawName, false));
+    }
+
     private function createUserWithWorkspace(Asset $folder, bool $create): User
     {
         $workspace = new AssetWorkspace();
