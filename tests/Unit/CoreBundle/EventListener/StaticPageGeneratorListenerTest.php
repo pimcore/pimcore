@@ -389,6 +389,30 @@ class StaticPageGeneratorListenerTest extends TestCase
         $this->assertNull($this->lookupResponse(['/en/page.html'], $path));
     }
 
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function unsafeCharacterPaths(): array
+    {
+        return [
+            'encoded backslash' => ['/en%5Cpage'],
+            'encoded backslash before segment' => ['/%5Cen/page'],
+            'encoded nul byte' => ['/en%00/page'],
+            'encoded nul byte suffix' => ['/en/page%00'],
+        ];
+    }
+
+    /**
+     * @dataProvider unsafeCharacterPaths
+     */
+    public function testPathsWithBackslashOrNulByteAreNotServedFromStorage(string $path): void
+    {
+        $this->assertNull($this->lookupResponse(['/en/page.html'], $path));
+
+        $this->enterSite('/site1');
+        $this->assertNull($this->lookupResponse(['/site1/en/page.html'], $path));
+    }
+
     public function testSiteRequestStillServesCachedPageOfItsOwnSite(): void
     {
         $this->enterSite('/site1');
