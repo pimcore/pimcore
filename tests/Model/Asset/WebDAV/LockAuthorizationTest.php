@@ -22,6 +22,7 @@ use Pimcore\Security\User\User as SecurityUser;
 use Pimcore\Tests\Support\Test\ModelTestCase;
 use ReflectionProperty;
 use Sabre\DAV\Locks\Backend\BackendInterface;
+use Sabre\DAV\Locks\LockInfo;
 use Sabre\DAV\Locks\Plugin as LocksPlugin;
 use Sabre\DAV\Server;
 use Sabre\HTTP\Request;
@@ -122,6 +123,68 @@ class LockAuthorizationTest extends ModelTestCase
         $this->assertCount(1, $this->lockBackend($server)->getLocks($name, false));
     }
 
+    public function testRefreshOfRecursiveCollectionLockIsRejected(): void
+    {
+        $server = Service::createServer(self::BASE_URI);
+        $this->lockedPaths[] = '';
+        $token = $this->storeRecursiveLock($server, '');
+        $this->loginAs($this->createUser(true));
+
+        $response = $this->dispatch(
+            $server,
+            'LOCK',
+            '',
+            ['If' => '(<' . $token . '>)', 'Timeout' => 'Second-600'],
+            ''
+        );
+
+        $this->assertSame(403, $response->getStatus());
+    }
+
+    public function testRefreshThroughRecursiveParentLockIsRejected(): void
+    {
+        $server = Service::createServer(self::BASE_URI);
+        $folder = new Asset\Folder();
+        $folder->setParent(Asset::getByPath('/'));
+        $folder->setKey('lock-authz-dir-' . uniqid());
+        $folder->save();
+        $this->asset = $folder;
+        $file = new Asset();
+        $file->setParent($folder);
+        $file->setFilename('child.txt');
+        $file->setData('some content');
+        $file->save();
+        $folderPath = $folder->getKey();
+        $this->lockedPaths[] = $folderPath;
+        $token = $this->storeRecursiveLock($server, $folderPath);
+        $this->loginAs($this->createUser(true));
+
+        $response = $this->dispatch(
+            $server,
+            'LOCK',
+            $folderPath . '/child.txt',
+            ['If' => '(<' . $token . '>)', 'Timeout' => 'Second-600'],
+            ''
+        );
+
+        $this->assertSame(403, $response->getStatus());
+    }
+
+    private function storeRecursiveLock(Server $server, string $uri): string
+    {
+        $lock = new LockInfo();
+        $lock->owner = 'legacy';
+        $lock->token = uniqid('legacy-', true);
+        $lock->timeout = 600;
+        $lock->created = time();
+        $lock->scope = LockInfo::EXCLUSIVE;
+        $lock->depth = Server::DEPTH_INFINITY;
+        $lock->uri = $uri;
+        $this->lockBackend($server)->lock($uri, $lock);
+
+        return 'opaquelocktoken:' . $lock->token;
+    }
+
     private function createFile(): string
     {
         $asset = new Asset();
@@ -134,11 +197,11 @@ class LockAuthorizationTest extends ModelTestCase
         return $asset->getFilename();
     }
 
-    private function dispatch(Server $server, string $method, string $path, array $headers = []): Response
+    private function dispatch(Server $server, string $method, string $path, array $headers = [], string $body = self::LOCK_BODY): Response
     {
         $request = new Request($method, self::BASE_URI . $path, $headers);
         $request->setBaseUrl($server->getBaseUri());
-        $request->setBody(self::LOCK_BODY);
+        $request->setBody($body);
         $response = new Response();
 
         $server->httpRequest = $request;
