@@ -171,7 +171,8 @@ class AddToUpdateTaskQueueCommand extends AbstractCommand
         if ($input->getOption('parent')) {
             $parent = Asset::getById((int) $input->getOption('parent'));
             if ($parent instanceof Asset\Folder) {
-                $conditions[] = "path LIKE '" . Helper::escapeLike($parent->getRealFullPath()) . "/%'";
+                $conditions[] = 'path LIKE ?';
+                $conditionVariables[] = Helper::escapeLike($parent->getRealFullPath()) . '/%';
             } else {
                 throw new InvalidOptionException($input->getOption('parent') . ' is not a valid asset folder ID!');
             }
