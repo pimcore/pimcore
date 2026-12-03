@@ -24,12 +24,22 @@ use Pimcore\Model\DataObject\Classificationstore\Label\Dao as LabelDao;
 use Pimcore\Model\DataObject\Classificationstore\LabelEntityType;
 use Pimcore\Model\DataObject\Classificationstore\LabelResolver;
 use Pimcore\Model\DataObject\Classificationstore\LabelResolverInterface;
+use Pimcore\Model\DataObject\Classificationstore\ResolvedLabel;
+use Pimcore\Model\DataObject\Classificationstore\ResolvedLabelProviderInterface;
 use Pimcore\Model\DataObject\Classificationstore\StoreConfig;
+use Pimcore\Model\DataObject\Classificationstore\SubGroupConfig;
 use Pimcore\SystemSettingsConfig;
 use Pimcore\Tests\Support\Helper\Pimcore as PimcoreModule;
+use Pimcore\Tests\Support\Model\ShippedLabelContractResolver;
 use Pimcore\Tests\Support\Test\ModelTestCase;
 use Pimcore\Tool;
+use ReflectionClass;
+use ReflectionMethod;
 use Symfony\Contracts\Service\ResetInterface;
+use function array_map;
+use function is_subclass_of;
+use function method_exists;
+use function sort;
 
 /**
  * The title and description chains. The test environment configures `de` to fall back to `en` and
@@ -56,6 +66,24 @@ final class LabelResolverTest extends ModelTestCase
 
     private const OWN_TITLE = 'Key title';
 
+    private const DESCRIPTION_ACCESSOR = 'getDescription';
+
+    /**
+     * @var list<string> sorted, as methodNamesOf() returns them
+     */
+    private const SHIPPED_CONTRACT_METHODS = ['getStoredTitle', 'getTitle', 'preload'];
+
+    /**
+     * @var list<string> the shipped three plus the two provenance lookups, inherited ones included
+     */
+    private const PROVENANCE_CONTRACT_METHODS = [
+        'getStoredTitle',
+        'getTitle',
+        'preload',
+        'resolveDescription',
+        'resolveTitle',
+    ];
+
     private const OWN_DESCRIPTION = 'Own description';
 
     private const TITLE_UPDATED = 'Bauhöhe';
@@ -67,18 +95,21 @@ final class LabelResolverTest extends ModelTestCase
     private const DESCRIPTION_EN = 'The height of the article';
 
     /**
-     * Store, collection and group have no title column, so their title chain has no title rung.
+     * Store, collection, group and sub-group have no title column, so their title chain has no
+     * title rung.
      */
     private const TITLELESS_TYPES = [
         LabelEntityType::Store,
         LabelEntityType::Collection,
         LabelEntityType::Group,
+        LabelEntityType::SubGroup,
     ];
 
     private const ALL_TYPES = [
         LabelEntityType::Store,
         LabelEntityType::Collection,
         LabelEntityType::Group,
+        LabelEntityType::SubGroup,
         LabelEntityType::Key,
     ];
 
@@ -267,6 +298,75 @@ final class LabelResolverTest extends ModelTestCase
 
         $this->assertTrue($container->has(LabelResolverInterface::class));
         $this->assertSame($this->resolver(), $container->get(LabelResolverInterface::class));
+    }
+
+    /**
+     * The regression this pins: the contract a third party implements may not grow. A class written
+     * against the three methods that shipped has to keep satisfying it, so every addition belongs on
+     * {@see ResolvedLabelProviderInterface} instead.
+     */
+    public function testADoubleOfOnlyTheShippedMethodsStillSatisfiesTheContract(): void
+    {
+        $this->assertInstanceOf(LabelResolverInterface::class, new ShippedLabelContractResolver());
+    }
+
+    /**
+     * The same promise stated as the method set, so that an addition fails here by name rather than
+     * as an abstract-method error somewhere downstream.
+     */
+    public function testTheShippedContractDeclaresOnlyItsThreeMethods(): void
+    {
+        $this->assertSame(self::SHIPPED_CONTRACT_METHODS, self::methodNamesOf(LabelResolverInterface::class));
+    }
+
+    /**
+     * The two provenance lookups live one level down, on an interface that extends the shipped one -
+     * so a consumer injects a single contract and still reaches preload() and the plain titles.
+     */
+    public function testTheProvenanceContractExtendsTheShippedOneAndAddsTheTwoLookups(): void
+    {
+        $this->assertTrue(is_subclass_of(ResolvedLabelProviderInterface::class, LabelResolverInterface::class));
+        $this->assertSame(
+            self::PROVENANCE_CONTRACT_METHODS,
+            self::methodNamesOf(ResolvedLabelProviderInterface::class)
+        );
+    }
+
+    public function testTheProvenanceInterfaceIdResolvesToTheResolver(): void
+    {
+        $container = Pimcore::getContainer();
+
+        $this->assertTrue($container->has(ResolvedLabelProviderInterface::class));
+        $this->assertSame($this->resolver(), $container->get(ResolvedLabelProviderInterface::class));
+    }
+
+    /**
+     * getDescription() is a method of the implementation, never of the contract: nothing reaches it
+     * through an interface, and it was public on the class before the provenance lookups existed.
+     */
+    public function testTheDescriptionAccessorStaysOnTheImplementationOnly(): void
+    {
+        $this->assertTrue(method_exists(LabelResolver::class, self::DESCRIPTION_ACCESSOR));
+        $this->assertTrue((new ReflectionMethod(LabelResolver::class, self::DESCRIPTION_ACCESSOR))->isPublic());
+        $this->assertNotContains(self::DESCRIPTION_ACCESSOR, self::methodNamesOf(LabelResolverInterface::class));
+        $this->assertNotContains(
+            self::DESCRIPTION_ACCESSOR,
+            self::methodNamesOf(ResolvedLabelProviderInterface::class)
+        );
+    }
+
+    /**
+     * @return list<string> every method the interface answers to, own and inherited, sorted
+     */
+    private static function methodNamesOf(string $interface): array
+    {
+        $names = array_map(
+            static fn (ReflectionMethod $method): string => $method->getName(),
+            (new ReflectionClass($interface))->getMethods()
+        );
+        sort($names);
+
+        return $names;
     }
 
     public function testAKeyWithANullOwnTitleFallsThroughToItsName(): void
@@ -482,9 +582,147 @@ final class LabelResolverTest extends ModelTestCase
         );
     }
 
+    /**
+     * A sub-group is an entity like any other: its label row has to be reached, and a sub-group
+     * without one has to keep rendering its name.
+     */
+    public function testASubGroupResolvesItsLabelRowAndFallsBackToItsName(): void
+    {
+        $subGroup = $this->createEntity(LabelEntityType::SubGroup);
+        $this->assertInstanceOf(SubGroupConfig::class, $subGroup);
+        $subGroupId = (int) $subGroup->getId();
+
+        $this->assertSame($subGroup->getName(), $this->resolver()->getTitle($subGroup, self::LANGUAGE_DE));
+        $this->assertNull($this->resolver()->getStoredTitle($subGroup, self::LANGUAGE_DE));
+
+        $this->writeLabel(LabelEntityType::SubGroup, $subGroupId, self::LANGUAGE_DE, self::TITLE_DE, null);
+        $this->assertSame(self::TITLE_DE, $this->resolver()->getTitle($subGroup, self::LANGUAGE_DE));
+
+        $this->writeLabel(
+            LabelEntityType::SubGroup,
+            $subGroupId,
+            self::LANGUAGE_EN,
+            null,
+            self::DESCRIPTION_EN
+        );
+        $this->assertSame(
+            self::DESCRIPTION_EN,
+            $this->resolver()->getDescription($subGroup, self::LANGUAGE_DE),
+            'a sub-group description reaches the fallback language like any other entity'
+        );
+    }
+
+    /**
+     * The point of the provenance signal. A key created with no title of its own has the technical
+     * name written into its title column, so the stored title answers while nothing was ever
+     * labelled - which is exactly the false positive a caller deciding "do not translate this
+     * again" must not take.
+     */
+    public function testOnlyALabelRowIsReportedAsOneEvenWhereTheTitleColumnAnswers(): void
+    {
+        $key = $this->createEntity(LabelEntityType::Key);
+        $this->assertInstanceOf(KeyConfig::class, $key);
+        $keyId = (int) $key->getId();
+
+        $nothingStored = $this->resolver()->resolveTitle($key, self::LANGUAGE_DE);
+        $this->assertNull($nothingStored->getValue());
+        $this->assertFalse($nothingStored->isFromLabelRow());
+
+        // what the create path writes for a key whose title was left null
+        $key->setTitle($key->getName());
+        $fromColumn = $this->resolver()->resolveTitle($key, self::LANGUAGE_DE);
+        $this->assertSame($key->getName(), $fromColumn->getValue(), 'the title column still answers');
+        $this->assertFalse(
+            $fromColumn->isFromLabelRow(),
+            'the title column is a legacy rung, not a label anybody wrote'
+        );
+
+        $this->writeLabel(LabelEntityType::Key, $keyId, self::LANGUAGE_DE, self::TITLE_DE, null);
+        $fromRow = $this->resolver()->resolveTitle($key, self::LANGUAGE_DE);
+        $this->assertSame(self::TITLE_DE, $fromRow->getValue());
+        $this->assertTrue($fromRow->isFromLabelRow());
+    }
+
+    /**
+     * A row reached through the fallback chain is still a row: the signal says where the string
+     * came from, not whether it came from the language that was asked for.
+     */
+    public function testARowReachedThroughTheFallbackChainCountsAsALabelRow(): void
+    {
+        $group = $this->createEntity(LabelEntityType::Group);
+        $groupId = (int) $group->getId();
+
+        $this->writeLabel(LabelEntityType::Group, $groupId, self::LANGUAGE_EN, self::TITLE_EN, self::DESCRIPTION_EN);
+
+        $title = $this->resolver()->resolveTitle($group, self::LANGUAGE_DE_AT);
+        $this->assertSame(self::TITLE_EN, $title->getValue());
+        $this->assertTrue($title->isFromLabelRow());
+
+        $description = $this->resolver()->resolveDescription($group, self::LANGUAGE_DE_AT);
+        $this->assertSame(self::DESCRIPTION_EN, $description->getValue());
+        $this->assertTrue($description->isFromLabelRow());
+    }
+
+    /**
+     * The description has the same three rungs, and its own column is the one that is not a label.
+     */
+    public function testADescriptionFromTheEntityColumnIsNotReportedAsALabelRow(): void
+    {
+        $collection = $this->createEntity(LabelEntityType::Collection);
+        $collectionId = (int) $collection->getId();
+
+        $this->assertFalse($this->resolver()->resolveDescription($collection, self::LANGUAGE_DE)->isFromLabelRow());
+
+        $collection->setDescription(self::OWN_DESCRIPTION);
+        $fromColumn = $this->resolver()->resolveDescription($collection, self::LANGUAGE_DE);
+        $this->assertSame(self::OWN_DESCRIPTION, $fromColumn->getValue());
+        $this->assertFalse($fromColumn->isFromLabelRow());
+
+        $this->writeLabel(
+            LabelEntityType::Collection,
+            $collectionId,
+            self::LANGUAGE_DE,
+            null,
+            self::DESCRIPTION_DE
+        );
+        $fromRow = $this->resolver()->resolveDescription($collection, self::LANGUAGE_DE);
+        $this->assertSame(self::DESCRIPTION_DE, $fromRow->getValue());
+        $this->assertTrue($fromRow->isFromLabelRow());
+    }
+
+    /**
+     * The convenience accessors are the value of the resolved answer and nothing else, so the two
+     * cannot drift apart.
+     */
+    public function testTheAccessorsAreTheValueOfTheResolvedAnswer(): void
+    {
+        $key = $this->createEntity(LabelEntityType::Key);
+        $this->assertInstanceOf(KeyConfig::class, $key);
+        $key->setTitle(self::OWN_TITLE);
+        $key->setDescription(self::OWN_DESCRIPTION);
+        $keyId = (int) $key->getId();
+
+        $this->writeLabel(LabelEntityType::Key, $keyId, self::LANGUAGE_EN, self::TITLE_EN, self::DESCRIPTION_EN);
+
+        foreach ([self::LANGUAGE_DE, self::LANGUAGE_FR] as $language) {
+            $this->assertSame(
+                $this->resolver()->resolveTitle($key, $language)->getValue(),
+                $this->resolver()->getStoredTitle($key, $language),
+                self::because(LabelEntityType::Key)
+            );
+            $this->assertSame(
+                $this->resolver()->resolveDescription($key, $language)->getValue(),
+                $this->resolver()->getDescription($key, $language),
+                self::because(LabelEntityType::Key)
+            );
+        }
+
+        $this->assertInstanceOf(ResolvedLabel::class, $this->resolver()->resolveTitle($key, self::LANGUAGE_DE));
+    }
+
     private function assertBothTitlesAre(
         string $expected,
-        StoreConfig|CollectionConfig|GroupConfig|KeyConfig $entity
+        StoreConfig|CollectionConfig|GroupConfig|SubGroupConfig|KeyConfig $entity
     ): void {
         $this->assertSame($expected, $this->resolver()->getStoredTitle($entity, self::LANGUAGE_DE));
         $this->assertSame($expected, $this->resolver()->getTitle($entity, self::LANGUAGE_DE));

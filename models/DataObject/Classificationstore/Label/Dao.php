@@ -22,6 +22,7 @@ use Pimcore\Model\DataObject\Classificationstore\GroupConfig\Dao as GroupConfigD
 use Pimcore\Model\DataObject\Classificationstore\KeyConfig\Dao as KeyConfigDao;
 use Pimcore\Model\DataObject\Classificationstore\LabelEntityType;
 use Pimcore\Model\DataObject\Classificationstore\LabelResolver;
+use Pimcore\Model\DataObject\Classificationstore\SubGroupConfig\Dao as SubGroupConfigDao;
 use Pimcore\Model\Exception\NotFoundException;
 
 /**
@@ -39,6 +40,7 @@ class Dao extends Model\Dao\AbstractDao
     private const STORE_SCOPED_TABLES = [
         LabelEntityType::Collection->value => CollectionConfigDao::TABLE_NAME_COLLECTIONS,
         LabelEntityType::Group->value => GroupConfigDao::TABLE_NAME_GROUPS,
+        LabelEntityType::SubGroup->value => SubGroupConfigDao::TABLE_NAME_SUBGROUPS,
         LabelEntityType::Key->value => KeyConfigDao::TABLE_NAME_KEYS,
     ];
 
@@ -137,7 +139,7 @@ class Dao extends Model\Dao\AbstractDao
     }
 
     /**
-     * Deletes the labels of a store and of its collections, groups and keys.
+     * Deletes the labels of a store and of its collections, groups, sub groups and keys.
      *
      * To be called before those configuration rows are deleted: the scope is read from them, so
      * afterwards there is nothing left to scope by.

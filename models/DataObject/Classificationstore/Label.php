@@ -95,8 +95,9 @@ final class Label extends Model\AbstractModel
      */
     public function setLanguage(string $language): void
     {
-        // strict SQL mode is off by default, so a key too long for the column would be truncated
-        if (strlen($language) > self::LANGUAGE_MAX_LENGTH) {
+        // strict SQL mode is off by default, so a key too long for the column would be truncated.
+        // the column is utf8mb4, and its width is in characters - which is what has to be counted
+        if (mb_strlen($language, 'UTF-8') > self::LANGUAGE_MAX_LENGTH) {
             throw new InvalidConfigException(
                 sprintf('"%s" is longer than a classification store label language may be.', $language)
             );
@@ -112,7 +113,7 @@ final class Label extends Model\AbstractModel
 
     public function setTitle(?string $title): void
     {
-        $this->title = $title;
+        $this->title = self::absentWhenEmpty($title);
     }
 
     public function getDescription(): ?string
@@ -122,6 +123,23 @@ final class Label extends Model\AbstractModel
 
     public function setDescription(?string $description): void
     {
-        $this->description = $description;
+        $this->description = self::absentWhenEmpty($description);
+    }
+
+    /**
+     * The row carries no text at all, so it says nothing the resolver would not say without it.
+     */
+    public function isEmpty(): bool
+    {
+        return $this->title === null && $this->description === null;
+    }
+
+    /**
+     * The resolver skips an empty string as it skips NULL, so storing one would be a row that
+     * changes nothing and still reads as a written translation.
+     */
+    private static function absentWhenEmpty(?string $value): ?string
+    {
+        return $value === '' ? null : $value;
     }
 }

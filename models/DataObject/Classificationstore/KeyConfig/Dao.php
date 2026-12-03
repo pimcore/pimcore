@@ -15,6 +15,8 @@ namespace Pimcore\Model\DataObject\Classificationstore\KeyConfig;
 use Exception;
 use Pimcore\Model;
 use Pimcore\Model\DataObject\Classificationstore\LabelEntityType;
+use Pimcore\Model\DataObject\Classificationstore\OptionLabel;
+use Pimcore\Model\DataObject\Classificationstore\OptionLabelResolver;
 use Pimcore\Model\DataObject\Classificationstore\Traits\CustomMetadataDaoTrait;
 use Pimcore\Model\DataObject\Classificationstore\Traits\IdentifierDaoTrait;
 use Pimcore\Model\DataObject\Classificationstore\Traits\LabelCleanupDaoTrait;
@@ -206,13 +208,28 @@ class Dao extends Model\Dao\AbstractDao
     }
 
     /**
-     * Deletes object from database, together with this key's own labels
+     * Deletes object from database, together with this key's own labels and the labels of its
+     * options.
+     *
+     * The option label rows would also go by themselves - `classificationstore_option_labels`.`keyId`
+     * is a real foreign key with ON DELETE CASCADE - but a cascade is invisible to the request-scoped
+     * memo of {@see OptionLabelResolver}, which would keep answering with the labels of a key that no
+     * longer exists for the rest of the request. Deleting them through the model instead is what
+     * invalidates that memo, the way every other label write does.
      *
      * @throws Throwable
      */
     public function delete(): void
     {
-        $this->deleteWithLabels(self::TABLE_NAME_KEYS, LabelEntityType::Key);
+        $this->writeAtomically(function (): void {
+            $id = $this->model->getId();
+
+            if ($id !== null) {
+                (new OptionLabel())->getDao()->deleteByKey($id);
+            }
+
+            $this->deleteWithLabels(self::TABLE_NAME_KEYS, LabelEntityType::Key);
+        });
     }
 
     /**

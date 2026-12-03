@@ -19,7 +19,9 @@ use Pimcore\Model\DataObject\Classificationstore\KeyConfig;
 use Pimcore\Model\DataObject\Classificationstore\Label\Dao as LabelDao;
 use Pimcore\Model\DataObject\Classificationstore\LabelEntityType;
 use Pimcore\Model\DataObject\Classificationstore\LabelResolver;
+use Pimcore\Model\DataObject\Classificationstore\LanguageChainResolver;
 use Pimcore\SystemSettingsConfig;
+use Pimcore\Tests\Support\Helper\Pimcore as PimcoreModule;
 
 /**
  * The labels of a whole set of entities are read in one batch, and a second resolution of the same
@@ -37,12 +39,23 @@ class LabelStatementCountTest extends AbstractBatchedRelationTest
 
     private const LANGUAGE_WITH_TRANSITIVE_FALLBACK = 'de_AT';
 
-    private const SYSTEM_SETTINGS_PATTERN = '/settings_store/i';
+    /**
+     * A language of the test installation that carries no label here, so that a chain ending in it
+     * reaches nothing.
+     */
+    private const LANGUAGE_WITHOUT_LABELS = 'fr';
+
+    /**
+     * @var array<string, mixed>|null the settings as they were before a test rewrote them
+     */
+    private ?array $originalSystemSettings = null;
 
     protected function tearDown(): void
     {
+        $this->restoreSystemSettings();
+
         Db::get()->executeStatement('DELETE FROM `' . LabelDao::TABLE_NAME_LABELS . '`');
-        $this->labelResolver()->reset();
+        $this->resetRequestScopedMemos();
 
         parent::tearDown();
     }
@@ -103,80 +116,107 @@ class LabelStatementCountTest extends AbstractBatchedRelationTest
     }
 
     /**
-     * The language chain is a pure function of the language and the system settings, and
-     * `walk()` asks for it BEFORE consulting the label memo — so without a memo of its own
-     * every resolved key rebuilt it, and each rebuild reads the system settings. Measured on
-     * a Studio object layout carrying 600 classification store values, before the system
-     * settings were themselves memoised per request (#19706): 1,266
-     * `SELECT * FROM settings_store`. That lower memo now absorbs most of the SQL, so the
-     * rebuild is only observable with it dropped at every measurement boundary — which is
-     * what {@see startChainMeasurement()} does.
+     * The language chain is a pure function of the language and the system settings, and `walk()`
+     * asks for it BEFORE consulting the label memo - so without a memo of its own every resolved
+     * key rebuilt it, and each rebuild reads the system settings. Measured on a Studio object
+     * layout carrying 600 classification store values, before the system settings were themselves
+     * memoised per request (#19706): 1,266 `SELECT * FROM settings_store` in one request.
      *
-     * The memo is only safe because `reset()` drops it, so this pins both halves: the repeat
-     * reads nothing, and the reset makes the next resolution read again. Delete the
-     * `languageChains` line from `reset()` and the third assertion fails.
+     * That memo is only safe because the request boundary drops it, and this pins both halves of
+     * that: a fallback configuration changed mid-request is NOT picked up, and after the boundary
+     * it IS. Stated as what the memo means rather than as the statements it saves - whether a
+     * chain rebuild reaches the database at all depends on where the installation stores its
+     * system settings, so a statement count measures the environment rather than this memo.
+     *
+     * The boundary is both resolvers together, because each carries its own `kernel.reset` tag:
+     * the chain memo moved out of {@see LabelResolver} into {@see LanguageChainResolver} when the
+     * option labels began sharing it, so `LabelResolver::reset()` alone no longer touches it.
      */
-    public function testTheLanguageChainIsMemoisedPerRequestAndRebuiltAfterReset(): void
+    public function testTheLanguageChainIsMemoisedPerRequestAndRebuiltAtTheRequestBoundary(): void
     {
-        $keys = $this->createLabelledKeys(self::LANGUAGE);
+        $keyConfig = $this->createKey('chain');
+        $keyId = (int) $keyConfig->getId();
 
+        // only `de` carries a label; `de_AT` reaches it through the configured fallback
+        $this->writeLabel(LabelEntityType::Key, $keyId, self::LANGUAGE, 'Titel', null);
+
+        $this->resetRequestScopedMemos();
         $resolver = $this->labelResolver();
-        $resolver->reset();
 
-        $entityIds = array_map(static fn ($keyConfig): int => (int) $keyConfig->getId(), $keys);
-
-        $this->startChainMeasurement();
-        $resolver->preload(LabelEntityType::Key, $entityIds, self::LANGUAGE_WITH_TRANSITIVE_FALLBACK);
-        foreach ($keys as $keyConfig) {
-            $resolver->getTitle($keyConfig, self::LANGUAGE_WITH_TRANSITIVE_FALLBACK);
-        }
-        $whenBuilt = count($this->grabStatementsMatching(self::SYSTEM_SETTINGS_PATTERN));
-
-        if ($whenBuilt === 0) {
-            // Not a failure: an installation serving the system settings from a config file
-            // rather than the database gives this harness nothing to count, and a red build
-            // would be reporting the environment, not the code.
-            $this->markTestSkipped(
-                'the system settings are not read from the database here, so a chain rebuild '
-                . 'is not observable through the statement log'
-            );
-        }
-
-        $this->startChainMeasurement();
-        foreach ($keys as $keyConfig) {
-            $resolver->getTitle($keyConfig, self::LANGUAGE_WITH_TRANSITIVE_FALLBACK);
-        }
-
-        $this->assertSame(
-            0,
-            count($this->grabStatementsMatching(self::SYSTEM_SETTINGS_PATTERN)),
-            'resolving the same language again within the request must read nothing'
+        $this->assertTrue(
+            $resolver->resolveTitle($keyConfig, self::LANGUAGE_WITH_TRANSITIVE_FALLBACK)->isFromLabelRow(),
+            'the premise: the configured fallback of ' . self::LANGUAGE_WITH_TRANSITIVE_FALLBACK
+            . ' reaches the stored ' . self::LANGUAGE . ' label'
         );
 
-        $resolver->reset();
+        // the fallback now leads to a language that carries no label at all
+        $this->setFallbackLanguage(self::LANGUAGE_WITH_TRANSITIVE_FALLBACK, self::LANGUAGE_WITHOUT_LABELS);
 
-        $this->startChainMeasurement();
-        foreach ($keys as $keyConfig) {
-            $resolver->getTitle($keyConfig, self::LANGUAGE_WITH_TRANSITIVE_FALLBACK);
-        }
+        // only the label rows are re-read, so what answers below can only be the memoised chain
+        $resolver->invalidate(LabelEntityType::Key, $keyId);
 
-        $this->assertGreaterThan(
-            0,
-            count($this->grabStatementsMatching(self::SYSTEM_SETTINGS_PATTERN)),
-            'reset() must drop the memoised chains, so a settings change after the boundary '
-            . 'is picked up by the next resolution'
+        $this->assertTrue(
+            $resolver->resolveTitle($keyConfig, self::LANGUAGE_WITH_TRANSITIVE_FALLBACK)->isFromLabelRow(),
+            'within the request the chain is answered from the memo, so the changed fallback is not seen yet'
+        );
+
+        $this->resetRequestScopedMemos();
+
+        $this->assertFalse(
+            $resolver->resolveTitle($keyConfig, self::LANGUAGE_WITH_TRANSITIVE_FALLBACK)->isFromLabelRow(),
+            'after the request boundary the chain is rebuilt, so the changed fallback is picked up'
         );
     }
 
     /**
-     * The system settings are memoised per request themselves (#19706), so a chain rebuild only
-     * shows in the statement log with that memo dropped too.
+     * What the `kernel.reset` tag does at the request and messenger-message boundary: both memos
+     * go, the labels and the language chains, each on its own service.
      */
-    private function startChainMeasurement(): void
+    private function resetRequestScopedMemos(): void
     {
-        SystemSettingsConfig::clearRuntimeCache();
+        $this->labelResolver()->reset();
+        $this->grabService(LanguageChainResolver::class)->reset();
+    }
 
-        $this->startMeasurement();
+    /**
+     * Rewrites the fallback of one language, remembering the settings as they were so that
+     * tearDown() can put them back - they are installation wide and the rest of the suite reads
+     * them.
+     */
+    private function setFallbackLanguage(string $language, string $fallbackLanguage): void
+    {
+        $this->originalSystemSettings ??= SystemSettingsConfig::get();
+
+        $settings = SystemSettingsConfig::get();
+        $settings['general']['fallback_languages'][$language] = $fallbackLanguage;
+        $this->systemSettingsConfig()->testSave($settings);
+    }
+
+    private function restoreSystemSettings(): void
+    {
+        if ($this->originalSystemSettings === null) {
+            return;
+        }
+
+        $this->systemSettingsConfig()->testSave($this->originalSystemSettings);
+        $this->originalSystemSettings = null;
+    }
+
+    private function systemSettingsConfig(): SystemSettingsConfig
+    {
+        return $this->grabService(SystemSettingsConfig::class);
+    }
+
+    /**
+     * @template T of object
+     *
+     * @param class-string<T> $serviceId
+     *
+     * @return T
+     */
+    private function grabService(string $serviceId): object
+    {
+        return $this->getModule('\\' . PimcoreModule::class)->grabService($serviceId);
     }
 
     /**

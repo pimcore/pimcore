@@ -334,6 +334,31 @@ services:
         public: true
         alias: Pimcore\Model\DataObject\Classificationstore\LabelResolver
 
+    # the same implementation under the wider contract, for a consumer that also needs to know
+    # which rung of the chain answered. extends the one above, so injecting it gives both.
+    Pimcore\Model\DataObject\Classificationstore\ResolvedLabelProviderInterface:
+        public: true
+        alias: Pimcore\Model\DataObject\Classificationstore\LabelResolver
+
+    # the language fallback chain both label resolvers walk, memoised per request. its own
+    # kernel.reset tag, because it is a service of its own and no longer cleared with the labels.
+    Pimcore\Model\DataObject\Classificationstore\LanguageChainResolver:
+        tags:
+            - { name: kernel.reset, method: reset }
+
+    # request-scoped cache of the labels of a select or multiselect key's options, keyed by
+    # (keyId, optionValue, language). public, for the same reason as the caches above: it is
+    # consumed from the classification store DAO, which is not container-managed.
+    Pimcore\Model\DataObject\Classificationstore\OptionLabelResolver:
+        public: true
+        tags:
+            - { name: kernel.reset, method: reset }
+
+    # the supported contract for the packages rendering an option label.
+    Pimcore\Model\DataObject\Classificationstore\OptionLabelResolverInterface:
+        public: true
+        alias: Pimcore\Model\DataObject\Classificationstore\OptionLabelResolver
+
     #
     # SECURITY
     #

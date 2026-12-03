@@ -24,6 +24,7 @@ use Pimcore\Model\DataObject\Classificationstore\Label\Dao as LabelDao;
 use Pimcore\Model\DataObject\Classificationstore\LabelEntityType;
 use Pimcore\Model\Exception\InvalidConfigException;
 use Pimcore\Tests\Support\Test\ModelTestCase;
+use Pimcore\Tool;
 use Psr\Log\NullLogger;
 use Symfony\Component\Console\Tester\CommandTester;
 
@@ -44,6 +45,7 @@ final class LabelTest extends ModelTestCase
         LabelEntityType::Store,
         LabelEntityType::Collection,
         LabelEntityType::Group,
+        LabelEntityType::SubGroup,
         LabelEntityType::Key,
     ];
 
@@ -60,6 +62,8 @@ final class LabelTest extends ModelTestCase
     private const LANGUAGE_MAX = 'zh_Hant_TW_x_pri';
 
     private const LANGUAGE_OVERLENGTH = 'zh_Hant_TW_x_priv';
+
+    private const LANGUAGE_UNCONFIGURED = 'es_MX';
 
     protected function tearDown(): void
     {
@@ -201,6 +205,60 @@ final class LabelTest extends ModelTestCase
     }
 
     /**
+     * The resolver skips an empty string as it skips NULL, so the two say the same thing to every
+     * reader and would be two different rows for one state - which a write path has to be able to
+     * tell apart to express "fall back again".
+     */
+    public function testAnEmptyTextIsStoredAsAbsentRatherThanAsAnEmptyString(): void
+    {
+        $this->writeLabel(LabelEntityType::Key, 4716, self::LANGUAGE_DE, '', 'Die Höhe');
+
+        $row = Db::get()->fetchAssociative(
+            'SELECT `title`, `description` FROM `' . self::TABLE_LABELS . '`'
+            . ' WHERE `entityType` = ? AND `entityId` = ? AND `language` = ?',
+            [LabelEntityType::Key->value, 4716, self::LANGUAGE_DE]
+        );
+
+        $this->assertIsArray($row);
+        $this->assertNull($row['title']);
+        $this->assertSame('Die Höhe', $row['description']);
+    }
+
+    /**
+     * The locale is data, not a setting: a label for one the installation has not enabled yet is
+     * kept and simply not reached until it is, which is what an import of a store carrying more
+     * locales than the target needs.
+     */
+    public function testALabelForALocaleTheInstallationHasNotEnabledIsStoredAndReadBack(): void
+    {
+        $this->assertNotContains(
+            self::LANGUAGE_UNCONFIGURED,
+            Tool::getValidLanguages(),
+            'the premise of this test is that the locale is not one of the configured languages'
+        );
+
+        $this->writeLabel(LabelEntityType::Key, 4717, self::LANGUAGE_UNCONFIGURED, 'Peso', null);
+
+        $label = Label::getByEntity(LabelEntityType::Key, 4717, self::LANGUAGE_UNCONFIGURED);
+
+        $this->assertNotNull($label);
+        $this->assertSame('Peso', $label->getTitle());
+    }
+
+    public function testALabelCarryingNeitherTitleNorDescriptionReportsItselfEmpty(): void
+    {
+        $label = new Label();
+        $label->setTitle('');
+        $label->setDescription(null);
+
+        $this->assertTrue($label->isEmpty(), 'an empty string is no more text than NULL is');
+
+        $label->setTitle(self::TITLE_DE);
+
+        $this->assertFalse($label->isEmpty());
+    }
+
+    /**
      * Strict SQL mode is off in the default connection, so a column too narrow for the key would
      * store a truncated one and every later lookup with the real locale would miss the label. The
      * model decides the limit rather than the database.
@@ -214,6 +272,26 @@ final class LabelTest extends ModelTestCase
 
         $this->expectException(InvalidConfigException::class);
         $label->setLanguage(self::LANGUAGE_OVERLENGTH);
+    }
+
+    /**
+     * The column is utf8mb4 VARCHAR(16), so the 16 are characters. No real locale tag is written
+     * in anything but ASCII, where the two measures agree - but the guard next to this one, on an
+     * option value, protects a column a translator really does fill with multibyte text, and the
+     * two have to be counted the same way or a reader cannot tell which of them is the mistake.
+     */
+    public function testTheLanguageGuardCountsCharactersRatherThanBytes(): void
+    {
+        $label = new Label();
+        $widestLanguage = str_repeat('ü', 16);
+
+        $this->assertSame(32, strlen($widestLanguage), 'the premise: this is twice as long in bytes');
+
+        $label->setLanguage($widestLanguage);
+        $this->assertSame($widestLanguage, $label->getLanguage());
+
+        $this->expectException(InvalidConfigException::class);
+        $label->setLanguage(str_repeat('ü', 17));
     }
 
     public function testAnElevenCharacterLanguageRoundTripsIntact(): void
@@ -300,17 +378,19 @@ final class LabelTest extends ModelTestCase
         }
     }
 
-    public function testDeletingAStoreLeavesTheLabelsOfItsCollectionsGroupsAndKeys(): void
+    public function testDeletingAStoreLeavesTheLabelsOfItsChildren(): void
     {
         $store = $this->createStore();
         $storeId = (int) $store->getId();
         $collection = $this->createEntity(LabelEntityType::Collection, $storeId);
         $group = $this->createEntity(LabelEntityType::Group, $storeId);
+        $subGroup = $this->createEntity(LabelEntityType::SubGroup, $storeId);
         $key = $this->createEntity(LabelEntityType::Key, $storeId);
 
         $this->writeLabel(LabelEntityType::Store, $storeId, self::LANGUAGE_DE, 'Speicher', null);
         $this->writeLabel(LabelEntityType::Collection, (int) $collection->getId(), self::LANGUAGE_DE, 'Sammlung', null);
         $this->writeLabel(LabelEntityType::Group, (int) $group->getId(), self::LANGUAGE_DE, 'Gruppe', null);
+        $this->writeLabel(LabelEntityType::SubGroup, (int) $subGroup->getId(), self::LANGUAGE_DE, 'Untergruppe', null);
         $this->writeLabel(LabelEntityType::Key, (int) $key->getId(), self::LANGUAGE_DE, self::TITLE_DE, null);
 
         $store->delete();
@@ -318,6 +398,7 @@ final class LabelTest extends ModelTestCase
         $this->assertSame(0, $this->countLabels(LabelEntityType::Store, $storeId));
         $this->assertSame(1, $this->countLabels(LabelEntityType::Collection, (int) $collection->getId()));
         $this->assertSame(1, $this->countLabels(LabelEntityType::Group, (int) $group->getId()));
+        $this->assertSame(1, $this->countLabels(LabelEntityType::SubGroup, (int) $subGroup->getId()));
         $this->assertSame(1, $this->countLabels(LabelEntityType::Key, (int) $key->getId()));
     }
 
@@ -331,12 +412,14 @@ final class LabelTest extends ModelTestCase
         $storeId = (int) $store->getId();
         $collection = $this->createEntity(LabelEntityType::Collection, $storeId);
         $group = $this->createEntity(LabelEntityType::Group, $storeId);
+        $subGroup = $this->createEntity(LabelEntityType::SubGroup, $storeId);
         $key = $this->createEntity(LabelEntityType::Key, $storeId);
         $survivor = $this->createEntity(LabelEntityType::Key);
 
         $this->writeLabel(LabelEntityType::Store, $storeId, self::LANGUAGE_DE, 'Speicher', null);
         $this->writeLabel(LabelEntityType::Collection, (int) $collection->getId(), self::LANGUAGE_DE, 'Sammlung', null);
         $this->writeLabel(LabelEntityType::Group, (int) $group->getId(), self::LANGUAGE_DE, 'Gruppe', null);
+        $this->writeLabel(LabelEntityType::SubGroup, (int) $subGroup->getId(), self::LANGUAGE_DE, 'Untergruppe', null);
         $this->writeLabel(LabelEntityType::Key, (int) $key->getId(), self::LANGUAGE_DE, self::TITLE_DE, null);
         $this->writeLabel(LabelEntityType::Key, (int) $survivor->getId(), self::LANGUAGE_DE, self::TITLE_DE, null);
 
@@ -348,6 +431,7 @@ final class LabelTest extends ModelTestCase
         $this->assertSame(0, $this->countLabels(LabelEntityType::Store, $storeId));
         $this->assertSame(0, $this->countLabels(LabelEntityType::Collection, (int) $collection->getId()));
         $this->assertSame(0, $this->countLabels(LabelEntityType::Group, (int) $group->getId()));
+        $this->assertSame(0, $this->countLabels(LabelEntityType::SubGroup, (int) $subGroup->getId()));
         $this->assertSame(0, $this->countLabels(LabelEntityType::Key, (int) $key->getId()));
         $this->assertSame(
             1,
@@ -380,6 +464,7 @@ final class LabelTest extends ModelTestCase
             LabelEntityType::Store => 'classificationstore_stores',
             LabelEntityType::Collection => 'classificationstore_collections',
             LabelEntityType::Group => 'classificationstore_groups',
+            LabelEntityType::SubGroup => 'classificationstore_subgroups',
             default => 'classificationstore_keys',
         };
 

@@ -742,6 +742,16 @@ CREATE TABLE `classificationstore_labels` (
 	PRIMARY KEY (`entityType`, `entityId`, `language`)
 ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_520_ci;
 
+DROP TABLE IF EXISTS `classificationstore_option_labels`;
+CREATE TABLE `classificationstore_option_labels` (
+	`keyId` INT(11) UNSIGNED NOT NULL,
+	`optionValue` VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+	`language` VARCHAR(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+	`label` VARCHAR(255) NULL DEFAULT NULL,
+	PRIMARY KEY (`keyId`, `optionValue`, `language`),
+	CONSTRAINT `FK_classificationstore_option_labels_keys` FOREIGN KEY (`keyId`) REFERENCES `classificationstore_keys` (`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_520_ci;
+
 DROP TABLE IF EXISTS `quantityvalue_units`;
 CREATE TABLE `quantityvalue_units` (
 	`id` VARCHAR(50) NOT NULL,
