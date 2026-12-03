@@ -46,8 +46,8 @@ class Tree extends DAV\Tree
      * MOVE, ...). Anonymous requests never reach a node this way, so operations - like PROPFIND and
      * LOCK - that don't call any of the permission-gated Folder/File methods themselves can no longer
      * leak asset metadata or place locks without authentication. This is an authentication check
-     * only; it does not add per-asset "view" authorization to those operations. Inactive users
-     * are rejected like anonymous requests.
+     * only; per-asset authorization of LOCK is done by LockAuthorizationPlugin before the lock is
+     * stored. Inactive users are rejected like anonymous requests.
      *
      * Operations that never resolve a node (UNLOCK only talks to the lock backend) are guarded by
      * AuthenticationPlugin, which rejects anonymous requests before Sabre dispatches any method.

@@ -66,6 +66,9 @@ class Service
         // guards every method, including those that never resolve a node through the tree (UNLOCK)
         $server->addPlugin(new AuthenticationPlugin());
 
+        // authorizes LOCK (new locks and refreshes) per asset before the locks plugin stores anything
+        $server->addPlugin(new LockAuthorizationPlugin());
+
         /** @var PDO $pdo */
         $pdo = Db::get()->getNativeConnection();
         $lockBackend = new LocksPDO($pdo);
