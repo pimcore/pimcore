@@ -16,15 +16,15 @@ namespace Pimcore\Tests\Unit\CoreBundle\EventListener;
 
 use Pimcore\Bundle\CoreBundle\EventListener\Frontend\StaticPageGeneratorListener;
 use Pimcore\Cache\FullPage\SessionStatus;
+use Pimcore\Cache\RuntimeCache;
 use Pimcore\Config;
+use Pimcore\Config as PimcoreConfig;
 use Pimcore\Document\StaticPageGenerator;
 use Pimcore\Http\Request\Resolver\DocumentResolver;
 use Pimcore\Http\Request\Resolver\PimcoreContextResolver;
 use Pimcore\Http\Request\Resolver\StaticPageResolver;
 use Pimcore\Http\RequestHelper;
 use Pimcore\Model\Document\Page;
-use Pimcore\Cache\RuntimeCache;
-use Pimcore\Config as PimcoreConfig;
 use Pimcore\Model\Site;
 use Pimcore\Tests\Support\Test\TestCase;
 use Pimcore\Tool\Storage;
@@ -330,6 +330,7 @@ class StaticPageGeneratorListenerTest extends TestCase
         RuntimeCache::set('sites_path_mapping', $siteMapping);
 
         $storage = Storage::get('document_static');
+
         try {
             foreach ($files as $file) {
                 $storage->write($file, 'cached:' . $file);
