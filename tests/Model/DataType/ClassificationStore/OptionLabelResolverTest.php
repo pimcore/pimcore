@@ -40,6 +40,13 @@ final class OptionLabelResolverTest extends ModelTestCase
 
     private const MIGRATION_SCRATCH_TABLE = 'cs_option_labels_scratch';
 
+    /**
+     * The widths of the two key columns, as the installer dump and the migration declare them.
+     */
+    private const OPTION_VALUE_MAX_LENGTH = 255;
+
+    private const LANGUAGE_MAX_LENGTH = 16;
+
     private const LANGUAGE_DE = 'de';
 
     private const LANGUAGE_DE_AT = 'de_AT';
@@ -242,7 +249,52 @@ final class OptionLabelResolverTest extends ModelTestCase
     {
         $this->expectException(InvalidConfigException::class);
 
-        (new OptionLabel())->setOptionValue(str_repeat('a', 256));
+        (new OptionLabel())->setOptionValue(str_repeat('a', self::OPTION_VALUE_MAX_LENGTH + 1));
+    }
+
+    /**
+     * The column is utf8mb4 VARCHAR(255), so its width is 255 CHARACTERS and a multibyte one
+     * occupies exactly one of them. Counted in bytes the guard refuses values the column holds
+     * perfectly well - an option value written in any non-latin script runs out at a third of the
+     * width - so the measure has to be the column's own.
+     */
+    public function testTheOptionValueGuardCountsCharactersRatherThanBytes(): void
+    {
+        $keyId = $this->createKeyId();
+        $widestValue = str_repeat('ä', self::OPTION_VALUE_MAX_LENGTH);
+
+        $this->assertSame(
+            2 * self::OPTION_VALUE_MAX_LENGTH,
+            strlen($widestValue),
+            'the premise: this value is twice as long in bytes as the column is wide in characters'
+        );
+
+        $this->writeOptionLabel($keyId, $widestValue, self::LANGUAGE_DE, self::LABEL_DE);
+
+        $this->assertSame(
+            self::LABEL_DE,
+            $this->resolver()->getLabel($keyId, $widestValue, self::LANGUAGE_DE),
+            'a truncated value would not be found again under the value the key declares'
+        );
+
+        $this->expectException(InvalidConfigException::class);
+        (new OptionLabel())->setOptionValue(str_repeat('ä', self::OPTION_VALUE_MAX_LENGTH + 1));
+    }
+
+    /**
+     * The same measure for the language, although no real locale tag is written in anything but
+     * ASCII: the two guards sit next to each other and a reader finding one counting bytes and the
+     * other characters has no way to tell which is the mistake.
+     */
+    public function testTheLanguageGuardCountsCharactersRatherThanBytes(): void
+    {
+        $optionLabel = new OptionLabel();
+
+        $optionLabel->setLanguage(str_repeat('ü', self::LANGUAGE_MAX_LENGTH));
+        $this->assertSame(self::LANGUAGE_MAX_LENGTH, mb_strlen($optionLabel->getLanguage(), 'UTF-8'));
+
+        $this->expectException(InvalidConfigException::class);
+        $optionLabel->setLanguage(str_repeat('ü', self::LANGUAGE_MAX_LENGTH + 1));
     }
 
     /**

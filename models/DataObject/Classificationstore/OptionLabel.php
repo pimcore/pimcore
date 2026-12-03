@@ -82,8 +82,9 @@ final class OptionLabel extends Model\AbstractModel
      */
     public function setOptionValue(string $optionValue): void
     {
-        // strict SQL mode is off by default, so a value too long for the column would be truncated
-        if (strlen($optionValue) > self::OPTION_VALUE_MAX_LENGTH) {
+        // strict SQL mode is off by default, so a value too long for the column would be truncated.
+        // the column is utf8mb4, and its width is in characters - which is what has to be counted
+        if (mb_strlen($optionValue, 'UTF-8') > self::OPTION_VALUE_MAX_LENGTH) {
             throw new InvalidConfigException(
                 sprintf('"%s" is longer than a classification store option value may be labelled by.', $optionValue)
             );
@@ -102,8 +103,8 @@ final class OptionLabel extends Model\AbstractModel
      */
     public function setLanguage(string $language): void
     {
-        // strict SQL mode is off by default, so a key too long for the column would be truncated
-        if (strlen($language) > self::LANGUAGE_MAX_LENGTH) {
+        // the same counted the same way, although every real locale tag is ASCII either way
+        if (mb_strlen($language, 'UTF-8') > self::LANGUAGE_MAX_LENGTH) {
             throw new InvalidConfigException(
                 sprintf('"%s" is longer than a classification store label language may be.', $language)
             );

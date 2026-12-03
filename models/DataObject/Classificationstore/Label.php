@@ -95,8 +95,9 @@ final class Label extends Model\AbstractModel
      */
     public function setLanguage(string $language): void
     {
-        // strict SQL mode is off by default, so a key too long for the column would be truncated
-        if (strlen($language) > self::LANGUAGE_MAX_LENGTH) {
+        // strict SQL mode is off by default, so a key too long for the column would be truncated.
+        // the column is utf8mb4, and its width is in characters - which is what has to be counted
+        if (mb_strlen($language, 'UTF-8') > self::LANGUAGE_MAX_LENGTH) {
             throw new InvalidConfigException(
                 sprintf('"%s" is longer than a classification store label language may be.', $language)
             );

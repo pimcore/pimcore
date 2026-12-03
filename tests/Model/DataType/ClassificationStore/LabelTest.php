@@ -274,6 +274,26 @@ final class LabelTest extends ModelTestCase
         $label->setLanguage(self::LANGUAGE_OVERLENGTH);
     }
 
+    /**
+     * The column is utf8mb4 VARCHAR(16), so the 16 are characters. No real locale tag is written
+     * in anything but ASCII, where the two measures agree - but the guard next to this one, on an
+     * option value, protects a column a translator really does fill with multibyte text, and the
+     * two have to be counted the same way or a reader cannot tell which of them is the mistake.
+     */
+    public function testTheLanguageGuardCountsCharactersRatherThanBytes(): void
+    {
+        $label = new Label();
+        $widestLanguage = str_repeat('ü', 16);
+
+        $this->assertSame(32, strlen($widestLanguage), 'the premise: this is twice as long in bytes');
+
+        $label->setLanguage($widestLanguage);
+        $this->assertSame($widestLanguage, $label->getLanguage());
+
+        $this->expectException(InvalidConfigException::class);
+        $label->setLanguage(str_repeat('ü', 17));
+    }
+
     public function testAnElevenCharacterLanguageRoundTripsIntact(): void
     {
         $this->writeLabel(LabelEntityType::Key, 4713, self::LANGUAGE_POSIX, self::TITLE_DE, 'Die Höhe');
