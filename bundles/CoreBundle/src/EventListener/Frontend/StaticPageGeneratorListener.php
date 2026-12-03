@@ -235,8 +235,9 @@ class StaticPageGeneratorListener implements EventSubscriberInterface
 
         $site = Site::getCurrentSite();
         if ($this->config['documents']['static_page_generator']['use_main_domain'] ?? false) {
-            if ($site->getMainDomain()) {
-                $candidates[] = '/' . $site->getMainDomain() . $prettyUrl . '.html';
+            $domain = $site->getMainDomain() ?: (SystemSettingsConfig::get()['general']['domain'] ?? null);
+            if (is_string($domain) && $domain !== '') {
+                $candidates[] = '/' . $domain . $prettyUrl . '.html';
             }
         } elseif ($site->getId()) {
             $candidates[] = '/%site_' . $site->getId() . $prettyUrl . '.html';
