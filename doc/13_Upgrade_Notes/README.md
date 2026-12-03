@@ -2,6 +2,9 @@
 
 ## Pimcore 2026.3.9
 
+### [WebDAV]
+- [Security] WebDAV `LOCK` requests (new locks and refreshes) on `/asset/webdav` are now authorized. An existing asset requires the `publish` permission; a not yet existing resource (lock-null) requires `create` on its parent folder. Locks on folders (including the root) are only accepted with `Depth: 0`; `Depth: infinity` is refused, as is refreshing an existing recursive lock. Paths that Pimcore would normalize (e.g. containing `#`, `%` or other characters that are not valid in asset keys) cannot be locked. All denials answer `403` with the same message. Clients that lock folders recursively get `403`. Existing locks stay in the `webdav_locks` table; clear it after the update if needed.
+
 ### [Data Objects]
 - WYSIWYG links and images to elements the current backend user may not view are shown without their path.
 
