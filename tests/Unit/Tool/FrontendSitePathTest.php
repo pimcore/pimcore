@@ -31,10 +31,10 @@ class FrontendSitePathTest extends TestCase
     {
         RuntimeCache::set('sites_path_mapping', ['/site1' => 1]);
 
-        $this->assertSame(1, Frontend::getSiteIdForDocument($this->doc("/site1")));
-        $this->assertSame(1, Frontend::getSiteIdForDocument($this->doc("/site1/x")));
-        $this->assertNull(Frontend::getSiteIdForDocument($this->doc("/site10/x")));
-        $this->assertNull(Frontend::getSiteIdForDocument($this->doc("/other")));
+        $this->assertSame(1, Frontend::getSiteIdForDocument($this->doc('/site1')));
+        $this->assertSame(1, Frontend::getSiteIdForDocument($this->doc('/site1/x')));
+        $this->assertNull(Frontend::getSiteIdForDocument($this->doc('/site10/x')));
+        $this->assertNull(Frontend::getSiteIdForDocument($this->doc('/other')));
 
     }
 
