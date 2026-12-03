@@ -45,6 +45,7 @@ final class LabelTest extends ModelTestCase
         LabelEntityType::Store,
         LabelEntityType::Collection,
         LabelEntityType::Group,
+        LabelEntityType::SubGroup,
         LabelEntityType::Key,
     ];
 
@@ -357,17 +358,19 @@ final class LabelTest extends ModelTestCase
         }
     }
 
-    public function testDeletingAStoreLeavesTheLabelsOfItsCollectionsGroupsAndKeys(): void
+    public function testDeletingAStoreLeavesTheLabelsOfItsChildren(): void
     {
         $store = $this->createStore();
         $storeId = (int) $store->getId();
         $collection = $this->createEntity(LabelEntityType::Collection, $storeId);
         $group = $this->createEntity(LabelEntityType::Group, $storeId);
+        $subGroup = $this->createEntity(LabelEntityType::SubGroup, $storeId);
         $key = $this->createEntity(LabelEntityType::Key, $storeId);
 
         $this->writeLabel(LabelEntityType::Store, $storeId, self::LANGUAGE_DE, 'Speicher', null);
         $this->writeLabel(LabelEntityType::Collection, (int) $collection->getId(), self::LANGUAGE_DE, 'Sammlung', null);
         $this->writeLabel(LabelEntityType::Group, (int) $group->getId(), self::LANGUAGE_DE, 'Gruppe', null);
+        $this->writeLabel(LabelEntityType::SubGroup, (int) $subGroup->getId(), self::LANGUAGE_DE, 'Untergruppe', null);
         $this->writeLabel(LabelEntityType::Key, (int) $key->getId(), self::LANGUAGE_DE, self::TITLE_DE, null);
 
         $store->delete();
@@ -375,6 +378,7 @@ final class LabelTest extends ModelTestCase
         $this->assertSame(0, $this->countLabels(LabelEntityType::Store, $storeId));
         $this->assertSame(1, $this->countLabels(LabelEntityType::Collection, (int) $collection->getId()));
         $this->assertSame(1, $this->countLabels(LabelEntityType::Group, (int) $group->getId()));
+        $this->assertSame(1, $this->countLabels(LabelEntityType::SubGroup, (int) $subGroup->getId()));
         $this->assertSame(1, $this->countLabels(LabelEntityType::Key, (int) $key->getId()));
     }
 
@@ -388,12 +392,14 @@ final class LabelTest extends ModelTestCase
         $storeId = (int) $store->getId();
         $collection = $this->createEntity(LabelEntityType::Collection, $storeId);
         $group = $this->createEntity(LabelEntityType::Group, $storeId);
+        $subGroup = $this->createEntity(LabelEntityType::SubGroup, $storeId);
         $key = $this->createEntity(LabelEntityType::Key, $storeId);
         $survivor = $this->createEntity(LabelEntityType::Key);
 
         $this->writeLabel(LabelEntityType::Store, $storeId, self::LANGUAGE_DE, 'Speicher', null);
         $this->writeLabel(LabelEntityType::Collection, (int) $collection->getId(), self::LANGUAGE_DE, 'Sammlung', null);
         $this->writeLabel(LabelEntityType::Group, (int) $group->getId(), self::LANGUAGE_DE, 'Gruppe', null);
+        $this->writeLabel(LabelEntityType::SubGroup, (int) $subGroup->getId(), self::LANGUAGE_DE, 'Untergruppe', null);
         $this->writeLabel(LabelEntityType::Key, (int) $key->getId(), self::LANGUAGE_DE, self::TITLE_DE, null);
         $this->writeLabel(LabelEntityType::Key, (int) $survivor->getId(), self::LANGUAGE_DE, self::TITLE_DE, null);
 
@@ -405,6 +411,7 @@ final class LabelTest extends ModelTestCase
         $this->assertSame(0, $this->countLabels(LabelEntityType::Store, $storeId));
         $this->assertSame(0, $this->countLabels(LabelEntityType::Collection, (int) $collection->getId()));
         $this->assertSame(0, $this->countLabels(LabelEntityType::Group, (int) $group->getId()));
+        $this->assertSame(0, $this->countLabels(LabelEntityType::SubGroup, (int) $subGroup->getId()));
         $this->assertSame(0, $this->countLabels(LabelEntityType::Key, (int) $key->getId()));
         $this->assertSame(
             1,
@@ -437,6 +444,7 @@ final class LabelTest extends ModelTestCase
             LabelEntityType::Store => 'classificationstore_stores',
             LabelEntityType::Collection => 'classificationstore_collections',
             LabelEntityType::Group => 'classificationstore_groups',
+            LabelEntityType::SubGroup => 'classificationstore_subgroups',
             default => 'classificationstore_keys',
         };
 

@@ -19,8 +19,10 @@ use Pimcore\Model;
 use Pimcore\Model\DataObject\Classificationstore\GroupConfig\Dao as GroupConfigDao;
 use Pimcore\Model\DataObject\Classificationstore\KeyGroupRelation\Dao as KeyGroupRelationDao;
 use Pimcore\Model\DataObject\Classificationstore\KeyGroupRelationCache;
+use Pimcore\Model\DataObject\Classificationstore\LabelEntityType;
 use Pimcore\Model\DataObject\Classificationstore\Traits\CustomMetadataDaoTrait;
 use Pimcore\Model\DataObject\Classificationstore\Traits\IdentifierDaoTrait;
+use Pimcore\Model\DataObject\Classificationstore\Traits\LabelCleanupDaoTrait;
 use Pimcore\Tool\Serialize;
 
 /**
@@ -32,6 +34,7 @@ class Dao extends Model\Dao\AbstractDao
 {
     use CustomMetadataDaoTrait;
     use IdentifierDaoTrait;
+    use LabelCleanupDaoTrait;
 
     const TABLE_NAME_SUBGROUPS = 'classificationstore_subgroups';
 
@@ -131,9 +134,9 @@ class Dao extends Model\Dao\AbstractDao
     }
 
     /**
-     * Deletes object from database, together with the tag it leaves behind on the key assignments of
-     * its store: the vocabulary row and the tags are one unit of work, so a failure of either leaves
-     * both as they were.
+     * Deletes object from database, together with this entry's own labels and with the tag it leaves
+     * behind on the key assignments of its store: the vocabulary row, its labels and the tags are one
+     * unit of work, so a failure of any of them leaves all three as they were.
      *
      * Which tags those are is read from the stored row rather than taken from the instance, so that an
      * instance carrying only an id still clears them, and one that was never saved clears none.
@@ -167,6 +170,8 @@ class Dao extends Model\Dao\AbstractDao
                 (int) $stored['storeId'],
                 is_string($identifier) ? $identifier : null
             );
+
+            $this->deleteLabels(LabelEntityType::SubGroup);
 
             $this->db->delete(self::TABLE_NAME_SUBGROUPS, ['id' => $id]);
         });

@@ -18,12 +18,12 @@ use Pimcore\Model\DataObject\Classificationstore\LabelEntityType;
 use Throwable;
 
 /**
- * Shared by the four classification store configuration DAOs: a deleted entity takes its own
+ * Shared by the five classification store configuration DAOs: a deleted entity takes its own
  * labels with it, in every language, as one unit of work with its row.
  *
- * Only the entity's own labels go. Deleting a store leaves its groups, keys and collections in
- * place, so it leaves their labels in place too. The path that does delete those children - the
- * delete-store command, which never constructs a model - takes their labels with
+ * Only the entity's own labels go. Deleting a store leaves its collections, groups, sub groups and
+ * keys in place, so it leaves their labels in place too. The path that does delete those children -
+ * the delete-store command, which never constructs a model - takes their labels with
  * {@see Label\Dao::deleteByStore()} instead.
  *
  * The using DAO has to use {@see IdentifierDaoTrait} as well, which carries the transaction helper.
@@ -38,16 +38,30 @@ trait LabelCleanupDaoTrait
     private function deleteWithLabels(string $table, LabelEntityType $entityType): void
     {
         $this->writeAtomically(function () use ($table, $entityType): void {
-            $id = $this->model->getId();
+            $this->deleteLabels($entityType);
 
-            if ($id !== null) {
-                $label = new Label();
-                $label->setEntityType($entityType);
-                $label->setEntityId($id);
-                $label->getDao()->deleteByEntity();
-            }
-
-            $this->db->delete($table, ['id' => $id]);
+            $this->db->delete($table, ['id' => $this->model->getId()]);
         });
+    }
+
+    /**
+     * The same cleanup for a DAO whose delete() has more to do than deleteWithLabels() covers, and
+     * which therefore owns the transaction itself: to be called from inside that unit of work, so
+     * that a refused deletion leaves the labels where they were.
+     *
+     * An instance that was never saved carries no id and addresses no labels.
+     */
+    private function deleteLabels(LabelEntityType $entityType): void
+    {
+        $id = $this->model->getId();
+
+        if ($id === null) {
+            return;
+        }
+
+        $label = new Label();
+        $label->setEntityType($entityType);
+        $label->setEntityId($id);
+        $label->getDao()->deleteByEntity();
     }
 }
