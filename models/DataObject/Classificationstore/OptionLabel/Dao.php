@@ -106,7 +106,12 @@ class Dao extends Model\Dao\AbstractDao
     }
 
     /**
-     * Deletes every option label of one key, for the deletion of that key or of its option list.
+     * Deletes every option label of one key, and drops what the resolver holds for it.
+     *
+     * Called by {@see Classificationstore\KeyConfig\Dao::delete()} for the deletion of the key
+     * itself. Those rows would cascade away without it - `keyId` is a real foreign key - but the
+     * memo would not, which is why the deletion goes through here rather than being left to the
+     * database.
      */
     public function deleteByKey(int $keyId): void
     {

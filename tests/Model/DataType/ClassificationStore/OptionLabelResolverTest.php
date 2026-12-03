@@ -242,6 +242,32 @@ final class OptionLabelResolverTest extends ModelTestCase
     }
 
     /**
+     * The rows go by themselves, through the foreign key - but the memo is request scoped and
+     * nothing in a cascade reaches it, so a caller that rendered an option before the key was
+     * deleted would keep being handed its label for the rest of the request.
+     */
+    public function testDeletingAKeyDropsWhatTheResolverHoldsForIt(): void
+    {
+        $key = $this->createEntity(LabelEntityType::Key);
+        $keyId = (int) $key->getId();
+
+        $this->writeOptionLabel($keyId, self::VALUE_ALLOY, self::LANGUAGE_DE, self::LABEL_DE);
+        $this->assertSame(
+            self::LABEL_DE,
+            $this->resolver()->getLabel($keyId, self::VALUE_ALLOY, self::LANGUAGE_DE),
+            'the premise: the label is resolved, and held, before the key is deleted'
+        );
+
+        $key->delete();
+
+        $this->assertSame(0, $this->countOptionLabels($keyId));
+        $this->assertNull(
+            $this->resolver()->getLabel($keyId, self::VALUE_ALLOY, self::LANGUAGE_DE),
+            'a label of a key that no longer exists must not keep being answered'
+        );
+    }
+
+    /**
      * Strict SQL mode is off in the default connection, so a value the column cannot hold would be
      * truncated onto a neighbour's row rather than refused.
      */
