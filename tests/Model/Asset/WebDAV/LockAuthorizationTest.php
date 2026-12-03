@@ -265,9 +265,14 @@ class LockAuthorizationTest extends ModelTestCase
         $this->lockedPaths[] = $asset->getFilename();
         $this->loginAs($this->createUser(true));
 
-        $this->dispatch($server, 'LOCK', str_replace('#', '%23', $rawName), ['Depth' => '0', 'Timeout' => 'Second-600']);
+        $requestUri = str_replace('#', '%23', $rawName);
+        $this->lockedPaths[] = $requestUri;
 
+        $response = $this->dispatch($server, 'LOCK', $requestUri, ['Depth' => '0', 'Timeout' => 'Second-600']);
+
+        $this->assertSame(403, $response->getStatus());
         // a lock must never be recorded under a URI other than the one that was authorized
+        $this->assertCount(0, $this->lockBackend($server)->getLocks($requestUri, false));
         $this->assertCount(0, $this->lockBackend($server)->getLocks($rawName, false));
     }
 
