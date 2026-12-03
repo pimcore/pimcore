@@ -443,6 +443,20 @@ class StaticPageGeneratorListenerTest extends TestCase
         $this->assertSame('cached:/site-a.example/products.html', $response->getContent());
     }
 
+    public function testSiteRequestWithoutMainDomainServesPrettyUrlPageStoredUnderSystemDomain(): void
+    {
+        RuntimeCache::set('pimcore_system_settings_config', ['general' => ['domain' => 'main.example']]);
+        $this->enterSite('/site1', 1);
+
+        try {
+            $response = $this->lookupResponse(['/main.example/products.html'], '/products', ['/site1' => 1], true);
+            $this->assertNotNull($response);
+            $this->assertSame('cached:/main.example/products.html', $response->getContent());
+        } finally {
+            RuntimeCache::getInstance()->offsetUnset('pimcore_system_settings_config');
+        }
+    }
+
     public function testSiteRequestDoesNotServePrettyUrlPageOfAnotherSite(): void
     {
         $this->enterSite('/site1', 1);
