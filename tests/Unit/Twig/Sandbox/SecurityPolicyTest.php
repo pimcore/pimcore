@@ -14,6 +14,8 @@ declare(strict_types=1);
 
 namespace Pimcore\Tests\Unit\Twig\Sandbox;
 
+use ArrayIterator;
+use ArrayObject;
 use InvalidArgumentException;
 use PDO;
 use PHPUnit\Framework\TestCase;
@@ -42,6 +44,9 @@ use Pimcore\Model\Element\Tag;
 use Pimcore\Model\Property;
 use Pimcore\Model\Translation;
 use Pimcore\Model\User;
+use Pimcore\Twig\Extension\Templating\HeadTitle;
+use Pimcore\Twig\Extension\Templating\Placeholder\Container;
+use Pimcore\Twig\Extension\Templating\Placeholder\ContainerService;
 use Pimcore\Twig\Sandbox\SecurityPolicy;
 use ReflectionClassConstant;
 use stdClass;
@@ -1139,5 +1144,111 @@ final class SecurityPolicyTest extends TestCase
 
         $this->expectException(SecurityNotAllowedFunctionError::class);
         $policy->checkSecurity([], [], ['pimcore_website_config']);
+    }
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function callableTakingMethodProvider(): array
+    {
+        return [
+            'uasort' => ['uasort'],
+            'uksort' => ['uksort'],
+            'setIteratorClass' => ['setIteratorClass'],
+            'exchangeArray' => ['exchangeArray'],
+            'upper-case' => ['UASORT'],
+            'mixed-case' => ['SetIteratorClass'],
+        ];
+    }
+
+    /**
+     * @dataProvider callableTakingMethodProvider
+     */
+    public function testCallableTakingMethodsOnContainerAreDenied(string $method): void
+    {
+        $policy = new SecurityPolicy();
+
+        $this->expectException(SecurityNotAllowedMethodError::class);
+        $policy->checkMethodAllowed(new Container(), $method);
+    }
+
+    /**
+     * @dataProvider callableTakingMethodProvider
+     */
+    public function testCallableTakingMethodsOnArrayObjectAndIteratorAreDenied(string $method): void
+    {
+        $policy = new SecurityPolicy();
+
+        foreach ([new ArrayObject(), new ArrayIterator()] as $object) {
+            try {
+                $policy->checkMethodAllowed($object, $method);
+                $this->fail($method . ' must be denied on ' . $object::class);
+            } catch (SecurityNotAllowedMethodError) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    /**
+     * @dataProvider callableTakingMethodProvider
+     */
+    public function testCallableTakingMethodsDeniedInAllowlistModeAndWithoutPatterns(string $method): void
+    {
+        $policy = new SecurityPolicy(allowedClasses: [ArrayObject::class], hardBlockedMethodPatterns: []);
+
+        $this->expectException(SecurityNotAllowedMethodError::class);
+        $policy->checkMethodAllowed(new Container(), $method);
+    }
+
+    public function testCallableTakingMethodsDeniedWithoutPatternsInDenylistMode(): void
+    {
+        $policy = new SecurityPolicy(hardBlockedMethodPatterns: []);
+
+        $this->expectException(SecurityNotAllowedMethodError::class);
+        $policy->checkMethodAllowed(new Container(), 'uasort');
+    }
+
+    public function testPlainContainerMethodsStillAllowed(): void
+    {
+        $policy = new SecurityPolicy();
+
+        foreach ([new Container(), new ArrayObject(), new ArrayIterator()] as $object) {
+            foreach (['append', 'count', 'offsetGet', 'getIterator'] as $method) {
+                $policy->checkMethodAllowed($object, $method);
+            }
+        }
+        $this->addToAssertionCount(1);
+    }
+
+    /**
+     * @dataProvider callableTakingMethodProvider
+     */
+    public function testCallableTakingMethodsOnHelperAreDenied(string $method): void
+    {
+        $policies = [
+            new SecurityPolicy(),
+            new SecurityPolicy(allowedClasses: [HeadTitle::class]),
+            new SecurityPolicy(hardBlockedMethodPatterns: []),
+            new SecurityPolicy(allowedClasses: [HeadTitle::class], hardBlockedMethodPatterns: []),
+        ];
+
+        foreach ($policies as $policy) {
+            try {
+                $policy->checkMethodAllowed(new HeadTitle(new ContainerService()), $method);
+                $this->fail($method . ' must be denied on a placeholder helper');
+            } catch (SecurityNotAllowedMethodError) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    public function testPlainHelperMethodsStillAllowed(): void
+    {
+        $policy = new SecurityPolicy();
+
+        foreach (['append', 'prepend', 'set', 'toString'] as $method) {
+            $policy->checkMethodAllowed(new HeadTitle(new ContainerService()), $method);
+        }
+        $this->addToAssertionCount(1);
     }
 }

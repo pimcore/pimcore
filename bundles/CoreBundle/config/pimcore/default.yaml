@@ -475,6 +475,14 @@ pimcore:
                     Pimcore\Model\DataObject\Data\UrlSlug:
                         - '/^(set|save|delete|create|handle)/i'
                         - '/^getAction$/iD'
+                    # SPL container methods that take a callable or a class name (placeholder and head
+                    # helpers proxy them); also denied by a built-in check that cannot be overridden
+                    ArrayObject:
+                        - '/^(uasort|uksort|setIteratorClass|exchangeArray)$/iD'
+                    ArrayIterator:
+                        - '/^(uasort|uksort|setIteratorClass|exchangeArray)$/iD'
+                    Pimcore\Twig\Extension\Templating\Placeholder\AbstractExtension:
+                        - '/^(uasort|uksort|setIteratorClass|exchangeArray)$/iD'
 
     gotenberg:
         base_url: 'http://gotenberg:3000'
