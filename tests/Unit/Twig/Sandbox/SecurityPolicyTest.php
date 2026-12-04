@@ -44,7 +44,9 @@ use Pimcore\Model\Element\Tag;
 use Pimcore\Model\Property;
 use Pimcore\Model\Translation;
 use Pimcore\Model\User;
+use Pimcore\Twig\Extension\Templating\HeadTitle;
 use Pimcore\Twig\Extension\Templating\Placeholder\Container;
+use Pimcore\Twig\Extension\Templating\Placeholder\ContainerService;
 use Pimcore\Twig\Sandbox\SecurityPolicy;
 use ReflectionClassConstant;
 use stdClass;
@@ -1214,6 +1216,38 @@ final class SecurityPolicyTest extends TestCase
             foreach (['append', 'count', 'offsetGet', 'getIterator'] as $method) {
                 $policy->checkMethodAllowed($object, $method);
             }
+        }
+        $this->addToAssertionCount(1);
+    }
+
+    /**
+     * @dataProvider callableTakingMethodProvider
+     */
+    public function testCallableTakingMethodsOnHelperAreDenied(string $method): void
+    {
+        $policies = [
+            new SecurityPolicy(),
+            new SecurityPolicy(allowedClasses: [HeadTitle::class]),
+            new SecurityPolicy(hardBlockedMethodPatterns: []),
+            new SecurityPolicy(allowedClasses: [HeadTitle::class], hardBlockedMethodPatterns: []),
+        ];
+
+        foreach ($policies as $policy) {
+            try {
+                $policy->checkMethodAllowed(new HeadTitle(new ContainerService()), $method);
+                $this->fail($method . ' must be denied on a placeholder helper');
+            } catch (SecurityNotAllowedMethodError) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    public function testPlainHelperMethodsStillAllowed(): void
+    {
+        $policy = new SecurityPolicy();
+
+        foreach (['append', 'prepend', 'set', 'toString'] as $method) {
+            $policy->checkMethodAllowed(new HeadTitle(new ContainerService()), $method);
         }
         $this->addToAssertionCount(1);
     }
