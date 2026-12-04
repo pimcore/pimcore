@@ -1,5 +1,16 @@
 # Upgrade Notes
 
+## Pimcore 2026.3.9
+
+### [Twig] Sandbox denies callable-taking container methods
+
+Sandboxed templates (for example email bodies and Dynamic Text) can no longer call `uasort()`, `uksort()`,
+`setIteratorClass()` or `exchangeArray()` on `ArrayObject` / `ArrayIterator` instances. This includes the containers
+returned by `pimcore_placeholder()` and the `pimcore_head_*` / `pimcore_inline_script` helpers. The check is built into
+the sandbox security policy. It also applies in allowlist mode and when
+`sandbox_security_policy.hard_blocked_method_patterns` is overridden. Normal use such as `append`, `prepend`, `set`,
+`toString`, `count` and iteration keeps working. Templates rendered outside the sandbox are not affected.
+
 ## Pimcore 2026.3.7
 
 ### [Documents] Ghostscript is always run in SAFER mode
