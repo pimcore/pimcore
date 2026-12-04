@@ -5,6 +5,9 @@
 ### [WebDAV]
 - [Security] WebDAV `LOCK` requests (new locks and refreshes) on `/asset/webdav` are now authorized. An existing asset requires the `publish` permission; a not yet existing resource (lock-null) requires `create` on its parent folder. Locks on folders (including the root) are only accepted with `Depth: 0`; `Depth: infinity` is refused, as is refreshing an existing recursive lock. Paths that Pimcore would normalize (e.g. containing `#`, `%` or other characters that are not valid in asset keys) cannot be locked. All denials answer `403` with the same message. Clients that lock folders recursively get `403`. Existing locks stay in the `webdav_locks` table; clear it after the update if needed.
 
+### [Twig]
+- [Security] Sandboxed templates (for example email bodies and Dynamic Text) can no longer call `uasort()`, `uksort()`, `setIteratorClass()` or `exchangeArray()` on `ArrayObject` / `ArrayIterator` instances. This includes the containers returned by `pimcore_placeholder()` and the `pimcore_head_*` / `pimcore_inline_script` helpers. The check is built into the sandbox security policy and also applies in allowlist mode and when `sandbox_security_policy.hard_blocked_method_patterns` is overridden. Normal use such as `append`, `prepend`, `set`, `toString`, `count` and iteration keeps working. Templates rendered outside the sandbox are not affected.
+
 ### [Data Objects]
 - WYSIWYG links and images to elements the current backend user may not view are shown without their path.
 
