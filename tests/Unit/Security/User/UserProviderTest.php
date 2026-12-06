@@ -28,6 +28,11 @@ class UserProviderTest extends TestCase
 
     protected UserProvider $userProvider;
 
+    protected function needsDb(): bool
+    {
+        return true;
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
