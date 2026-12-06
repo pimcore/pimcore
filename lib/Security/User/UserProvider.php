@@ -56,6 +56,14 @@ class UserProvider implements UserProviderInterface
             );
         }
 
+        if (!$refreshedPimcoreUser->isActive()) {
+            // the user was deactivated since the session was created, so we invalidate the session
+            throw $this->createSessionInvalidatingException(
+                $user,
+                sprintf('User with ID %s is not active', $user->getId())
+            );
+        }
+
         return $this->buildUser($refreshedPimcoreUser);
     }
 
