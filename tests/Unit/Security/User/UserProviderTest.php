@@ -80,6 +80,19 @@ class UserProviderTest extends TestCase
         $this->userProvider->refreshUser(new User($userFromSession));
     }
 
+    public function testRefreshUserThrowsUserNotFoundExceptionIfUserWasDeactivated(): void
+    {
+        $pimcoreUser = $this->createTestUser();
+        $user = new User($pimcoreUser);
+
+        $pimcoreUser->setActive(false);
+        $pimcoreUser->save();
+
+        $this->expectException(UserNotFoundException::class);
+
+        $this->userProvider->refreshUser($user);
+    }
+
     public function testRefreshUserThrowsUnsupportedUserExceptionForNonPimcoreUsers(): void
     {
         $this->expectException(UnsupportedUserException::class);
