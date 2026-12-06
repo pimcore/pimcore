@@ -12,6 +12,7 @@
 
 namespace Pimcore\Security\User;
 
+use Pimcore\Cache\RuntimeCache;
 use Pimcore\Model\User as PimcoreUser;
 use Symfony\Component\Security\Core\Exception\UnsupportedUserException;
 use Symfony\Component\Security\Core\Exception\UserNotFoundException;
@@ -36,6 +37,12 @@ class UserProvider implements UserProviderInterface
         if (!$user instanceof User) {
             // user is not supported - we only support pimcore users
             throw new UnsupportedUserException();
+        }
+
+        // always read the current state from the database, a runtime-cached instance may be stale
+        $cacheKey = 'user_' . $user->getId();
+        if (RuntimeCache::isRegistered($cacheKey)) {
+            RuntimeCache::getInstance()->offsetUnset($cacheKey);
         }
 
         $refreshedPimcoreUser = PimcoreUser::getById($user->getId());
