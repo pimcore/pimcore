@@ -12,6 +12,7 @@
 
 namespace Pimcore\Security\User;
 
+use Pimcore\Cache\RuntimeCache;
 use Pimcore\Model\User as PimcoreUser;
 use Symfony\Component\Security\Core\Exception\UnsupportedUserException;
 use Symfony\Component\Security\Core\Exception\UserNotFoundException;
@@ -38,6 +39,12 @@ class UserProvider implements UserProviderInterface
             throw new UnsupportedUserException();
         }
 
+        // always read the current state from the database, a runtime-cached instance may be stale
+        $cacheKey = 'user_' . $user->getId();
+        if (RuntimeCache::isRegistered($cacheKey)) {
+            RuntimeCache::getInstance()->offsetUnset($cacheKey);
+        }
+
         $refreshedPimcoreUser = PimcoreUser::getById($user->getId());
 
         if ($refreshedPimcoreUser === null) {
@@ -53,6 +60,14 @@ class UserProvider implements UserProviderInterface
             throw $this->createSessionInvalidatingException(
                 $user,
                 'User is valid but password was changed'
+            );
+        }
+
+        if (!$refreshedPimcoreUser->isActive()) {
+            // the user was deactivated since the session was created, so we invalidate the session
+            throw $this->createSessionInvalidatingException(
+                $user,
+                sprintf('User with ID %s is not active', $user->getId())
             );
         }
 
