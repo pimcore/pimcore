@@ -90,7 +90,7 @@ when they are outside the changed PHP files.
 
 ### Security-sensitive changes
 
-- Consult the [Pimcore platform threat model](docs/security/threat-model.md)
+- Consult the [Pimcore platform threat model](doc/security/threat-model.md)
   for the trust boundaries affected by the diff. Verify the relevant controls
   and assumptions against the branch under review.
 - Trace untrusted input through deserialization, authentication,
