@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace Pimcore\Tests\Unit\Model\DataObject;
 
+use Pimcore\Model\DataObject\Concrete;
+use Pimcore\Model\Exception\NotFoundException;
 use Pimcore\Tests\Support\Test\TestCase;
 
 class ConcreteTest extends TestCase
