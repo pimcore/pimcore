@@ -55,7 +55,7 @@
     "doctrine/persistence": "^3.0.3 || ^4.0",
     "egulias/email-validator": "^3.0 || ^4.0",
     "friendsofsymfony/jsrouting-bundle": "^3.6.0",
-    "gotenberg/gotenberg-php": "^2.4",
+    "gotenberg/gotenberg-php": "^2.4 || ^3.0",
     "guzzlehttp/guzzle": "^7.8 || ^8.0",
     "knplabs/knp-paginator-bundle": "^6.0.0",
     "league/csv": "^9.11",
@@ -138,7 +138,8 @@
     "symfony/event-dispatcher": "7.4.8",
     "thecodingmachine/safe": "<2.0",
     "twig/twig": ">=3.9.0 <3.14.0",
-    "php-http/discovery": "<1.20"
+    "php-http/discovery": "<1.20",
+    "pimcore/web-to-print-bundle": "<2026.4.0"
   },
   "require-dev": {
     "behat/gherkin": "4.19.0",
