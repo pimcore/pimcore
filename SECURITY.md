@@ -8,7 +8,7 @@ Avoid sharing vulnerability details in public issues, pull requests, or discussi
 
 ## Threat model
 
-The [Pimcore platform threat model](docs/security/threat-model.md) describes
+The [Pimcore platform threat model](doc/security/threat-model.md) describes
 Pimcore Core's trust boundaries, security invariants, and review checks.
 Use it as a reference when reviewing security-sensitive changes. Verify the
 relevant controls and assumptions against the branch under review.
