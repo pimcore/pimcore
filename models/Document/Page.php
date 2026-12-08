@@ -116,9 +116,9 @@ class Page extends PageSnippet
         // Dispatch page preview message, if preview is enabled.
         $documentsConfig = \Pimcore\Config::getSystemConfiguration('documents');
         if ($documentsConfig['generate_preview'] ?? false) {
-            // the configured preview URL prefix wins over the host of the current request, the
-            // same way version previews already resolve it (the worker has no request context)
-            $hostUrl = ($documentsConfig['preview_url_prefix'] ?? '') ?: \Pimcore\Tool::getHostUrl();
+            // the host Chromium loads the page from comes from configuration only, never from the
+            // request (the Host header is client controlled)
+            $hostUrl = Service::resolvePagePreviewHostUrl();
             Pimcore::getContainer()->get('messenger.bus.pimcore-core')->dispatch(
                 new GeneratePagePreviewMessage($this->getId(), $hostUrl)
             );

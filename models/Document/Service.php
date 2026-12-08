@@ -20,6 +20,7 @@ use Pimcore\Document\Renderer\DocumentRendererInterface;
 use Pimcore\Event\DocumentEvents;
 use Pimcore\Event\Model\DocumentEvent;
 use Pimcore\Image\HtmlToImage;
+use Pimcore\Logger;
 use Pimcore\Model;
 use Pimcore\Model\Document;
 use Pimcore\Model\Document\Editable\IdRewriterInterface;
@@ -27,6 +28,7 @@ use Pimcore\Model\Document\Editable\LazyLoadingInterface;
 use Pimcore\Model\Element;
 use Pimcore\Model\Element\ElementInterface;
 use Pimcore\Model\Element\ValidationException;
+use Pimcore\SystemSettingsConfig;
 use Pimcore\Tool;
 use Pimcore\Tool\Serialize;
 use Symfony\Component\Filesystem\Filesystem;
@@ -568,6 +570,35 @@ class Service extends Model\Element\Service
     }
 
     /**
+     * Resolves the host URL the page preview is loaded from: the configured
+     * documents.preview_url_prefix, otherwise the main domain from the system settings.
+     * The host and port of the current request are never used.
+     *
+     * @internal
+     */
+    public static function resolvePagePreviewHostUrl(): string
+    {
+        $prefix = Config::getSystemConfiguration('documents')['preview_url_prefix'] ?? '';
+        if (is_string($prefix) && $prefix !== '') {
+            return $prefix;
+        }
+
+        $domain = SystemSettingsConfig::get()['general']['domain'] ?? '';
+        if (!is_string($domain) || $domain === '') {
+            Logger::warn(
+                'Cannot generate page previews: neither "documents.preview_url_prefix" nor a main domain '
+                . 'in "Settings" -> "System" -> "Website" -> "Domain" is configured'
+            );
+
+            return '';
+        }
+
+        $scheme = Tool::getRequestScheme() === 'https' ? 'https' : 'http';
+
+        return $scheme . '://' . $domain;
+    }
+
+    /**
      * @throws Exception
      *
      * @internal
@@ -580,10 +611,10 @@ class Service extends Model\Element\Service
             return false;
         }
         if (!$hostUrl) {
-            $hostUrl = Config::getSystemConfiguration('documents')['preview_url_prefix'];
-            if (empty($hostUrl)) {
-                $hostUrl = Tool::getHostUrl(null, $request);
-            }
+            $hostUrl = self::resolvePagePreviewHostUrl();
+        }
+        if ($hostUrl === '') {
+            return false;
         }
 
         $url = $hostUrl . $doc->getRealFullPath();
