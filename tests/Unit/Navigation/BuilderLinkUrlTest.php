@@ -80,6 +80,14 @@ class BuilderLinkUrlTest extends Unit
         );
     }
 
+    public function testStrictPolicyKeepsBlockedTargetEmptyWithSafeSuffix(): void
+    {
+        AttributeSanitizer::setInstance(AttributeSanitizer::strict());
+        $this->assertSame('', $this->buildUri('javascript:void(0)', '?a=1', '#x'));
+        $this->assertSame('', $this->buildUri('javascript:void(0)', '?a=1'));
+        $this->assertSame('', $this->buildUri('', '', '#x'));
+    }
+
     public function testPermissiveDefaultKeepsOutput(): void
     {
         AttributeSanitizer::setInstance(null);
