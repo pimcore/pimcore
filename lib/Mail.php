@@ -20,6 +20,8 @@ use Pimcore\Event\MailEvents;
 use Pimcore\Event\Model\MailEvent;
 use Pimcore\Helper\Mail as MailHelper;
 use Pimcore\Mail\Mailer;
+use Pimcore\Mail\PlaceholderContext;
+use Pimcore\Templating\TwigDefaultDelegatingEngine;
 use Pimcore\Tool\DomCrawler;
 use Symfony\Component\Mailer\MailerInterface;
 use Symfony\Component\Mime\Address;
@@ -641,8 +643,21 @@ class Mail extends Email
 
     private function renderParams(string $string, string $context): string
     {
+        return $this->renderTemplate($this->getTemplatingEngine(), $string, $context);
+    }
+
+    private function getTemplatingEngine(): TwigDefaultDelegatingEngine
+    {
         trigger_deprecation('pimcore/pimcore', '12.3', 'Retrieving "pimcore.templating.engine.delegating" from the container is deprecated and will be removed in 13.0. Inject Twig\Environment directly instead.');
-        $templatingEngine = Pimcore::getContainer()->get('pimcore.templating.engine.delegating');
+
+        return Pimcore::getContainer()->get('pimcore.templating.engine.delegating');
+    }
+
+    private function renderTemplate(
+        TwigDefaultDelegatingEngine $templatingEngine,
+        string $string,
+        string $context
+    ): string {
         $defaultStrategy = null;
         $twig = null;
 
@@ -722,22 +737,34 @@ class Mail extends Email
         if (!$html) {
             // render document
             if ($this->getDocument() instanceof Model\Document) {
+                $document = $this->getDocument();
                 $attributes = $this->getParams();
+                $templatingEngine = $this->getTemplatingEngine();
 
-                $html = Model\Document\Service::render($this->getDocument(), $attributes);
+                // the rendered document is final and not rendered again; only placeholders inside text
+                // editables are resolved, each one on its own (see Model\Document\Editable::render())
+                $documentHtml = PlaceholderContext::run(
+                    fn (string $text): string => $this->renderTemplate($templatingEngine, $text, 'body'),
+                    static fn (): string => Model\Document\Service::render($document, $attributes)
+                );
+
+                return $documentHtml !== '' ? $this->modifyRenderedContent($documentHtml) : null;
             }
         }
 
-        $content = null;
         if ($html) {
-            $content = $this->renderParams($html, 'body');
-
-            // modifying the content e.g set absolute urls...
-            $content = MailHelper::embedAndModifyCss($content, $this->getDocument());
-            $content = MailHelper::setAbsolutePaths($content, $this->getDocument(), $this->getHostUrl());
+            return $this->modifyRenderedContent($this->renderParams($html, 'body'));
         }
 
-        return $content;
+        return null;
+    }
+
+    private function modifyRenderedContent(string $content): string
+    {
+        // modifying the content e.g set absolute urls...
+        $content = MailHelper::embedAndModifyCss($content, $this->getDocument());
+
+        return MailHelper::setAbsolutePaths($content, $this->getDocument(), $this->getHostUrl());
     }
 
     /**

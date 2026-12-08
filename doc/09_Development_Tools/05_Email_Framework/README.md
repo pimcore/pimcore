@@ -87,6 +87,14 @@ Hello {{ firstName }} {{ lastName }}
 Regarding the product {{ product.getName() }} ....
 ```
 
+Placeholders like `{{ firstName }}` in the content that editors write are resolved inside `input`, `textarea` and
+`wysiwyg` editables only (also inside snippets and areabricks). Each editable is resolved on its own, and the rendered
+output of the document is not rendered as a Twig template again. In the Twig template of the Email document, use the
+params directly as template variables.
+
+> Strings passed to `html()`, `text()` and `subject()` are Twig templates that are rendered with the params.
+> Never concatenate user input into these strings; pass it with `setParams()` and reference it as a placeholder.
+
 #### Sending a Plain Text Email:
 ```php
 $mail = new \Pimcore\Mail();

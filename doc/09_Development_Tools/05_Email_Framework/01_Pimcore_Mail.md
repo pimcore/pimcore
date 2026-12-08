@@ -27,8 +27,11 @@ into the HTML with a `<style>` tag because image paths are also normalized.
 | setDocument(Document_Email)       | Sets the email document                                                                                                                                                                                    |
 | getDocument()                     | Returns the Document                                                                                                                                                                                       |
 | getSubjectRendered()              | Renders the content as a Twig template with the provided params and returns the resulting Subject                                                                                                                                |
-| getBodyHtmlRendered()             | Renders the content as a Twig template with the content and returns the resulting HTML                                                                                                                                   |
+| getBodyHtmlRendered()             | Renders the HTML set with `$mail->html()` as a Twig template with the provided params and returns the resulting HTML. For an Email document, the document is rendered once and only placeholders inside `input`, `textarea` and `wysiwyg` editables are resolved |
 | getBodyTextRendered()             | Renders the content as a Twig template with the content and returns the resulting text if a text was set with `$mail->text()`. If no text was set, a text version on the html email will be automatically created |
+
+> Strings passed to `html()`, `text()` and `subject()` are Twig templates that are rendered with the params.
+> Never concatenate user input into these strings; pass it with `setParams()` and reference it as a placeholder.
 
 ## Usage Example
 

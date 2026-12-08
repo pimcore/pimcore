@@ -24,8 +24,12 @@ use Pimcore\Document\Editable\EditmodeEditableDefinitionCollector;
 use Pimcore\Event\DocumentEvents;
 use Pimcore\Event\Model\Document\EditableNameEvent;
 use Pimcore\Logger;
+use Pimcore\Mail\PlaceholderContext;
 use Pimcore\Model;
 use Pimcore\Model\Document;
+use Pimcore\Model\Document\Editable\Input;
+use Pimcore\Model\Document\Editable\Textarea;
+use Pimcore\Model\Document\Editable\Wysiwyg;
 use Pimcore\Model\Element\Data\MarkerHotspotItem;
 use Pimcore\Tool\HtmlUtils;
 use Pimcore\Tool\Serialize;
@@ -446,7 +450,21 @@ abstract class Editable extends Model\AbstractModel implements Model\Document\Ed
             return $this->admin();
         }
 
-        return $this->frontend();
+        $output = $this->frontend();
+
+        // placeholders typed into text editables of an Email document are resolved with the mail params
+        if (is_string($output) && PlaceholderContext::isActive() && $this->supportsMailPlaceholders()) {
+            return PlaceholderContext::render($output);
+        }
+
+        return $output;
+    }
+
+    private function supportsMailPlaceholders(): bool
+    {
+        return $this instanceof Input
+            || $this instanceof Textarea
+            || $this instanceof Wysiwyg;
     }
 
     /**
