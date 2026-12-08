@@ -1,23 +1,5 @@
 # Upgrade Notes
 
-## Pimcore 2026.3.9
-
-### [Email] Email document output is no longer rendered as a Twig template a second time
-
-When a `Pimcore\Mail` sends an Email document, the rendered output of the document is now final. It is no longer
-parsed and rendered as a Twig template again with the mail params.
-
-Placeholders like `{{ firstName }}` that editors type into the content of an Email document are still resolved, but
-only inside `input`, `textarea` and `wysiwyg` editables (also when they are part of snippets or areabricks). Each of
-these editables is resolved on its own, and the inserted param values are not rendered again.
-
-Twig syntax in any other part of the document output is now printed as it is. This affects, for example, placeholders
-in link texts or in select, multiselect and table values, and Twig syntax that a document template printed as literal
-text. In the document template, access the params directly as template variables instead.
-
-Strings passed to `Pimcore\Mail::html()`, `text()` and `subject()` are still rendered once as Twig templates with the
-params. Do not concatenate user input into these strings; pass it with `setParams()` instead.
-
 ## Pimcore 2026.3.7
 
 ### [Documents] Ghostscript is always run in SAFER mode

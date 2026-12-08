@@ -2,6 +2,9 @@
 
 ## Pimcore 2026.3.9
 
+### [Email]
+- [Security] When a `Pimcore\Mail` sends an Email document, the rendered output of the document is now final; it is no longer parsed and rendered as a Twig template again with the mail params. Placeholders like `{{ firstName }}` that editors type into the content of an Email document are still resolved, but only inside `input`, `textarea` and `wysiwyg` editables (also when they are part of snippets or areabricks). Each of these editables is resolved on its own, and the inserted param values are not rendered again. Twig syntax in any other part of the document output is now printed as it is, for example placeholders in link texts or in select, multiselect and table values, and Twig syntax that a document template printed as literal text. In the document template, access the params directly as template variables instead. Strings passed to `Pimcore\Mail::html()`, `text()` and `subject()` are still rendered once as Twig templates with the params; do not concatenate user input into them, pass it with `setParams()` instead.
+
 ### [WebDAV]
 - [Security] WebDAV `LOCK` requests (new locks and refreshes) on `/asset/webdav` are now authorized. An existing asset requires the `publish` permission; a not yet existing resource (lock-null) requires `create` on its parent folder. Locks on folders (including the root) are only accepted with `Depth: 0`; `Depth: infinity` is refused, as is refreshing an existing recursive lock. Paths that Pimcore would normalize (e.g. containing `#`, `%` or other characters that are not valid in asset keys) cannot be locked. All denials answer `403` with the same message. Clients that lock folders recursively get `403`. Existing locks stay in the `webdav_locks` table; clear it after the update if needed.
 
@@ -34,6 +37,9 @@
   - `Pimcore\Image\Adapter` has two new protected methods, `resolveConfinedPath()` and `resolvePublicFilePath()`; both are marked `@internal`, but an own adapter subclass that already declares methods with these names has to rename them.
 
   Before upgrading, review the thumbnail configurations of your project (Studio: *Asset Management > Image Thumbnails*; stored in `var/config/image_thumbnails/` or the settings store) for overlays, masks and background images that point outside of the web root.
+
+### [Email]
+- [Security] When a `Pimcore\Mail` sends an Email document, the rendered output of the document is now final; it is no longer parsed and rendered as a Twig template again with the mail params. Placeholders like `{{ firstName }}` that editors type into the content of an Email document are still resolved, but only inside `input`, `textarea` and `wysiwyg` editables (also when they are part of snippets or areabricks). Each of these editables is resolved on its own, and the inserted param values are not rendered again. Twig syntax in any other part of the document output is now printed as it is, for example placeholders in link texts or in select, multiselect and table values, and Twig syntax that a document template printed as literal text. In the document template, access the params directly as template variables instead. Strings passed to `Pimcore\Mail::html()`, `text()` and `subject()` are still rendered once as Twig templates with the params; do not concatenate user input into them, pass it with `setParams()` instead.
 
 ### [WebDAV]
 - [Security] Requests to `/asset/webdav` by a user whose active flag is false are now rejected. The WebDAV server answers `401` with an HTTP Basic challenge, node lookups and moves fail with `403`. Before, only requests without any authenticated user were rejected, so deactivating a user did not revoke its WebDAV access.
