@@ -38,9 +38,6 @@
 
   Before upgrading, review the thumbnail configurations of your project (Studio: *Asset Management > Image Thumbnails*; stored in `var/config/image_thumbnails/` or the settings store) for overlays, masks and background images that point outside of the web root.
 
-### [Email]
-- [Security] When a `Pimcore\Mail` sends an Email document, the rendered output of the document is now final; it is no longer parsed and rendered as a Twig template again with the mail params. Placeholders like `{{ firstName }}` that editors type into the content of an Email document are still resolved, but only inside `input`, `textarea` and `wysiwyg` editables (also when they are part of snippets or areabricks). Each of these editables is resolved on its own, and the inserted param values are not rendered again. Twig syntax in any other part of the document output is now printed as it is, for example placeholders in link texts or in select, multiselect and table values, and Twig syntax that a document template printed as literal text. In the document template, access the params directly as template variables instead. Strings passed to `Pimcore\Mail::html()`, `text()` and `subject()` are still rendered once as Twig templates with the params; do not concatenate user input into them, pass it with `setParams()` instead.
-
 ### [WebDAV]
 - [Security] Requests to `/asset/webdav` by a user whose active flag is false are now rejected. The WebDAV server answers `401` with an HTTP Basic challenge, node lookups and moves fail with `403`. Before, only requests without any authenticated user were rejected, so deactivating a user did not revoke its WebDAV access.
 - [Security] Add Pimcore's user checker to the `pimcore_webdav` firewall in your `config/packages/security.yaml`, so the active flag is also enforced during the HTTP Basic authentication itself (as the Studio firewall already does). With the user checker, WebDAV logins also update the user's last login date.
