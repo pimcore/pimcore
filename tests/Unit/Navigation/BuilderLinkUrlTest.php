@@ -70,16 +70,13 @@ class BuilderLinkUrlTest extends Unit
     public function testStrictPolicyBlocksJavascriptInParametersWithEmptyTarget(): void
     {
         AttributeSanitizer::setInstance(AttributeSanitizer::strict());
-        $this->assertStringNotContainsString('javascript:', strtolower($this->buildUri('', 'javascript:alert(1)')));
+        $this->assertSame('', $this->buildUri('', 'javascript:alert(1)'));
     }
 
     public function testStrictPolicyBlocksJavascriptInParametersWithBlockedTarget(): void
     {
         AttributeSanitizer::setInstance(AttributeSanitizer::strict());
-        $this->assertStringNotContainsString(
-            'javascript:',
-            strtolower($this->buildUri('javascript:void(0)', 'javascript:alert(1)'))
-        );
+        $this->assertSame('', $this->buildUri('javascript:void(0)', 'javascript:alert(1)'));
     }
 
     public function testStrictPolicyKeepsAllowedUrl(): void
