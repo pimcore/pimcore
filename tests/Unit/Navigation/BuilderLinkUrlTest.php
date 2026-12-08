@@ -96,6 +96,23 @@ class BuilderLinkUrlTest extends Unit
         $this->assertSame('', $this->buildUri('', '', '#x'));
     }
 
+    public function testCustomPolicyRejectedTargetStaysEmptyWithSuffix(): void
+    {
+        AttributeSanitizer::setInstance(new AttributeSanitizer(['mailto:']));
+        $this->assertSame('', $this->buildUri('mailto:a@example.com', '?a=1'));
+        $this->assertSame('', $this->buildUri('mailto:a@example.com', '?a=1', '#x'));
+        $this->assertSame('', $this->buildUri('mailto:a@example.com', ''));
+    }
+
+    public function testCustomPolicyKeepsAllowedTargetWithSuffix(): void
+    {
+        AttributeSanitizer::setInstance(new AttributeSanitizer(['mailto:']));
+        $this->assertSame(
+            'https://example.com/?a=1#x',
+            $this->buildUri('https://example.com/', '?a=1', '#x')
+        );
+    }
+
     public function testPermissiveDefaultKeepsOutput(): void
     {
         AttributeSanitizer::setInstance(null);
