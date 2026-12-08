@@ -378,7 +378,11 @@ class Builder
                         $sanitizer = AttributeSanitizer::getInstance();
                         // a rejected or missing target stays empty under the strict policy
                         $strict = !$sanitizer->isUrlAllowed('javascript:void(0)');
-                        if (($strict && $path === '') || !$sanitizer->isUrlAllowed($uri)) {
+                        // getHref() returns '' for a direct target the policy rejected
+                        $targetRejected = $child->getLinktype() !== 'internal'
+                            && $path === ''
+                            && $child->getRawHref() !== '';
+                        if ($targetRejected || ($strict && $path === '') || !$sanitizer->isUrlAllowed($uri)) {
                             $uri = '';
                         }
                     }
