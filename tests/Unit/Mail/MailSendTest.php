@@ -18,7 +18,9 @@ use InvalidArgumentException;
 use Pimcore\Mail;
 use Pimcore\Mail\Mailer;
 use Pimcore\Mail\Plugins\RedirectingPlugin;
+use Pimcore\Model\Document\Email;
 use Pimcore\Tests\Support\Test\TestCase;
+use Pimcore\Tests\Support\Util\TestHelper;
 use ReflectionClass;
 use Symfony\Component\Mailer\Exception\TransportException;
 use Symfony\Component\Mailer\MailerInterface;
@@ -168,6 +170,46 @@ class MailSendTest extends TestCase
         $this->expectException(TransportException::class);
 
         $this->sendInDebugMode($mail, ['debug@example.com'], new TransportException('transport failed'));
+    }
+
+    /**
+     * Test: data printed by an Email document is not evaluated again, a placeholder in an editable is resolved once
+     */
+    public function testDocumentOutputIsNotEvaluatedAgain(): void
+    {
+        $mail = $this->createDocumentMail(['note' => '{{ secret }}', 'name' => '{{ secret }}', 'secret' => 'SECRET-VALUE']);
+        $mail->send($this->createStub(MailerInterface::class));
+
+        foreach ([(string) $mail->getHtmlBody(), (string) $mail->getTextBody()] as $content) {
+            $this->assertStringContainsString('Note: {{ secret }}', $content);
+            $this->assertStringContainsString('Hi {{ secret }}', $content);
+            $this->assertStringNotContainsString('SECRET-VALUE', $content);
+        }
+    }
+
+    /**
+     * Test: a placeholder in an editable of an Email document is still resolved with the param
+     */
+    public function testDocumentEditablePlaceholderIsResolved(): void
+    {
+        $mail = $this->createDocumentMail(['note' => 'plain', 'name' => 'John']);
+        $mail->send($this->createStub(MailerInterface::class));
+
+        $this->assertStringContainsString('Hi John', (string) $mail->getHtmlBody());
+        $this->assertStringContainsString('Hi John', (string) $mail->getTextBody());
+    }
+
+    private function createDocumentMail(array $params): Mail
+    {
+        $document = TestHelper::createEmptyDocument('', true, true, Email::class);
+        $document->setController(MailDocumentRenderingController::class . '::renderAction');
+        $document->save();
+
+        $mail = $this->createSendableMail();
+        $mail->setDocument($document);
+        $mail->setParams($params);
+
+        return $mail;
     }
 
     private function createRenderedMail(): Mail
