@@ -374,8 +374,13 @@ class Builder
                 $page = new $this->pageClass();
                 if (!$child instanceof Document\Folder) {
                     $uri = $path . $child->getProperty('navigation_parameters') . $child->getProperty('navigation_anchor');
-                    if ($child instanceof Document\Link && !AttributeSanitizer::getInstance()->isUrlAllowed($uri)) {
-                        $uri = '';
+                    if ($child instanceof Document\Link) {
+                        $sanitizer = AttributeSanitizer::getInstance();
+                        // a rejected or missing target stays empty under the strict policy
+                        $strict = !$sanitizer->isUrlAllowed('javascript:void(0)');
+                        if (($strict && $path === '') || !$sanitizer->isUrlAllowed($uri)) {
+                            $uri = '';
+                        }
                     }
                     $page->setUri($uri);
                 }
