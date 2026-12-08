@@ -18,7 +18,22 @@ on:
 permissions:
   contents: read
 jobs:
+    fork-pull-request:
+        name: "Fork pull request: checks need a branch in this repository"
+        if: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name != github.repository }}
+        runs-on: "ubuntu-latest"
+        timeout-minutes: 5
+        permissions: {}
+        steps:
+            - name: "Note for maintainers"
+              run: |
+                  MESSAGE="PHPStan and Codeception run for branches of this repository. For a pull request from a fork, a maintainer reviews the changes and pushes the branch to this repository to get a run."
+                  echo "::warning::${MESSAGE}"
+                  echo "${MESSAGE}" >> "$GITHUB_STEP_SUMMARY"
+
     codeception-tests:
+        # Pull requests are tested when their branch is in this repository.
+        if: ${{ github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository }}
         uses: pimcore/workflows-collection-public/.github/workflows/reusable-codeception-public.yaml@main
         strategy:
             matrix:
