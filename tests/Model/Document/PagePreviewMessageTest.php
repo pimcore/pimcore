@@ -15,8 +15,10 @@ namespace Pimcore\Tests\Model\Document;
 
 use Closure;
 use Pimcore;
+use Pimcore\Cache\RuntimeCache;
 use Pimcore\Config;
 use Pimcore\Messenger\GeneratePagePreviewMessage;
+use Pimcore\SystemSettingsConfig;
 use Pimcore\Tests\Support\Test\ModelTestCase;
 use Pimcore\Tests\Support\Util\TestHelper;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
@@ -75,6 +77,7 @@ class PagePreviewMessageTest extends ModelTestCase
         $this->eventDispatcher->removeListener(SendMessageToTransportsEvent::class, $this->listener);
         $this->requestStack->pop();
         Config::setSystemConfiguration($this->documentsConfig, 'documents');
+        SystemSettingsConfig::clearRuntimeCache();
 
         parent::tearDown();
     }
@@ -90,14 +93,41 @@ class PagePreviewMessageTest extends ModelTestCase
         $this->assertSame(self::PREVIEW_URL_PREFIX, $this->dispatched[0]->getHostUrl());
     }
 
-    public function testRequestHostIsUsedWithoutAPreviewUrlPrefix(): void
+    public function testMainDomainIsUsedInsteadOfTheRequestHostWithoutAPreviewUrlPrefix(): void
     {
         $this->configurePreviews(true, '');
+        $this->setMainDomain('main.example.test');
+        $this->requestStack->push(Request::create('http://attacker.example.test:8080/'));
 
-        TestHelper::createEmptyDocumentPage();
+        try {
+            TestHelper::createEmptyDocumentPage();
+        } finally {
+            $this->requestStack->pop();
+        }
 
         $this->assertCount(1, $this->dispatched);
-        $this->assertSame(self::REQUEST_HOST_URL, $this->dispatched[0]->getHostUrl());
+        $hostUrl = $this->dispatched[0]->getHostUrl();
+        $this->assertStringContainsString('main.example.test', $hostUrl);
+        $this->assertStringNotContainsString('attacker.example.test', $hostUrl);
+        $this->assertStringNotContainsString('8080', $hostUrl);
+    }
+
+    public function testRequestHostIsNeverQueuedWithoutPrefixAndMainDomain(): void
+    {
+        $this->configurePreviews(true, '');
+        $this->setMainDomain('');
+        $this->requestStack->push(Request::create('http://attacker.example.test:8080/'));
+
+        try {
+            TestHelper::createEmptyDocumentPage();
+        } finally {
+            $this->requestStack->pop();
+        }
+
+        foreach ($this->dispatched as $message) {
+            $this->assertStringNotContainsString('attacker.example.test', $message->getHostUrl());
+            $this->assertStringNotContainsString('admin.example.test', $message->getHostUrl());
+        }
     }
 
     public function testNothingIsQueuedWhilePreviewsAreDisabled(): void
@@ -107,6 +137,13 @@ class PagePreviewMessageTest extends ModelTestCase
         TestHelper::createEmptyDocumentPage();
 
         $this->assertSame([], $this->dispatched);
+    }
+
+    private function setMainDomain(string $domain): void
+    {
+        $settings = SystemSettingsConfig::get();
+        $settings['general']['domain'] = $domain;
+        RuntimeCache::set('pimcore_system_settings_config', $settings);
     }
 
     private function configurePreviews(bool $generatePreview, string $previewUrlPrefix): void
