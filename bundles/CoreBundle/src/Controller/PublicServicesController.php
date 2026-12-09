@@ -55,7 +55,7 @@ class PublicServicesController extends Controller
         } catch (Exception $e) {
             Logger::error($e->getMessage());
 
-            return new RedirectResponse('/bundles/pimcoreadmin/img/filetype-not-supported.svg');
+            return new RedirectResponse('/bundles/pimcorecore/img/filetype-not-supported.svg');
         }
     }
 

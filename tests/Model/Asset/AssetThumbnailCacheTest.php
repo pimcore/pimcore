@@ -664,7 +664,7 @@ class AssetThumbnailCacheTest extends TestCase
         $response = $controller->thumbnailAction($request);
 
         $this->assertInstanceOf(RedirectResponse::class, $response);
-        $this->assertSame('/bundles/pimcoreadmin/img/filetype-not-supported.svg', $response->getTargetUrl());
+        $this->assertSame('/bundles/pimcorecore/img/filetype-not-supported.svg', $response->getTargetUrl());
 
         // the public helper for custom asset delivery (see doc/02_Assets/02_Restricting_Public_Asset_Access.md)
         // keeps its nullable contract for a failed generation as well, previously the placeholder

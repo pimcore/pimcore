@@ -392,7 +392,7 @@ trait ImageThumbnailTrait
     {
         return [
             'type' => 'error',
-            'src' => '/bundles/pimcoreadmin/img/filetype-not-supported.svg',
+            'src' => '/bundles/pimcorecore/img/filetype-not-supported.svg',
         ];
     }
 
