@@ -128,10 +128,42 @@ class StorageQueueStorageWiringTest extends Unit
         $container->compile();
     }
 
+    public function testLazyStorageIsRefusedWhenTheQueueFlagIsAnEnvironmentPlaceholder(): void
+    {
+        // the value of the variable is not known while the container is compiled: it must not
+        // silently end up with an undecorated storage when it turns out to be true at runtime
+        $container = $this->buildContainer('%env(bool:STORAGE_QUEUE_ENABLED)%', ['asset']);
+
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('pimcore.asset.storage');
+
+        $container->compile();
+    }
+
+    public function testRegularStoragesAreDecoratedWhenTheQueueFlagIsAnEnvironmentPlaceholder(): void
+    {
+        putenv('STORAGE_QUEUE_ENABLED=0');
+
+        try {
+            $container = $this->buildContainer('%env(bool:STORAGE_QUEUE_ENABLED)%', []);
+            $container->compile();
+
+            foreach (self::STORAGES as $storage) {
+                $this->assertInstanceOf(
+                    QueueAwareStorageAdapter::class,
+                    $container->get('flysystem.adapter.pimcore.' . $storage . '.storage')
+                );
+            }
+        } finally {
+            putenv('STORAGE_QUEUE_ENABLED');
+        }
+    }
+
     /**
+     * @param bool|string $queueEnabled the value of the flag, a string for an environment placeholder
      * @param list<string> $lazyStorages the storages (asset, thumbnail, asset_cache) that use the lazy adapter
      */
-    private function buildContainer(bool $queueEnabled, array $lazyStorages): ContainerBuilder
+    private function buildContainer(bool|string $queueEnabled, array $lazyStorages): ContainerBuilder
     {
         $container = new ContainerBuilder();
         $container->setParameter('pimcore.assets.storage_operation_queue.enabled', $queueEnabled);

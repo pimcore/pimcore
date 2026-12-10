@@ -26,7 +26,8 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
  * queue is disabled; with the queue enabled it would silently fall back to the synchronous
  * per-object folder moves and deletes, so it is refused instead.
  *
- * Only a literal `true` is refused: an environment placeholder cannot be resolved at compile time.
+ * Only a literal `false` lets such a storage through: the value of an environment placeholder is
+ * not known while the container is compiled and may turn out to be `true` at runtime.
  *
  * @internal
  */
@@ -43,7 +44,7 @@ final class StorageQueueStoragePass implements CompilerPassInterface
 
     public function process(ContainerBuilder $container): void
     {
-        if ($container->getParameter('pimcore.assets.storage_operation_queue.enabled') !== true) {
+        if ($container->getParameter('pimcore.assets.storage_operation_queue.enabled') === false) {
             return;
         }
 
@@ -53,9 +54,10 @@ final class StorageQueueStoragePass implements CompilerPassInterface
             }
 
             throw new InvalidConfigurationException(sprintf(
-                'The asset storage operation queue (pimcore.assets.storage_operation_queue.enabled) cannot be enabled: '
-                . 'the flysystem storage "%s" has no adapter service to decorate, which is the case for the "lazy" adapter. '
-                . 'Configure a regular adapter for this storage, or disable the queue.',
+                'The asset storage operation queue (pimcore.assets.storage_operation_queue.enabled) is not disabled, '
+                . 'but the flysystem storage "%s" has no adapter service to decorate, which is the case for the "lazy" adapter. '
+                . 'Configure a regular adapter for this storage, or set the queue to a literal false '
+                . '(the value of an environment variable is not known while the container is compiled).',
                 $storage
             ));
         }
