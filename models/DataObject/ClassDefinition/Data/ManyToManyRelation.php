@@ -43,18 +43,18 @@ class ManyToManyRelation extends AbstractRelations implements QueryResourcePersi
      * @internal
      *
      */
-    public protected(set) ?int $maxItems = null;
+    protected ?int $maxItems = null;
 
     /**
      * @internal
      */
-    public protected(set) bool $assetInlineDownloadAllowed = false;
+    protected bool $assetInlineDownloadAllowed = false;
 
     /**
      * @internal
      *
      */
-    public protected(set) string $assetUploadPath;
+    protected string $assetUploadPath;
 
     /**
      * @internal
@@ -69,12 +69,12 @@ class ManyToManyRelation extends AbstractRelations implements QueryResourcePersi
     /**
      * @internal
      */
-    public protected(set) bool $objectsAllowed = false;
+    protected bool $objectsAllowed = false;
 
     /**
      * @internal
      */
-    public protected(set) bool $assetsAllowed = false;
+    protected bool $assetsAllowed = false;
 
     /**
      * Allowed asset types
@@ -82,12 +82,12 @@ class ManyToManyRelation extends AbstractRelations implements QueryResourcePersi
      * @internal
      *
      */
-    public protected(set) array $assetTypes = [];
+    protected array $assetTypes = [];
 
     /**
      * @internal
      */
-    public protected(set) bool $documentsAllowed = false;
+    protected bool $documentsAllowed = false;
 
     /**
      * Allowed document types
@@ -95,12 +95,12 @@ class ManyToManyRelation extends AbstractRelations implements QueryResourcePersi
      * @internal
      *
      */
-    public protected(set) array $documentTypes = [];
+    protected array $documentTypes = [];
 
     /**
      * @internal
      */
-    public protected(set) bool $enableTextSelection = false;
+    protected bool $enableTextSelection = false;
 
     public function getObjectsAllowed(): bool
     {

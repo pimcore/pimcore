@@ -45,27 +45,27 @@ class Input extends Data implements
      *
      * @internal
      */
-    public protected(set) int $columnLength = 190;
+    protected int $columnLength = 190;
 
     /**
      * @internal
      */
-    public protected(set) string $regex = '';
+    protected string $regex = '';
 
     /**
      * @internal
      */
-    public protected(set) array $regexFlags = [];
+    protected array $regexFlags = [];
 
     /**
      * @internal
      */
-    public protected(set) bool $unique = false;
+    protected bool $unique = false;
 
     /**
      * @internal
      */
-    public protected(set) bool $showCharCount = false;
+    protected bool $showCharCount = false;
 
     /**
      * @param null|Model\DataObject\Concrete $object

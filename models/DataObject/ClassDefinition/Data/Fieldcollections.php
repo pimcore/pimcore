@@ -42,38 +42,38 @@ class Fieldcollections extends Data implements CustomResourcePersistingInterface
     /**
      * @internal
      */
-    public protected(set) bool $lazyLoading = false;
+    protected bool $lazyLoading = false;
 
     /**
      * @internal
      *
      */
-    public protected(set) ?int $maxItems = null;
+    protected ?int $maxItems = null;
 
     /**
      * @internal
      */
-    public protected(set) bool $disallowAddRemove = false;
+    protected bool $disallowAddRemove = false;
 
     /**
      * @internal
      */
-    public protected(set) bool $disallowReorder = false;
+    protected bool $disallowReorder = false;
 
     /**
      * @internal
      */
-    public protected(set) bool $collapsed = false;
+    protected bool $collapsed = false;
 
     /**
      * @internal
      */
-    public protected(set) bool $collapsible = false;
+    protected bool $collapsible = false;
 
     /**
      * @internal
      */
-    public protected(set) bool $border = false;
+    protected bool $border = false;
 
     public function getLazyLoading(): bool
     {

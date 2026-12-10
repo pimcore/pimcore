@@ -17,6 +17,7 @@ use Error;
 use Pimcore\Model\DataObject\ClassDefinition;
 use Pimcore\Model\DataObject\ClassDefinition\Data\Date;
 use Pimcore\Model\DataObject\ClassDefinition\Data\Input;
+use Pimcore\Model\DataObject\ClassDefinition\Data\Localizedfields;
 use Pimcore\Model\DataObject\ClassDefinition\Data\Select;
 use Pimcore\Model\DataObject\ClassDefinition\Layout\Panel;
 use Pimcore\Model\DataObject\ClassDefinition\Service;
@@ -24,10 +25,11 @@ use Pimcore\Tests\Support\Test\TestCase;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use ReflectionClass;
+use ReflectionProperty;
 
 /**
  * The `@internal` properties of the data types are the state of the definition, which is only to be changed
- * through the data type itself: they stay readable, but their set visibility is `protected`.
+ * through the data type itself: they are `protected`, or `protected(set)` where they have to stay readable.
  */
 class InternalPropertyVisibilityTest extends TestCase
 {
@@ -69,38 +71,70 @@ class InternalPropertyVisibilityTest extends TestCase
     public function testAnInternalPropertyCanNotBeWrittenFromTheOutside(): void
     {
         $input = new Input();
-        $property = 'regex';
+        $property = 'regex'; // protected
 
-        $this->expectException(Error::class);
-        $this->expectExceptionMessage('Cannot modify protected(set) property');
+        try {
+            $input->$property = '^[0-9]+$';
+            $this->fail('Expected an Error');
+        } catch (Error $error) {
+            $this->assertStringContainsString('Cannot access protected property', $error->getMessage());
+        }
 
-        $input->$property = '^[0-9]+$';
+        $select = new Select();
+        $property = 'dynamicOptions'; // protected(set), stays readable
+
+        $this->assertFalse($select->$property);
+
+        try {
+            $select->$property = true;
+            $this->fail('Expected an Error');
+        } catch (Error $error) {
+            $this->assertStringContainsString('Cannot modify protected(set) property', $error->getMessage());
+        }
     }
 
     public function testAnInternalPropertyCanNotBeUnsetFromTheOutside(): void
     {
-        $input = new Input();
-        $property = 'regex';
-
-        $this->expectException(Error::class);
-
-        unset($input->$property);
+        foreach (['regex' => new Input(), 'dynamicOptions' => new Select()] as $property => $definition) {
+            try {
+                unset($definition->$property);
+                $this->fail('Expected an Error for ' . $property);
+            } catch (Error) {
+                $this->assertTrue($this->isInitialized($definition, $property));
+            }
+        }
     }
 
-    public function testTheSettersChangeTheReadableProperties(): void
+    public function testTheSettersChangeTheProperties(): void
     {
         $input = new Input();
         $input->setRegex('^[0-9]+$');
         $input->setColumnLength(20);
         $input->setUnique(true);
 
-        $this->assertSame('^[0-9]+$', $input->regex);
-        $this->assertSame(20, $input->columnLength);
-        $this->assertTrue($input->unique);
+        $this->assertSame('^[0-9]+$', $input->getRegex());
+        $this->assertSame(20, $input->getColumnLength());
+        $this->assertTrue($input->getUnique());
 
         // what the definition is exported from
         $this->assertSame('^[0-9]+$', $input->jsonSerialize()['regex']);
         $this->assertSame(20, $input->jsonSerialize()['columnLength']);
+        $this->assertTrue($input->jsonSerialize()['unique']);
+    }
+
+    public function testTheExportedStateIsTheSameAsWhenThePropertiesWerePublic(): void
+    {
+        $input = (new Input())->jsonSerialize();
+        foreach (['name', 'fieldtype', 'defaultValue', 'columnLength', 'regex', 'regexFlags', 'unique', 'showCharCount', 'width'] as $key) {
+            $this->assertArrayHasKey($key, $input);
+        }
+
+        // the internal state of a data type never belonged to it
+        $localizedFields = (new Localizedfields())->jsonSerialize();
+        foreach (['blockedVarsForExport', 'fieldDefinitionsCache', 'referencedFields'] as $key) {
+            $this->assertArrayNotHasKey($key, $localizedFields);
+        }
+        $this->assertArrayHasKey('children', $localizedFields);
     }
 
     public function testTheDefinitionIsRestoredFromItsExportedState(): void
@@ -111,7 +145,7 @@ class InternalPropertyVisibilityTest extends TestCase
 
         $restored = Input::__set_state(json_decode(json_encode($input), true));
 
-        $this->assertSame('^[0-9]+$', $restored->regex);
+        $this->assertSame('^[0-9]+$', $restored->getRegex());
         $this->assertSame('code', $restored->getName());
     }
 
@@ -120,7 +154,7 @@ class InternalPropertyVisibilityTest extends TestCase
         $select = new Select();
         $select->setOptionsProviderClass('App\\Provider\\Options');
         $select->setOptions([['key' => 'a', 'value' => 'a']]);
-        $this->assertArrayHasKey('options', get_object_vars($select));
+        $this->assertTrue($this->isInitialized($select, 'options'));
 
         $layout = new Panel();
         $layout->setChildren([$select]);
@@ -128,7 +162,7 @@ class InternalPropertyVisibilityTest extends TestCase
 
         ClassDefinition::cleanupForExport($definition);
 
-        $this->assertArrayNotHasKey('options', get_object_vars($select));
+        $this->assertFalse($this->isInitialized($select, 'options'));
         $this->assertSame('App\\Provider\\Options', $select->getOptionsProviderClass());
     }
 
@@ -154,15 +188,28 @@ class InternalPropertyVisibilityTest extends TestCase
         $this->assertSame([], $exported['options']);
     }
 
-    public function testOnlyTheAccessibleBlockedVarsAreUnset(): void
+    public function testOnlyTheExportedPropertiesAreUnset(): void
     {
         $date = new Date();
-        $this->assertArrayHasKey('columnType', get_object_vars($date));
+        $this->assertTrue($this->isInitialized($date, 'columnType'));
 
         Service::unsetProperties($date, ['columnType', 'doesNotExist']);
 
-        $this->assertArrayNotHasKey('columnType', get_object_vars($date));
-        $this->assertArrayHasKey('name', get_object_vars($date));
+        $this->assertFalse($this->isInitialized($date, 'columnType'));
+        $this->assertTrue($this->isInitialized($date, 'name'));
+
+        // the internal state of a data type is not part of the export and stays as it is
+        $localizedFields = new Localizedfields();
+        Service::unsetProperties($localizedFields, ['fieldDefinitionsCache', 'blockedVarsForExport', 'referencedFields']);
+
+        foreach (['fieldDefinitionsCache', 'blockedVarsForExport', 'referencedFields'] as $property) {
+            $this->assertTrue($this->isInitialized($localizedFields, $property), $property);
+        }
+    }
+
+    private function isInitialized(object $object, string $property): bool
+    {
+        return (new ReflectionProperty($object, $property))->isInitialized($object);
     }
 
     private function isDeclaredByALayoutTrait(ReflectionClass $class, string $propertyName): bool

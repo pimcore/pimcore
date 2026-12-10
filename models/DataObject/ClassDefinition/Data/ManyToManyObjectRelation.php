@@ -38,7 +38,7 @@ class ManyToManyObjectRelation extends AbstractRelations implements QueryResourc
      * @internal
      *
      */
-    public protected(set) ?int $maxItems = null;
+    protected ?int $maxItems = null;
 
     /**
      * @internal
@@ -50,12 +50,12 @@ class ManyToManyObjectRelation extends AbstractRelations implements QueryResourc
      *
      * @var string[]|string|null
      */
-    public protected(set) array|string|null $visibleFields = null;
+    protected array|string|null $visibleFields = null;
 
     /**
      * @internal
      */
-    public protected(set) bool $allowToCreateNewObject = true;
+    protected bool $allowToCreateNewObject = true;
 
     /**
      * @internal
@@ -65,12 +65,12 @@ class ManyToManyObjectRelation extends AbstractRelations implements QueryResourc
     /**
      * @internal
      */
-    public protected(set) bool $optimizedAdminLoading = false;
+    protected bool $optimizedAdminLoading = false;
 
     /**
      * @internal
      */
-    public protected(set) bool $enableTextSelection = false;
+    protected bool $enableTextSelection = false;
 
     /**
      * @internal

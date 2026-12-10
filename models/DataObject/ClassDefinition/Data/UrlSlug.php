@@ -39,19 +39,19 @@ class UrlSlug extends Data implements CustomResourcePersistingInterface, LazyLoa
     /**
      * @internal
      */
-    public protected(set) ?int $domainLabelWidth = null;
+    protected ?int $domainLabelWidth = null;
 
     /**
      * @internal
      */
-    public protected(set) string $action;
+    protected string $action;
 
     /**
      * @internal
      *
      * @var null|int[]
      */
-    public protected(set) ?array $availableSites = null;
+    protected ?array $availableSites = null;
 
     /**
      * @see Data::getDataForEditmode

@@ -44,39 +44,39 @@ class Block extends Data implements CustomResourcePersistingInterface, ResourceP
     /**
      * @internal
      */
-    public protected(set) bool $lazyLoading = false;
+    protected bool $lazyLoading = false;
 
     /**
      * @internal
      */
-    public protected(set) bool $disallowAddRemove = false;
+    protected bool $disallowAddRemove = false;
 
     /**
      * @internal
      */
-    public protected(set) bool $disallowReorder = false;
+    protected bool $disallowReorder = false;
 
     /**
      * @internal
      */
-    public protected(set) bool $collapsible = false;
+    protected bool $collapsible = false;
 
     /**
      * @internal
      */
-    public protected(set) bool $collapsed = false;
-
-    /**
-     * @internal
-     *
-     */
-    public protected(set) ?int $maxItems = null;
+    protected bool $collapsed = false;
 
     /**
      * @internal
      *
      */
-    public protected(set) string $styleElement = '';
+    protected ?int $maxItems = null;
+
+    /**
+     * @internal
+     *
+     */
+    protected string $styleElement = '';
 
     /**
      * @internal
@@ -88,7 +88,7 @@ class Block extends Data implements CustomResourcePersistingInterface, ResourceP
      * @internal
      *
      */
-    public protected(set) ?array $layout = null;
+    protected ?array $layout = null;
 
     /**
      * contains further child field definitions if there are more than one localized fields in on class

@@ -51,12 +51,12 @@ class Localizedfields extends Data implements CustomResourcePersistingInterface,
     /**
      * @internal
      */
-    public protected(set) string|null $region = null;
+    protected string|null $region = null;
 
     /**
      * @internal
      */
-    public protected(set) string|null $layout = null;
+    protected string|null $layout = null;
 
     /**
      * @internal
@@ -66,27 +66,27 @@ class Localizedfields extends Data implements CustomResourcePersistingInterface,
     /**
      * @internal
      */
-    public protected(set) int|null $maxTabs = null;
+    protected int|null $maxTabs = null;
 
     /**
      * @internal
      */
-    public protected(set) bool $border = false;
+    protected bool $border = false;
 
     /**
      * @internal
      */
-    public protected(set) bool $provideSplitView = false;
+    protected bool $provideSplitView = false;
 
     /**
      * @internal
      */
-    public protected(set) ?string $tabPosition = 'top';
+    protected ?string $tabPosition = 'top';
 
     /**
      * @internal
      */
-    public protected(set) ?int $hideLabelsWhenTabsReached = null;
+    protected ?int $hideLabelsWhenTabsReached = null;
 
     /**
      * contains further localized field definitions if there are more than one localized fields in on class
@@ -98,12 +98,12 @@ class Localizedfields extends Data implements CustomResourcePersistingInterface,
     /**
      * @internal
      */
-    public protected(set) ?array $permissionView = null;
+    protected ?array $permissionView = null;
 
     /**
      * @internal
      */
-    public protected(set) ?array $permissionEdit = null;
+    protected ?array $permissionEdit = null;
 
     public function getDataForEditmode(mixed $localizedField, ?DataObject\Concrete $object = null, array $params = []): array
     {

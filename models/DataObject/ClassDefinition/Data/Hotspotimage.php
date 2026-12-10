@@ -31,19 +31,19 @@ class Hotspotimage extends Data implements ResourcePersistenceAwareInterface, Qu
      * @internal
      *
      */
-    public protected(set) int $ratioX;
+    protected int $ratioX;
 
     /**
      * @internal
      *
      */
-    public protected(set) int $ratioY;
+    protected int $ratioY;
 
     /**
      * @internal
      *
      */
-    public protected(set) string $predefinedDataTemplates;
+    protected string $predefinedDataTemplates;
 
     public function setRatioX(int $ratioX): void
     {

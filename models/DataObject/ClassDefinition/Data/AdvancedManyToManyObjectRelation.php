@@ -37,7 +37,7 @@ class AdvancedManyToManyObjectRelation extends ManyToManyObjectRelation implemen
      * @internal
      *
      */
-    public protected(set) ?string $allowedClassId = null;
+    protected ?string $allowedClassId = null;
 
     /**
      * @internal
@@ -50,17 +50,17 @@ class AdvancedManyToManyObjectRelation extends ManyToManyObjectRelation implemen
      *
      * @var string[]
      */
-    public protected(set) array $columnKeys = [];
+    protected array $columnKeys = [];
 
     /**
      * @internal
      */
-    public protected(set) bool $enableBatchEdit = false;
+    protected bool $enableBatchEdit = false;
 
     /**
      * @internal
      */
-    public protected(set) bool $allowMultipleAssignments = false;
+    protected bool $allowMultipleAssignments = false;
 
     /**
      * @internal

@@ -37,12 +37,12 @@ class Table extends Data implements ResourcePersistenceAwareInterface, QueryReso
      * @internal
      *
      */
-    public protected(set) ?int $cols = null;
+    protected ?int $cols = null;
 
     /**
      * @internal
      */
-    public protected(set) bool $colsFixed = false;
+    protected bool $colsFixed = false;
 
     /**
      * @internal
@@ -53,7 +53,7 @@ class Table extends Data implements ResourcePersistenceAwareInterface, QueryReso
     /**
      * @internal
      */
-    public protected(set) bool $rowsFixed = false;
+    protected bool $rowsFixed = false;
 
     /**
      * Default data

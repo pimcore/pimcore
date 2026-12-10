@@ -40,18 +40,18 @@ class Wysiwyg extends Data implements ResourcePersistenceAwareInterface, QueryRe
     /**
      * @internal
      */
-    public protected(set) string $toolbarConfig = '';
+    protected string $toolbarConfig = '';
 
     /**
      * @internal
      */
-    public protected(set) bool $excludeFromSearchIndex = false;
+    protected bool $excludeFromSearchIndex = false;
 
     /**
      * @internal
      *
      */
-    public protected(set) string|int $maxCharacters = 0;
+    protected string|int $maxCharacters = 0;
 
     public function enrichLayoutDefinition(?DataObject\Concrete $object, array $context = []): static
     {

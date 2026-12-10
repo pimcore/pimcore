@@ -27,7 +27,7 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
     /**
      * @internal
      */
-    public protected(set) bool $unique = false;
+    protected bool $unique = false;
 
     /**
      * @internal

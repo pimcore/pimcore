@@ -27,19 +27,19 @@ class ExternalImage extends Data implements ResourcePersistenceAwareInterface, Q
      * @internal
      *
      */
-    public protected(set) ?int $previewWidth = null;
+    protected ?int $previewWidth = null;
 
     /**
      * @internal
      *
      */
-    public protected(set) ?int $inputWidth = null;
+    protected ?int $inputWidth = null;
 
     /**
      * @internal
      *
      */
-    public protected(set) ?int $previewHeight = null;
+    protected ?int $previewHeight = null;
 
     public function getPreviewWidth(): ?int
     {

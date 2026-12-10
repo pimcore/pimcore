@@ -21,6 +21,7 @@ use Pimcore\Logger;
 use Pimcore\Model\DataObject;
 use Pimcore\Model\DataObject\ClassDefinition\Data\VarExporterInterface;
 use Pimcore\Tool;
+use ReflectionClass;
 
 class Service
 {
@@ -45,9 +46,55 @@ class Service
     }
 
     /**
-     * Unsets the given properties of a layout or data definition, as far as they are accessible from the outside.
+     * The properties of the data types that were never part of the exported definition, because they have always
+     * been `protected` state of the data type.
+     */
+    private const NOT_EXPORTED_PROPERTIES = [
+        'referencedFields',
+        'translator',
+        'blockedVarsForExport',
+        'fieldDefinitionsCache',
+        'loadedLazyKeys',
+    ];
+
+    /**
+     * @var array<string, bool>
+     */
+    private static array $exportedPropertyCache = [];
+
+    /**
+     * Tells if a property of a layout or data definition belongs to its exported state: everything that can be
+     * read from the outside, and the `protected` properties declared by the core data types (apart from
+     * their internal state). `protected` properties of data types of other bundles are never exported.
      *
-     * The properties of the data types may be declared `protected(set)`, which also forbids `unset()` from
+     * @internal
+     */
+    public static function isExportedProperty(object $definition, string $propertyName): bool
+    {
+        $cacheKey = $definition::class . '::' . $propertyName;
+        if (isset(self::$exportedPropertyCache[$cacheKey])) {
+            return self::$exportedPropertyCache[$cacheKey];
+        }
+
+        $exported = true; // dynamic properties are public
+        $class = new ReflectionClass($definition);
+        if ($class->hasProperty($propertyName)) {
+            $property = $class->getProperty($propertyName);
+            $exported = $property->isPublic()
+                || (
+                    $property->isProtected()
+                    && str_starts_with($property->getDeclaringClass()->getName(), 'Pimcore\\Model\\DataObject\\ClassDefinition\\Data\\')
+                    && !in_array($propertyName, self::NOT_EXPORTED_PROPERTIES, true)
+                );
+        }
+
+        return self::$exportedPropertyCache[$cacheKey] = $exported;
+    }
+
+    /**
+     * Unsets the given properties of a layout or data definition, as far as they belong to its exported state.
+     *
+     * The properties of the data types may be `protected` or `protected(set)`, which also forbids `unset()` from
      * outside of the class hierarchy, so they are unset in the scope of the object's own class.
      *
      * @internal
@@ -56,11 +103,11 @@ class Service
      */
     public static function unsetProperties(object $object, array $propertyNames): void
     {
-        $propertyNames = array_filter($propertyNames, static fn (string $propertyName): bool => isset($object->{$propertyName}));
-
         $unset = static function (object $object, array $propertyNames): void {
             foreach ($propertyNames as $propertyName) {
-                unset($object->{$propertyName});
+                if (Service::isExportedProperty($object, $propertyName) && isset($object->{$propertyName})) {
+                    unset($object->{$propertyName});
+                }
             }
         };
 

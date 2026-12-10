@@ -33,17 +33,17 @@ class Textarea extends Data implements ResourcePersistenceAwareInterface, QueryR
      * @internal
      *
      */
-    public protected(set) ?int $maxLength = null;
+    protected ?int $maxLength = null;
 
     /**
      * @internal
      */
-    public protected(set) bool $showCharCount = false;
+    protected bool $showCharCount = false;
 
     /**
      * @internal
      */
-    public protected(set) bool $excludeFromSearchIndex = false;
+    protected bool $excludeFromSearchIndex = false;
 
     public function getMaxLength(): ?int
     {

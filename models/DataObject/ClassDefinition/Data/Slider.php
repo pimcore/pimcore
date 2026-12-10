@@ -33,30 +33,30 @@ class Slider extends Data implements ResourcePersistenceAwareInterface, QueryRes
      * @internal
      *
      */
-    public protected(set) ?float $minValue = null;
+    protected ?float $minValue = null;
 
     /**
      * @internal
      *
      */
-    public protected(set) ?float $maxValue = null;
+    protected ?float $maxValue = null;
 
     /**
      * @internal
      */
-    public protected(set) bool $vertical = false;
-
-    /**
-     * @internal
-     *
-     */
-    public protected(set) ?float $increment = null;
+    protected bool $vertical = false;
 
     /**
      * @internal
      *
      */
-    public protected(set) ?int $decimalPrecision = null;
+    protected ?float $increment = null;
+
+    /**
+     * @internal
+     *
+     */
+    protected ?int $decimalPrecision = null;
 
     public function getMinValue(): ?float
     {

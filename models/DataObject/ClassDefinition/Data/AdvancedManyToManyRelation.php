@@ -43,7 +43,7 @@ class AdvancedManyToManyRelation extends ManyToManyRelation implements IdRewrite
      *
      * @var string[]
      */
-    public protected(set) array $columnKeys;
+    protected array $columnKeys;
 
     /**
      * Type for the generated phpdoc
@@ -51,22 +51,22 @@ class AdvancedManyToManyRelation extends ManyToManyRelation implements IdRewrite
      * @internal
      *
      */
-    public protected(set) string $phpdocType = '\\Pimcore\\Model\\DataObject\\Data\\ElementMetadata[]';
+    protected string $phpdocType = '\\Pimcore\\Model\\DataObject\\Data\\ElementMetadata[]';
 
     /**
      * @internal
      */
-    public protected(set) bool $optimizedAdminLoading = false;
+    protected bool $optimizedAdminLoading = false;
 
     /**
      * @internal
      */
-    public protected(set) bool $enableBatchEdit = false;
+    protected bool $enableBatchEdit = false;
 
     /**
      * @internal
      */
-    public protected(set) bool $allowMultipleAssignments = false;
+    protected bool $allowMultipleAssignments = false;
 
     protected function prepareDataForPersistence(array|Element\ElementInterface $data, Localizedfield|AbstractData|\Pimcore\Model\DataObject\Objectbrick\Data\AbstractData|Concrete|null $object = null, array $params = []): mixed
     {

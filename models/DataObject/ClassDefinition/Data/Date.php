@@ -37,12 +37,12 @@ class Date extends Data implements ResourcePersistenceAwareInterface, QueryResou
     /**
      * @internal
      */
-    public protected(set) bool $useCurrentDate = false;
+    protected bool $useCurrentDate = false;
 
     /**
      * @internal
      */
-    public protected(set) string $columnType = 'bigint(20)';
+    protected string $columnType = 'bigint(20)';
 
     /**
      *

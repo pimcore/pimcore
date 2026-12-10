@@ -50,7 +50,7 @@ class Select extends Data implements
      * @internal
      *
      */
-    public protected(set) ?array $options = null;
+    protected ?array $options = null;
 
     /**
      * @internal
@@ -64,7 +64,7 @@ class Select extends Data implements
      * @internal
      *
      */
-    public protected(set) int $columnLength = 190;
+    protected int $columnLength = 190;
 
     /**
      * @internal
@@ -74,7 +74,7 @@ class Select extends Data implements
     /**
      * @internal
      */
-    public protected(set) bool $enforceValidation = false;
+    protected bool $enforceValidation = false;
 
     public function getColumnLength(): int
     {

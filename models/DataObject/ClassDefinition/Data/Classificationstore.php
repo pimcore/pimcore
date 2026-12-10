@@ -57,13 +57,13 @@ class Classificationstore extends Data implements CustomResourcePersistingInterf
      * @internal
      *
      */
-    public protected(set) string $region;
+    protected string $region;
 
     /**
      * @internal
      *
      */
-    public protected(set) string $layout;
+    protected string $layout;
 
     /**
      * @internal
@@ -75,13 +75,13 @@ class Classificationstore extends Data implements CustomResourcePersistingInterf
      * @internal
      *
      */
-    public protected(set) int $maxTabs;
+    protected int $maxTabs;
 
     /**
      * @internal
      *
      */
-    public protected(set) int $labelWidth = 0;
+    protected int $labelWidth = 0;
 
     /**
      * @internal
@@ -100,12 +100,12 @@ class Classificationstore extends Data implements CustomResourcePersistingInterf
     /**
      * @internal
      */
-    public protected(set) bool $hideEmptyData = false;
+    protected bool $hideEmptyData = false;
 
     /**
      * @internal
      */
-    public protected(set) bool $disallowAddRemove = false;
+    protected bool $disallowAddRemove = false;
 
     /**
      * contains further localized field definitions if there are more than one localized fields in on class
@@ -137,7 +137,7 @@ class Classificationstore extends Data implements CustomResourcePersistingInterf
      * @internal
      *
      */
-    public protected(set) ?int $maxItems = null;
+    protected ?int $maxItems = null;
 
     /**
      * @internal

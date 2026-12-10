@@ -31,19 +31,19 @@ abstract class AbstractGeo extends Data implements TypeDeclarationSupportInterfa
      * @internal
      *
      */
-    public protected(set) float $lat = 0.0;
+    protected float $lat = 0.0;
 
     /**
      * @internal
      *
      */
-    public protected(set) float $lng = 0.0;
+    protected float $lng = 0.0;
 
     /**
      * @internal
      *
      */
-    public protected(set) int $zoom = 1;
+    protected int $zoom = 1;
 
     /**
      * @internal
