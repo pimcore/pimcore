@@ -90,8 +90,9 @@ final class SecurityPolicy implements SecurityPolicyInterface
     private array $allowedFilters;
 
     /**
-     * Explicitly allowed functions - always allowed, in addition to whatever the
-     * `pimcore_*` prefix rule permits.
+     * The functions a sandboxed template may call - and the only ones: a function that is not listed
+     * here is denied, whatever its name (this includes the `pimcore_*` functions, which are not
+     * allowed by their prefix). A function that is also listed in $blockedFunctions is denied.
      */
     private array $allowedFunctions;
 
@@ -112,10 +113,10 @@ final class SecurityPolicy implements SecurityPolicyInterface
     private array $allowedClasses;
 
     /**
-     * `pimcore_*` function names to exclude from the prefix auto-allow - includes
-     * Pimcore's built-in denylist of id/path lookup functions via the
-     * `sandbox_security_policy.blocked_functions` default in default.yaml, plus whatever
-     * a site appends to that same option.
+     * Function names that are denied even when they are listed in $allowedFunctions - includes
+     * Pimcore's built-in denylist (id/path lookup functions, filesystem and secret oracles) via the
+     * `sandbox_security_policy.blocked_functions` default in default.yaml, plus whatever a site
+     * appends to that same option.
      */
     private array $blockedFunctions;
 
@@ -254,11 +255,7 @@ final class SecurityPolicy implements SecurityPolicyInterface
         }
 
         foreach ($functions as $function) {
-            if (in_array($function, $this->allowedFunctions, true)) {
-                continue;
-            }
-
-            if (!str_starts_with($function, 'pimcore_') || !$this->isPimcoreFunctionAllowed($function)) {
+            if (in_array($function, $this->blockedFunctions, true) || !in_array($function, $this->allowedFunctions, true)) {
                 throw new SecurityNotAllowedFunctionError(sprintf('Function "%s" is not allowed.', $function), $function);
             }
         }
@@ -329,14 +326,6 @@ final class SecurityPolicy implements SecurityPolicyInterface
                 $property,
             );
         }
-    }
-
-    /**
-     * @param string $function a function name already known to start with `pimcore_`
-     */
-    private function isPimcoreFunctionAllowed(string $function): bool
-    {
-        return !in_array($function, $this->blockedFunctions, true);
     }
 
     /**

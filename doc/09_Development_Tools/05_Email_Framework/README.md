@@ -123,5 +123,6 @@ pimcore:
 The same sandbox is also used to evaluate `Dynamic Text` layout components in DataObject
 classes. See [Twig Sandbox Object & Function Access](../03_Security_and_Authentication/07_Twig_Sandbox_Object_Access.md)
 for how to control which PHP objects a sandboxed template is allowed to reach (via a
-`blocked_classes` denylist or an `allowed_classes` allowlist), and which `pimcore_*`
-functions are auto-allowed (via a `blocked_functions` denylist).
+`blocked_classes` denylist or an `allowed_classes` allowlist), and which functions
+can be called (only the ones in `functions`, minus the `blocked_functions` denylist; `pimcore_*`
+functions are not allowed by default and have to be listed in `functions`).

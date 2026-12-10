@@ -90,6 +90,8 @@ security policies for tags, filters, and functions. Use the following configurat
                   functions: ['include', 'path']
 ```
 
+The `functions` list is the complete list of callable functions: `pimcore_*` functions are not allowed
+by default, and some of them (e.g. `pimcore_object`, `pimcore_asset`, `pimcore_user`) cannot be enabled at all.
 The sandbox also restricts which objects a template may call methods or access properties
 on. See [Twig Sandbox Object Access](../../../09_Development_Tools/03_Security_and_Authentication/07_Twig_Sandbox_Object_Access.md)
 for the `blocked_classes` / `allowed_classes` options.

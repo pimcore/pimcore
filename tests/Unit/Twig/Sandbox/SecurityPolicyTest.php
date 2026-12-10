@@ -73,7 +73,7 @@ final class SecurityPolicyTest extends TestCase
      * SecurityPolicy itself - read them from there so the "*ByDefault" tests below
      * exercise the actual shipped defaults instead of a duplicated PHP fixture.
      *
-     * @return array{blocked_classes: string[], blocked_functions: string[], hard_blocked_methods: array<string, string[]>, hard_blocked_method_patterns: array<string, string[]>}
+     * @return array{functions: string[], blocked_classes: string[], blocked_functions: string[], hard_blocked_methods: array<string, string[]>, hard_blocked_method_patterns: array<string, string[]>}
      */
     private static function defaultSandboxSecurityPolicyConfig(): array
     {
@@ -112,6 +112,19 @@ final class SecurityPolicyTest extends TestCase
         $config = Yaml::parse($fragment)['templating_engine']['twig']['sandbox_security_policy'];
 
         return $config;
+    }
+
+    /**
+     * A policy with the shipped `blocked_functions` default whose `functions` allowlist contains $function
+     * in addition to the shipped one: asserting that a function is denied by such a policy proves that the
+     * denylist is what stops it, not just the absence of an allowlist entry.
+     */
+    private static function defaultPolicyAllowing(string $function): SecurityPolicy
+    {
+        return new SecurityPolicy(
+            allowedFunctions: [...self::defaultSandboxSecurityPolicyConfig()['functions'], $function],
+            blockedFunctions: self::defaultSandboxSecurityPolicyConfig()['blocked_functions'],
+        );
     }
 
     public function testBuiltInDenylistBlocksInfrastructureClassesByDefault(): void
@@ -905,11 +918,7 @@ final class SecurityPolicyTest extends TestCase
 
     /**
      * All `pimcore_*` id/path lookup functions - each hands back a live model instance
-     * looked up by an arbitrary id/path (GHSA-7gfm-v2fx-xrxm remediation #3). Only
-     * `pimcore_user` ships blocked by default (see testPimcoreUserIsNotAutoAllowedByDefault());
-     * the rest are shipped commented out in default.yaml's `blocked_functions` and are
-     * covered here to confirm they still block correctly once a site re-adds them for a
-     * high-security setup (doc/26_Best_Practice/80_Twig_Sandbox_Object_Access.md).
+     * looked up by an arbitrary id/path. All of them ship in `blocked_functions`.
      *
      * @return iterable<string, array{string}>
      */
@@ -932,34 +941,26 @@ final class SecurityPolicyTest extends TestCase
     }
 
     /**
-     * Same list as allIdLookupPimcoreFunctionsProvider() minus pimcore_user, which is
-     * the only one still blocked by default.
+     * Every function that ships in `blocked_functions`: the id/path lookups above plus the functions with
+     * a filesystem, state or secret oracle.
      *
      * @return iterable<string, array{string}>
      */
-    public static function idLookupPimcoreFunctionsAutoAllowedByDefaultProvider(): iterable
+    public static function blockedByDefaultFunctionsProvider(): iterable
     {
-        yield 'pimcore_asset' => ['pimcore_asset'];
-        yield 'pimcore_asset_by_path' => ['pimcore_asset_by_path'];
-        yield 'pimcore_document' => ['pimcore_document'];
-        yield 'pimcore_document_by_path' => ['pimcore_document_by_path'];
-        yield 'pimcore_document_wrap_hardlink' => ['pimcore_document_wrap_hardlink'];
-        yield 'pimcore_object' => ['pimcore_object'];
-        yield 'pimcore_object_by_path' => ['pimcore_object_by_path'];
-        yield 'pimcore_object_classificationstore_group' => ['pimcore_object_classificationstore_group'];
-        yield 'pimcore_object_brick_definition_key' => ['pimcore_object_brick_definition_key'];
-        yield 'pimcore_site' => ['pimcore_site'];
-        yield 'pimcore_site_by_root_id' => ['pimcore_site_by_root_id'];
-        yield 'pimcore_site_by_domain' => ['pimcore_site_by_domain'];
-        yield 'pimcore_site_current' => ['pimcore_site_current'];
+        yield from self::allIdLookupPimcoreFunctionsProvider();
+        yield 'pimcore_file_exists' => ['pimcore_file_exists'];
+        yield 'pimcore_asset_version_preview' => ['pimcore_asset_version_preview'];
+        yield 'pimcore_image_version_preview' => ['pimcore_image_version_preview'];
+        yield 'pimcore_dump' => ['pimcore_dump'];
+        yield 'pimcore_website_config' => ['pimcore_website_config'];
     }
 
     public function testPimcoreUserIsNotAutoAllowedByDefault(): void
     {
-        // GHSA-7gfm-v2fx-xrxm remediation #3: pimcore_user(1) hands back a live User
-        // instance looked up by id - this is the one id/path lookup function still
-        // blocked out of the box.
-        $policy = new SecurityPolicy(blockedFunctions: self::defaultSandboxSecurityPolicyConfig()['blocked_functions']);
+        // pimcore_user(1) hands back a live User instance looked up by id: blocked out of the box,
+        // even when a site lists it in the `functions` allowlist.
+        $policy = self::defaultPolicyAllowing('pimcore_user');
 
         $this->expectException(SecurityNotAllowedFunctionError::class);
         $policy->checkSecurity([], [], ['pimcore_user']);
@@ -970,7 +971,7 @@ final class SecurityPolicyTest extends TestCase
         // GHSA-7m33-xgw9-j3g7: pimcore_file_exists() calls PHP's is_file() directly on
         // its argument, letting a sandboxed template use the boolean result as a
         // filesystem-existence oracle for any path reachable by the PHP process.
-        $policy = new SecurityPolicy(blockedFunctions: self::defaultSandboxSecurityPolicyConfig()['blocked_functions']);
+        $policy = self::defaultPolicyAllowing('pimcore_file_exists');
 
         $this->expectException(SecurityNotAllowedFunctionError::class);
         $policy->checkSecurity([], [], ['pimcore_file_exists']);
@@ -980,7 +981,7 @@ final class SecurityPolicyTest extends TestCase
     {
         // pimcore_dump() clones whatever it is given without going through the policy, so a
         // sandboxed template could dump objects whose methods and properties it may not access.
-        $policy = new SecurityPolicy(blockedFunctions: self::defaultSandboxSecurityPolicyConfig()['blocked_functions']);
+        $policy = self::defaultPolicyAllowing('pimcore_dump');
 
         $this->expectException(SecurityNotAllowedFunctionError::class);
         $policy->checkSecurity([], [], ['pimcore_dump']);
@@ -1045,71 +1046,127 @@ final class SecurityPolicyTest extends TestCase
         // getImageVersionPreview() take an arbitrary filesystem path, read its contents
         // (returned base64-encoded) and then delete it - letting a sandboxed template
         // read and destroy any file reachable by the PHP process (e.g. `.env`).
-        $policy = new SecurityPolicy(blockedFunctions: self::defaultSandboxSecurityPolicyConfig()['blocked_functions']);
+        $policy = self::defaultPolicyAllowing($function);
 
         $this->expectException(SecurityNotAllowedFunctionError::class);
         $policy->checkSecurity([], [], [$function]);
     }
 
     /**
-     * @dataProvider idLookupPimcoreFunctionsAutoAllowedByDefaultProvider
+     * @dataProvider blockedByDefaultFunctionsProvider
      */
-    public function testOtherIdLookupPimcoreFunctionsAreAutoAllowedByDefault(string $function): void
+    public function testFunctionsAreBlockedByDefaultEvenWhenListedInTheFunctionAllowlist(string $function): void
     {
-        // These are shipped commented out in default.yaml's blocked_functions for a
-        // lower-friction default - a high-security setup should re-add them (see
-        // doc/26_Best_Practice/80_Twig_Sandbox_Object_Access.md).
-        $policy = new SecurityPolicy(blockedFunctions: self::defaultSandboxSecurityPolicyConfig()['blocked_functions']);
-
-        // no exception expected - not blocked by default
-        $policy->checkSecurity([], [], [$function]);
-        $this->addToAssertionCount(1);
+        // the denylist wins over the `functions` allowlist: a site cannot switch these back on
+        $this->expectException(SecurityNotAllowedFunctionError::class);
+        self::defaultPolicyAllowing($function)->checkSecurity([], [], [$function]);
     }
 
     /**
-     * @dataProvider allIdLookupPimcoreFunctionsProvider
+     * @dataProvider blockedByDefaultFunctionsProvider
      */
-    public function testIdLookupPimcoreFunctionsCanBeBlockedForHighSecurity(string $function): void
-    {
-        // Confirms the high-security config recommended in
-        // doc/26_Best_Practice/80_Twig_Sandbox_Object_Access.md - re-adding every
-        // id/path lookup function to blocked_functions - still blocks correctly.
-        $policy = new SecurityPolicy(blockedFunctions: array_column(
-            iterator_to_array(self::allIdLookupPimcoreFunctionsProvider()),
-            0,
-        ));
-
-        $this->expectException(SecurityNotAllowedFunctionError::class);
-        $policy->checkSecurity([], [], [$function]);
-    }
-
-    public function testIdLookupPimcoreFunctionCanBeExplicitlyAllowed(): void
-    {
-        $policy = new SecurityPolicy(allowedFunctions: ['pimcore_user']);
-
-        // no exception expected
-        $policy->checkSecurity([], [], ['pimcore_user']);
-        $this->addToAssertionCount(1);
-    }
-
-    public function testDefaultBlockedFunctionCanBeEnabledViaTheFunctionAllowlist(): void
+    public function testFunctionsBlockedByDefaultAreDeniedWithoutAllowlistEntryToo(string $function): void
     {
         $policy = new SecurityPolicy(
-            allowedFunctions: ['pimcore_dump'],
+            allowedFunctions: self::defaultSandboxSecurityPolicyConfig()['functions'],
             blockedFunctions: self::defaultSandboxSecurityPolicyConfig()['blocked_functions'],
         );
 
-        // no exception expected: the explicit allowlist is checked before the denylist
-        $policy->checkSecurity([], [], ['pimcore_dump']);
+        $this->expectException(SecurityNotAllowedFunctionError::class);
+        $policy->checkSecurity([], [], [$function]);
+    }
+
+    public function testShippedBlockedFunctionsAreExactlyTheExpectedSet(): void
+    {
+        // adding to or removing from the shipped denylist has to be a conscious change of this list
+        $this->assertEqualsCanonicalizing(
+            array_column(iterator_to_array(self::blockedByDefaultFunctionsProvider()), 0),
+            self::defaultSandboxSecurityPolicyConfig()['blocked_functions'],
+        );
+    }
+
+    public function testShippedFunctionAllowlistContainsNoPimcoreFunction(): void
+    {
+        $functions = self::defaultSandboxSecurityPolicyConfig()['functions'];
+
+        $this->assertNotEmpty($functions);
+        foreach ($functions as $function) {
+            $this->assertStringStartsNotWith('pimcore_', $function);
+        }
+    }
+
+    public function testShippedFunctionAllowlistStillAllowsPathAndAsset(): void
+    {
+        $policy = new SecurityPolicy(
+            allowedFunctions: self::defaultSandboxSecurityPolicyConfig()['functions'],
+            blockedFunctions: self::defaultSandboxSecurityPolicyConfig()['blocked_functions'],
+        );
+
+        $policy->checkSecurity([], [], ['path', 'asset']);
         $this->addToAssertionCount(1);
     }
 
-    public function testOtherPimcoreFunctionsRemainAutoAllowedByDefault(): void
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function notBlockedPimcoreFunctionsProvider(): iterable
     {
-        $policy = new SecurityPolicy(blockedFunctions: self::defaultSandboxSecurityPolicyConfig()['blocked_functions']);
+        yield 'helper function' => ['pimcore_head_title'];
+        yield 'url helper' => ['pimcore_url'];
+        yield 'cache helper' => ['pimcore_cache'];
+        yield 'unknown function' => ['pimcore_does_not_exist'];
+    }
 
-        // a rendering/helper pimcore_* function not on the explicit-allow list
+    /**
+     * @dataProvider notBlockedPimcoreFunctionsProvider
+     */
+    public function testPimcoreFunctionsAreNotAllowedJustByTheirPrefix(string $function): void
+    {
+        $policy = new SecurityPolicy(
+            allowedFunctions: self::defaultSandboxSecurityPolicyConfig()['functions'],
+            blockedFunctions: self::defaultSandboxSecurityPolicyConfig()['blocked_functions'],
+        );
+
+        $this->expectException(SecurityNotAllowedFunctionError::class);
+        $policy->checkSecurity([], [], [$function]);
+    }
+
+    public function testPimcoreFunctionsAreNotAllowedByAnEmptyPolicy(): void
+    {
+        $policy = new SecurityPolicy();
+
+        $this->expectException(SecurityNotAllowedFunctionError::class);
         $policy->checkSecurity([], [], ['pimcore_head_title']);
+    }
+
+    /**
+     * @dataProvider notBlockedPimcoreFunctionsProvider
+     */
+    public function testPimcoreFunctionCanBeAllowedExplicitly(string $function): void
+    {
+        $policy = self::defaultPolicyAllowing($function);
+
+        // no exception expected: listed in `functions` and not on the denylist
+        $policy->checkSecurity([], [], [$function]);
+        $this->addToAssertionCount(1);
+    }
+
+    public function testOnlyTheListedPimcoreFunctionIsAllowed(): void
+    {
+        $policy = self::defaultPolicyAllowing('pimcore_head_title');
+
+        $policy->checkSecurity([], [], ['pimcore_head_title']);
+
+        $this->expectException(SecurityNotAllowedFunctionError::class);
+        $policy->checkSecurity([], [], ['pimcore_head_title', 'pimcore_url']);
+    }
+
+    public function testIdLookupPimcoreFunctionCanBeAllowedWhenItIsNotBlocked(): void
+    {
+        $policy = new SecurityPolicy(allowedFunctions: ['pimcore_user']);
+
+        // no exception expected: nothing blocks it in a policy built without the shipped denylist
+        $policy->checkSecurity([], [], ['pimcore_user']);
         $this->addToAssertionCount(1);
     }
 
@@ -1127,7 +1184,13 @@ final class SecurityPolicyTest extends TestCase
         // a function the built-in denylist does not contain, so only the appended entry can block it
         $this->assertNotContains('pimcore_url', $defaultBlockedFunctions);
 
-        $policy = new SecurityPolicy(blockedFunctions: [...$defaultBlockedFunctions, 'pimcore_url']);
+        // allowed by the site, and not on the shipped denylist
+        $allowed = new SecurityPolicy(allowedFunctions: ['pimcore_url'], blockedFunctions: $defaultBlockedFunctions);
+        $allowed->checkSecurity([], [], ['pimcore_url']);
+        $this->addToAssertionCount(1);
+
+        // allowed by the site, but appended to the denylist
+        $policy = new SecurityPolicy(allowedFunctions: ['pimcore_url'], blockedFunctions: [...$defaultBlockedFunctions, 'pimcore_url']);
 
         $this->expectException(SecurityNotAllowedFunctionError::class);
         $policy->checkSecurity([], [], ['pimcore_url']);
@@ -1140,7 +1203,7 @@ final class SecurityPolicyTest extends TestCase
         // reCAPTCHA key - for a null key, and a single secret value for an explicit key
         // such as `recaptchaPrivate`. Neither call must be reachable from a sandboxed
         // Email/Dynamic Text template.
-        $policy = new SecurityPolicy(blockedFunctions: self::defaultSandboxSecurityPolicyConfig()['blocked_functions']);
+        $policy = self::defaultPolicyAllowing('pimcore_website_config');
 
         $this->expectException(SecurityNotAllowedFunctionError::class);
         $policy->checkSecurity([], [], ['pimcore_website_config']);
