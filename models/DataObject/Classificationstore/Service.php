@@ -198,7 +198,8 @@ class Service
         $dataDefinition->setValues($definition);
         $className = get_class($dataDefinition);
 
-        $state = (array) $dataDefinition;
+        // not an array cast: the keys of the protected properties would carry a prefix, which setValues() does not match
+        $state = DataObject\ClassDefinition\Service::getExportedProperties($dataDefinition);
         unset($state['name']);
         $dataDefinition = $className::__set_state($state);
 

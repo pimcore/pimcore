@@ -92,6 +92,27 @@ class Service
     }
 
     /**
+     * The exported state of a layout or data definition as an array keyed by property name, i.e. the properties
+     * `isExportedProperty()` accepts, whatever their visibility. This is what `(array) $definition` used to return
+     * while all of them were public: a cast prefixes the keys of the `protected` properties, which
+     * `Data::setValues()` and `VarExporterInterface::__set_state()` do not match.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>
+     */
+    public static function getExportedProperties(object $definition): array
+    {
+        $properties = Closure::bind(static fn (object $object): array => get_object_vars($object), null, $definition::class)($definition);
+
+        return array_filter(
+            $properties,
+            static fn (string|int $propertyName): bool => self::isExportedProperty($definition, (string) $propertyName),
+            ARRAY_FILTER_USE_KEY
+        );
+    }
+
+    /**
      * Unsets the given properties of a layout or data definition, as far as they belong to its exported state.
      *
      * The properties of the data types may be `protected` or `protected(set)`, which also forbids `unset()` from
