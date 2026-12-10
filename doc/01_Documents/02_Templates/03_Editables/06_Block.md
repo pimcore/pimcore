@@ -47,13 +47,6 @@ The items in the loop as well as their order can be defined by the editor with t
 {% endpimcoreblock %}
 ```
 
-```twig
-<!-- Deprecated! Will be removed with next twig major version -->
-{% for i in pimcore_block("contentblock").iterator %}
-    <h2>{{ pimcore_input("subline") }}</h2>
-    {{ pimcore_wysiwyg("content") }}
-{% endfor %}
-```
 
 The result in editmode should looks like to following: 
 ![Block in editmode](../../../img/block_editmode.png)
@@ -86,18 +79,6 @@ And in the frontend of the application:
 {% endpimcoreblock %}
 ```
 
-```twig
-<!-- Deprecated! Will be removed with next twig major version -->
-{% set myBlock = pimcore_block("contentblock", {"reload": true}) %}
-{% for i in myBlock.iterator %}
-    {% if myBlock.current > 0 %}
-        Insert this line only after the first iteration<br />
-        <br />
-    {% endif %}
-
-    <h2>{{ pimcore_input("subline") }}</h2>
-{% endfor %}
-```
 > **WARNING**
 > If you need the block index, please use `_block.getCurrentIndex()` instead, 
 > `_block.current` is the auto-incremental index (key) of the array iterator.
@@ -152,26 +133,6 @@ The manual block offers you the possibility to deal with block the way you like,
 {% endpimcoremanualblock %}
 ```
 
-```twig
-<!-- Deprecated! Will be removed with next twig major version -->
-{% set block = pimcore_block("gridblock", {"manual": true, "limit": 6}).start() %}
-<table>
-    <tr>
-        {% for b in block.iterator %}
-            {% do block.blockConstruct() %}
-              <td customAttribute="{{ pimcore_input("myInput").getData() }}">
-                    {% do block.blockStart() %}
-                        <div style="width:200px; height:200px;border:1px solid black;">
-                            {{ pimcore_input("myInput") }}
-                        </div>
-                    {% do block.blockEnd() %}
-                </td>
-            {% do block.blockDestruct() %}
-        {% endfor %}
-    </tr>
-</table>
-{% do block.end() %}
-```
 
 ### Using Manual Mode with custom button position
 
@@ -198,29 +159,6 @@ If you want to wrap buttons in a div or change the Position.
 {% endpimcoremanualblock %}
 ```
 
-```twig
-<!-- Deprecated! Will be removed with next twig major version -->
-{% set block = pimcore_block("gridblock", {"manual": true}).start() %}
-<table>
-    <tr>
-        {% for b in block.iterator %}
-            {% do block.blockConstruct() %}
-                <td customAttribute="{{ pimcore_input("myInput").data }}">
-                    {% do block.blockStart(false) %}
-                        <div style="background-color: #fc0; margin-bottom: 10px; padding: 5px; border: 1px solid black;">
-                            {% do block.blockControls() %}
-                        </div>
-                        <div style="width:200px; height:200px;border:1px solid black;">
-                            {{ pimcore_input("myInput") }}
-                        </div>
-                    {% do block.blockEnd() %}
-                </td>
-            {% do block.blockDestruct() %}
-        {% endfor %}
-    </tr>
-</table>
-{% do block.end() %}
-```
 
 ### Using Manual Mode with additional css class for element in editmode
 
@@ -236,20 +174,6 @@ If you want to wrap buttons in a div or change the Position.
 {% endpimcoremanualblock %}
 ```
 
-```twig
-<!-- Deprecated! Will be removed with next twig major version -->
-{% set block = pimcore_block("gridblock", {"manual": true}).start() %}
-<div>
-    {% for b in block.iterator %}
-        {% do block.blockConstruct() %}
-            {% do block.blockStart(true, false, "my-additional-class") %}
-                Add additional class 'my-additional-class' to editmode-div
-            {% do block.blockEnd() %}
-        {% do block.blockDestruct() %}
-    {% endfor %}
-</div>
-{% do block.end() %}
-```
 
 
 ### Accessing Data Within a Block Element
