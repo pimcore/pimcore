@@ -13,7 +13,6 @@ declare(strict_types=1);
 
 namespace Pimcore\Tests\Unit\Model\DataObject\ClassDefinition\Data;
 
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Pimcore\Model\DataObject\ClassDefinition\Data\Numeric;
 use Pimcore\Model\DataObject\Concrete;
@@ -36,18 +35,19 @@ class NumericPreSetDataTest extends TestCase
         return $field;
     }
 
-    #[DataProvider('decimalValueProvider')]
-    public function testDecimalValueIsRoundedExactlyAndPaddedToScale(string|int|float $input, int $size, int $precision, string $expected): void
+    public function testDecimalValueIsRoundedExactlyAndPaddedToScale(): void
     {
-        $result = $this->decimalField($size, $precision)->preSetData(new Concrete(), $input);
+        foreach (self::decimalValueCases() as $case => [$input, $size, $precision, $expected]) {
+            $result = $this->decimalField($size, $precision)->preSetData(new Concrete(), $input);
 
-        $this->assertSame($expected, $result);
+            $this->assertSame($expected, $result, $case);
+        }
     }
 
     /**
      * @return array<string, array{string|int|float, int, int, string}>
      */
-    public static function decimalValueProvider(): array
+    private static function decimalValueCases(): array
     {
         return [
             'keeps all digits a float cannot represent' => ['1234567890123.1234567890', 30, 10, '1234567890123.1234567890'],
