@@ -131,15 +131,13 @@ class ConcreteMandatoryDefaultValueGuardTest extends TestCase
     }
 
     /**
-     * A non-zero scalar default with no unit configured keeps the bypass it
-     * has always had. doGetDefaultValue() constructs an incomplete
-     * (value, null) default from it, which checkValidity() would reject on a
-     * mandatory field - so arguably it should not bypass. But it did before
-     * this fix, and withdrawing it would turn a save that used to succeed
-     * into a hard ValidationException on a non-major line. That tightening
-     * needs its own deprecation path, not a side effect of the 0/false fix.
+     * A scalar default with no unit configured must NOT bypass.
+     * doGetDefaultValue() constructs an incomplete (value, null) default from
+     * it, which checkValidity() rejects on a mandatory field; skipping that
+     * check would let the incomplete default be persisted. This bypass existed
+     * up to 2026.4 and was withdrawn with 2027.1.0 (see the upgrade notes).
      */
-    public function testQuantityValueFieldWithValueOnlyKeepsItsPreExistingBypass(): void
+    public function testQuantityValueFieldWithValueOnlyIsNotRecognizedAsHavingADefault(): void
     {
         $field = new QuantityValue();
         $field->setName('mandatoryQuantityValueWithValueOnly');
@@ -147,10 +145,38 @@ class ConcreteMandatoryDefaultValueGuardTest extends TestCase
         $field->setDefaultValue(5);
 
         $this->assertNull($field->getDefaultUnit(), 'Sanity check: no unit was configured');
-        $this->assertTrue(
+        $this->assertFalse(
             $this->fieldHasApplicableDefault($field),
-            'A mandatory quantity value field with a truthy scalar default must keep the bypass it had before this fix'
+            'A mandatory quantity value field with only a default value (no unit) must not get the bypass'
         );
+    }
+
+    public function testInputQuantityValueFieldWithValueOnlyIsNotRecognizedAsHavingADefault(): void
+    {
+        $field = new InputQuantityValue();
+        $field->setName('mandatoryInputQuantityValueWithValueOnly');
+        $field->setMandatory(true);
+        $field->setDefaultValue('5');
+
+        $this->assertNull($field->getDefaultUnit(), 'Sanity check: no unit was configured');
+        $this->assertFalse(
+            $this->fieldHasApplicableDefault($field),
+            'A mandatory input quantity value field with only a default value (no unit) must not get the bypass'
+        );
+    }
+
+    public function testQuantityValueFieldWithValueAndUnitIsRecognizedAsHavingADefault(): void
+    {
+        foreach ([new QuantityValue(), new InputQuantityValue()] as $field) {
+            $field->setMandatory(true);
+            $field->setDefaultValue(5);
+            $field->setDefaultUnit('unit-1');
+
+            $this->assertTrue(
+                $this->fieldHasApplicableDefault($field),
+                $field::class . ' with a default value and a default unit must get the bypass'
+            );
+        }
     }
 
     /**
@@ -348,13 +374,16 @@ class ConcreteMandatoryDefaultValueGuardTest extends TestCase
     }
 
     /**
-     * The guard must never be *stricter* than the condition it replaced. Every
-     * field whose configured default qualified for the bypass under the pre-fix
+     * The guard must not be *stricter* than the condition it replaced. Every
+     * field whose configured default qualified for the bypass under the
      * `!empty($fd->getDefaultValue())` test must still qualify, otherwise an
      * object that saved successfully before would start throwing a
-     * ValidationException - a behaviour break on a non-major line.
+     * ValidationException.
      *
-     * The pre-fix condition is deliberately reproduced here rather than read
+     * The one deliberate exception, withdrawn with 2027.1.0: a quantity value
+     * default with a value but no unit, which resolves to an incomplete default.
+     *
+     * The previous condition is deliberately reproduced here rather than read
      * from production code: it is a frozen historical contract, not something
      * that should follow future edits to the guard.
      */
@@ -363,7 +392,7 @@ class ConcreteMandatoryDefaultValueGuardTest extends TestCase
         $asserted = 0;
 
         foreach ($this->fieldDefinitionsUnderTest() as $label => $field) {
-            if (!$this->qualifiedBeforeTheFix($field)) {
+            if (!$this->qualifiedBeforeTheFix($field) || $this->isQuantityValueDefaultWithoutUnit($field)) {
                 continue;
             }
 
@@ -384,6 +413,11 @@ class ConcreteMandatoryDefaultValueGuardTest extends TestCase
     {
         return (method_exists($fd, 'getDefaultValue') && !empty($fd->getDefaultValue()))
             || (method_exists($fd, 'getDefaultValueGenerator') && $fd->getDefaultValueGenerator() !== '');
+    }
+
+    private function isQuantityValueDefaultWithoutUnit(Data $fd): bool
+    {
+        return ($fd instanceof QuantityValue || $fd instanceof InputQuantityValue) && !$fd->getDefaultUnit();
     }
 
     /**
