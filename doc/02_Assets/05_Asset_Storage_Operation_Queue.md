@@ -110,6 +110,15 @@ pimcore:
 When disabled (the default), asset storages behave exactly as they did before this
 feature was introduced — there is no behavior change.
 
+The queue wraps the Flysystem adapter of the `pimcore.asset.storage`,
+`pimcore.thumbnail.storage` and `pimcore.asset_cache.storage` storages, so with the queue
+enabled these have to use a regular adapter (`local`, `aws`, `sftp`, …). A storage using
+the `lazy` adapter, which forwards to another storage chosen at runtime, has no adapter of
+its own to wrap: it does not affect a disabled queue, but enabling the queue then fails the
+container compilation with a configuration error naming the storage. Configure the adapter
+of the actual backend for these storages instead, e.g. in an environment-specific
+configuration file.
+
 If `pimcore.assets.frontend_prefixes.source` is configured and the prefix is served
 through Pimcore rather than pointing straight at the storage, also set
 `resolve_frontend_paths: false` — see [Frontend URLs](#frontend-urls):
