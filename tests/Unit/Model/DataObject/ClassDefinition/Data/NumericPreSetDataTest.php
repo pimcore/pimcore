@@ -19,9 +19,9 @@ use Pimcore\Model\DataObject\Concrete;
 
 /**
  * A numeric field with a decimal column (decimalSize / decimalPrecision) is typed as string in the
- * generated class, so preSetData() has to hand back a string that keeps every digit the column can
- * hold. Routing the value through a float lost precision (a DECIMAL(30,10) value kept ~16 significant
- * digits) and produced exponent notation for big values.
+ * generated class. Routing its value through a float (as the setter used to do for rounding) lost
+ * digits: a DECIMAL(30,10) value kept ~16 significant digits and big values turned into exponent
+ * notation. The value has to stay exactly as it was set, rounding is up to the DECIMAL column.
  */
 class NumericPreSetDataTest extends TestCase
 {
@@ -35,64 +35,44 @@ class NumericPreSetDataTest extends TestCase
         return $field;
     }
 
-    public function testDecimalValueIsRoundedExactlyAndPaddedToScale(): void
+    public function testDecimalValueIsKeptExactlyAsSet(): void
     {
-        foreach (self::decimalValueCases() as $case => [$input, $size, $precision, $expected]) {
-            $result = $this->decimalField($size, $precision)->preSetData(new Concrete(), $input);
+        $cases = [
+            'more digits than a float can hold' => ['1234567890123.1234567890', 30, 10],
+            'beyond the float mantissa, no exponent notation' => ['12345678901234567890.12', 30, 2],
+            'tiny fraction' => ['0.1234567890123456789', 30, 19],
+            'more fraction digits than the scale (the column rounds)' => ['19.999', 10, 2],
+            'already padded value, e.g. as loaded from the database' => ['20.00', 10, 2],
+            'negative value' => ['-2.675', 10, 2],
+        ];
 
-            $this->assertSame($expected, $result, $case);
+        foreach ($cases as $case => [$value, $size, $precision]) {
+            $field = $this->decimalField($size, $precision);
+
+            $this->assertSame($value, $field->preSetData(new Concrete(), $value), $case);
         }
     }
 
-    /**
-     * @return array<string, array{string|int|float, int, int, string}>
-     */
-    private static function decimalValueCases(): array
-    {
-        return [
-            'keeps all digits a float cannot represent' => ['1234567890123.1234567890', 30, 10, '1234567890123.1234567890'],
-            'keeps tiny fractions' => ['0.1234567890123456789', 30, 19, '0.1234567890123456789'],
-            'value beyond the float mantissa, no exponent notation' => ['12345678901234567890.12', 30, 2, '12345678901234567890.12'],
-            'pads to the scale' => ['19.999', 10, 2, '20.00'],
-            'pads a short fraction' => ['1.5', 10, 4, '1.5000'],
-            'integer string' => ['7', 10, 2, '7.00'],
-            'rounds half up' => ['2.675', 10, 2, '2.68'],
-            'rounds half up (0.285)' => ['0.285', 10, 2, '0.29'],
-            'rounds down below half' => ['2.674999999999999999', 30, 2, '2.67'],
-            'rounds half away from zero for negatives' => ['-2.675', 10, 2, '-2.68'],
-            'carry across the decimal point' => ['9.995', 10, 2, '10.00'],
-            'carry through several digits' => ['999.999', 10, 2, '1000.00'],
-            'negative rounding to zero drops the sign' => ['-0.004', 10, 2, '0.00'],
-            'leading plus sign' => ['+1.005', 10, 2, '1.01'],
-            'no integer part' => ['.5', 10, 2, '0.50'],
-            'no fraction part' => ['5.', 10, 2, '5.00'],
-            'surplus leading zeros' => ['007.1', 10, 2, '7.10'],
-            'comma as decimal separator' => ['1,5', 10, 2, '1.50'],
-            'already normalized value stays untouched (idempotent)' => ['1234567890123.1000000000', 30, 10, '1234567890123.1000000000'],
-            'int input' => [5, 10, 2, '5.00'],
-            'float input' => [0.1 + 0.2, 10, 2, '0.30'],
-            'exponent notation input' => ['1.5e3', 10, 2, '1500.00'],
-        ];
-    }
-
-    public function testRoundingTwiceDoesNotChangeTheValue(): void
+    public function testDecimalValueSurvivesLoadingAndSettingAgain(): void
     {
         $field = $this->decimalField(30, 10);
+        $stored = '1234567890123.1234567890';
 
-        $once = $field->preSetData(new Concrete(), '1234567890123.123456789049');
-        $twice = $field->preSetData(new Concrete(), $once);
+        $loaded = $field->getDataFromResource($stored);
+        $this->assertSame($stored, $loaded);
 
-        $this->assertSame('1234567890123.1234567890', $once);
-        $this->assertSame($once, $twice);
+        $this->assertSame($stored, $field->preSetData(new Concrete(), $loaded));
+        $this->assertSame($stored, $field->getDataForResource($loaded));
     }
 
-    public function testNullStaysNull(): void
+    public function testValueIsHandedToTheDatabaseUnrounded(): void
+    {
+        $this->assertSame('19.999', $this->decimalField(10, 2)->getDataForResource('19.999'));
+    }
+
+    public function testNullAndFieldsWithoutDecimalPrecisionAreLeftAlone(): void
     {
         $this->assertNull($this->decimalField(10, 2)->preSetData(new Concrete(), null));
-    }
-
-    public function testFieldWithoutDecimalPrecisionIsLeftAlone(): void
-    {
         $this->assertSame(0.1, (new Numeric())->preSetData(new Concrete(), 0.1));
         $this->assertSame(1.005, (new Numeric())->preSetData(new Concrete(), 1.005));
         $this->assertSame('12.3456', $this->decimalField(10, null)->preSetData(new Concrete(), '12.3456'));

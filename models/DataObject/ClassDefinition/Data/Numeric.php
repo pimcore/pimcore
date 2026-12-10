@@ -479,83 +479,15 @@ class Numeric extends Data implements ResourcePersistenceAwareInterface, QueryRe
         return (float) $value;
     }
 
+    /**
+     * The value is kept as it was set. Fields with a decimal precision are typed as string and the DECIMAL
+     * column rounds on save, so pushing the value through a float here only lost digits.
+     *
+     * The method stays because already generated data object classes call it from their setters.
+     */
     public function preSetData(mixed $container, mixed $data, array $params = []): mixed
     {
-        $scale = $this->getDecimalPrecision();
-
-        if (is_null($data) || !$scale) {
-            return $data;
-        }
-
-        if ($scale > 0) {
-            // decimal fields are typed as string, so keep every digit the DECIMAL column can hold
-            // instead of squeezing the value through a float
-            $rounded = $this->roundToDecimalString($data, $scale);
-            if ($rounded !== null) {
-                return $rounded;
-            }
-        }
-
-        return round((float) $data, $scale);
-    }
-
-    /**
-     * Rounds half away from zero (like MySQL does for DECIMAL columns) and pads the fraction to $scale digits.
-     * Plain decimal strings are processed digit by digit, so no precision is lost. Returns null for input
-     * that can't be handled that way (non numeric values, INF/NAN).
-     */
-    private function roundToDecimalString(mixed $data, int $scale): ?string
-    {
-        if (is_int($data)) {
-            $data = (string) $data;
-        } elseif (is_float($data)) {
-            return is_finite($data) ? number_format(round($data, $scale), $scale, '.', '') : null;
-        }
-
-        if (!is_string($data)) {
-            return null;
-        }
-
-        $data = trim(str_replace(',', '.', $data));
-
-        if (!preg_match('/^([+-]?)(\d*)\.?(\d*)$/D', $data, $matches) || ($matches[2] === '' && $matches[3] === '')) {
-            // e.g. exponent notation
-            return is_numeric($data) ? $this->roundToDecimalString((float) $data, $scale) : null;
-        }
-
-        [, $sign, $integer, $fraction] = $matches;
-
-        $digits = $integer . str_pad(substr($fraction, 0, $scale), $scale, '0');
-        if (isset($fraction[$scale]) && $fraction[$scale] >= '5') {
-            $digits = $this->incrementDigits($digits);
-        }
-
-        $integer = ltrim(substr($digits, 0, -$scale), '0') ?: '0';
-        $fraction = substr($digits, -$scale);
-
-        if ($sign !== '-' || trim($integer . $fraction, '0') === '') {
-            $sign = '';
-        }
-
-        return $sign . $integer . '.' . $fraction;
-    }
-
-    /**
-     * Adds one to a string of decimal digits, e.g. "0999" => "1000", "999" => "1000".
-     */
-    private function incrementDigits(string $digits): string
-    {
-        for ($i = strlen($digits) - 1; $i >= 0; $i--) {
-            if ($digits[$i] !== '9') {
-                $digits[$i] = (string) ((int) $digits[$i] + 1);
-
-                return $digits;
-            }
-
-            $digits[$i] = '0';
-        }
-
-        return '1' . $digits;
+        return $data;
     }
 
     public function isFilterable(): bool
