@@ -187,6 +187,7 @@ class Password extends Data implements ResourcePersistenceAwareInterface, QueryR
     /**
      * @see Data::getDataFromEditmode
      *
+     * @throws Model\Element\ValidationException|Exception
      */
     public function getDataFromEditmode(mixed $data, ?DataObject\Concrete $object = null, array $params = []): ?string
     {
@@ -197,6 +198,13 @@ class Password extends Data implements ResourcePersistenceAwareInterface, QueryR
         if ($data === self::EDITMODE_MASK) {
             // the placeholder means "unchanged": keep the stored value, never persist or clear it
             return $this->resolveStoredValue($object, $params);
+        }
+
+        if (is_string($data) && password_get_info($data)['algo'] !== null) {
+            // editmode only ever receives the mask, a new value has to be plain text
+            throw new Model\Element\ValidationException(
+                'Value in field [ ' . $this->getName() . ' ] must be a plain-text password'
+            );
         }
 
         return $data;
@@ -333,14 +341,27 @@ class Password extends Data implements ResourcePersistenceAwareInterface, QueryR
         return '';
     }
 
+    /**
+     * The stored hash is never sent to the diff view, so a password cannot be taken over in a merge.
+     */
     public function isDiffChangeAllowed(Concrete $object, array $params = []): bool
     {
-        return true;
+        return false;
     }
 
+    /**
+     * @throws Model\Element\ValidationException|Exception
+     */
     public function getDiffDataFromEditmode(array $data, ?DataObject\Concrete $object = null, array $params = []): mixed
     {
-        return $data[0]['data'];
+        $value = $data[0]['data'] ?? null;
+
+        if ($value === null || $value === '' || $value === self::EDITMODE_MASK) {
+            // the diff view only ever receives the mask: keep the stored value of the target
+            return $this->resolveStoredValue($object, $params);
+        }
+
+        return $this->getDataFromEditmode($value, $object, $params);
     }
 
     /** See parent class.
@@ -349,7 +370,7 @@ class Password extends Data implements ResourcePersistenceAwareInterface, QueryR
     public function getDiffDataForEditMode(mixed $data, ?DataObject\Concrete $object = null, array $params = []): ?array
     {
         $diffdata = [];
-        $diffdata['data'] = $data;
+        $diffdata['data'] = $data === null || $data === '' ? null : self::EDITMODE_MASK;
         $diffdata['disabled'] = !($this->isDiffChangeAllowed($object, $params));
         $diffdata['field'] = $this->getName();
         $diffdata['key'] = $this->getName();
