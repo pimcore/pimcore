@@ -72,6 +72,31 @@ class StorageQueueStorageWiringTest extends Unit
         );
     }
 
+    public function testLazyStoragesPickingTheirSourceFromAnEnvironmentVariableWorkWhileTheQueueIsDisabled(): void
+    {
+        // a project that switches the backend per environment:
+        //     source: 'pimcore.asset.storage.%env(STORAGE_SYSTEM)%'
+        putenv('STORAGE_SYSTEM=local');
+
+        try {
+            $container = $this->buildContainer(false, self::STORAGES, true);
+            // resolves the environment variable like the container of a running application does
+            $container->compile(true);
+
+            foreach (self::STORAGES as $storage) {
+                $container->get('pimcore.' . $storage . '.storage')->write('file.txt', $storage);
+
+                $this->assertSame(
+                    $storage,
+                    file_get_contents($this->directory . '/' . $storage . '/file.txt'),
+                    'the lazy storage forwards to the backend chosen by the environment variable'
+                );
+            }
+        } finally {
+            putenv('STORAGE_SYSTEM');
+        }
+    }
+
     public function testRegularStoragesAreStillDecoratedWhileTheQueueIsDisabled(): void
     {
         $container = $this->buildContainer(false, []);
@@ -162,8 +187,9 @@ class StorageQueueStorageWiringTest extends Unit
     /**
      * @param bool|string $queueEnabled the value of the flag, a string for an environment placeholder
      * @param list<string> $lazyStorages the storages (asset, thumbnail, asset_cache) that use the lazy adapter
+     * @param bool $sourceFromEnvironment whether the lazy storages pick their source with the STORAGE_SYSTEM environment variable
      */
-    private function buildContainer(bool|string $queueEnabled, array $lazyStorages): ContainerBuilder
+    private function buildContainer(bool|string $queueEnabled, array $lazyStorages, bool $sourceFromEnvironment = false): ContainerBuilder
     {
         $container = new ContainerBuilder();
         $container->setParameter('pimcore.assets.storage_operation_queue.enabled', $queueEnabled);
@@ -179,7 +205,7 @@ class StorageQueueStorageWiringTest extends Unit
         $flysystem = new FlysystemBundle();
         $container->registerExtension($flysystem->getContainerExtension());
         $flysystem->build($container);
-        $container->loadFromExtension('flysystem', ['storages' => $this->storages($lazyStorages)]);
+        $container->loadFromExtension('flysystem', ['storages' => $this->storages($lazyStorages, $sourceFromEnvironment)]);
 
         $container->addCompilerPass(new StorageQueueStoragePass());
         $container->addCompilerPass($this->exposeServicesForAssertions());
@@ -221,7 +247,7 @@ class StorageQueueStorageWiringTest extends Unit
      *
      * @return array<string, array<string, mixed>>
      */
-    private function storages(array $lazyStorages): array
+    private function storages(array $lazyStorages, bool $sourceFromEnvironment): array
     {
         $storages = [];
         foreach (self::STORAGES as $storage) {
@@ -234,7 +260,9 @@ class StorageQueueStorageWiringTest extends Unit
             if (in_array($storage, $lazyStorages, true)) {
                 // as in a project that switches the backend per environment
                 $storages[$name . '.local'] = $storages[$name];
-                $storages[$name] = ['adapter' => 'lazy', 'options' => ['source' => $name . '.local']];
+                $storages[$name] = ['adapter' => 'lazy', 'options' => [
+                    'source' => $name . ($sourceFromEnvironment ? '.%env(STORAGE_SYSTEM)%' : '.local'),
+                ]];
             }
         }
 
@@ -250,9 +278,10 @@ class StorageQueueStorageWiringTest extends Unit
             public function process(ContainerBuilder $container): void
             {
                 foreach (['asset', 'thumbnail', 'asset_cache'] as $storage) {
-                    $id = 'flysystem.adapter.pimcore.' . $storage . '.storage';
-                    if ($container->hasDefinition($id)) {
-                        $container->getDefinition($id)->setPublic(true);
+                    foreach (['flysystem.adapter.pimcore.' . $storage . '.storage', 'pimcore.' . $storage . '.storage'] as $id) {
+                        if ($container->hasDefinition($id)) {
+                            $container->getDefinition($id)->setPublic(true);
+                        }
                     }
                 }
 
