@@ -43,9 +43,7 @@ final class StorageQueueStoragePass implements CompilerPassInterface
 
     public function process(ContainerBuilder $container): void
     {
-        if (!$container->hasParameter('pimcore.assets.storage_operation_queue.enabled')
-            || $container->getParameter('pimcore.assets.storage_operation_queue.enabled') !== true
-        ) {
+        if ($container->getParameter('pimcore.assets.storage_operation_queue.enabled') !== true) {
             return;
         }
 
