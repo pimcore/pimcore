@@ -44,6 +44,9 @@ services:
         arguments:
             $pimcoreEntityManager: "@doctrine.orm.default_entity_manager"
 
+    Pimcore\Bundle\GenericExecutionEngineBundle\Repository\JobNameColumnCheckerInterface:
+        class: Pimcore\Bundle\GenericExecutionEngineBundle\Repository\JobNameColumnChecker
+
     Pimcore\Bundle\GenericExecutionEngineBundle\Repository\JobRunErrorLogRepositoryInterface:
         class: Pimcore\Bundle\GenericExecutionEngineBundle\Repository\JobRunErrorLogRepository
         arguments:
@@ -65,8 +68,26 @@ services:
                 priority: 500
                 connection: 'default'
 
+    Pimcore\Bundle\GenericExecutionEngineBundle\EventSubscriber\JobRunJobNameWriter:
+        tags:
+            -
+                name: 'doctrine.event_listener'
+                event: 'postPersist'
+                connection: 'default'
+
     Pimcore\Bundle\GenericExecutionEngineBundle\Extractor\JobRunExtractorInterface:
         class: Pimcore\Bundle\GenericExecutionEngineBundle\Extractor\JobRunExtractor
+
+    # ---------------------
+    # Maintenance
+    # ---------------------
+    Pimcore\Bundle\GenericExecutionEngineBundle\Maintenance\JobRunCleanupTask:
+        arguments:
+            $enabled: '%pimcore_generic_execution_engine.cleanup.enabled%'
+            $olderThanDays: '%pimcore_generic_execution_engine.cleanup.older_than_days%'
+            $maxEntries: '%pimcore_generic_execution_engine.cleanup.max_entries%'
+        tags:
+            - { name: pimcore.maintenance.task, type: generic_execution_engine_cleanup }
 
     # ---------------------
     # Utils
@@ -95,5 +116,9 @@ services:
             - { name: "messenger.middleware" }
 
     Pimcore\Bundle\GenericExecutionEngineBundle\Messenger\Middleware\StepConditionMiddleware:
+        tags:
+            - { name: "messenger.middleware" }
+
+    Pimcore\Bundle\GenericExecutionEngineBundle\Messenger\Middleware\CoauthorMiddleware:
         tags:
             - { name: "messenger.middleware" }

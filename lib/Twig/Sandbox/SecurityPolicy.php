@@ -14,8 +14,11 @@ declare(strict_types=1);
 
 namespace Pimcore\Twig\Sandbox;
 
+use ArrayIterator;
+use ArrayObject;
 use InvalidArgumentException;
 use Pimcore\Model\AbstractModel;
+use Pimcore\Twig\Extension\Templating\Placeholder\AbstractExtension as PlaceholderExtension;
 use ReflectionMethod;
 use Twig\Sandbox\SecurityNotAllowedFilterError;
 use Twig\Sandbox\SecurityNotAllowedFunctionError;
@@ -39,8 +42,34 @@ final class SecurityPolicy implements SecurityPolicyInterface
     private const DEFAULT_HARD_BLOCKED_METHOD_PATTERNS = [
         'Pimcore\\Model\\AbstractModel' => ['/^(set|save|delete|dump|update|create|unlock|add|remove|clear|clean|correct|trigger|rename|generate|rewrite|enable|disable|batch|import|lock|restore|flush)/i'],
         'Pimcore\\Model\\DataObject\\ClassDefinition\\Data' => ['/^(set|save|delete|dump|update|create|unlock|add|remove|clear|clean|correct|trigger|rename|generate|rewrite|enable|disable|class(saved|deleted)|verify|calculate)/i', '/editmode/i'],
-        'Pimcore\\Model\\Asset\\Image' => ['/^getDimensions$/iD'],
+        'Pimcore\\Model\\DataObject\\ClassDefinition\\Layout' => ['/^(set|enrich|render|add|remove|clear|delete|save|dump|update|create|trigger|rename|generate|rewrite|enable|disable|batch|import|lock|restore|flush)/i'],
+        'Pimcore\\Model\\Asset\\Image' => ['/^(getDimensions|getImageTransformInstance)$/iD'],
         'Pimcore\\Model\\DataObject\\Data\\UrlSlug' => ['/^(set|save|delete|create|handle)/i', '/^getAction$/iD'],
+        'ArrayObject' => ['/^(uasort|uksort|setIteratorClass|exchangeArray)$/iD'],
+        'ArrayIterator' => ['/^(uasort|uksort|setIteratorClass|exchangeArray)$/iD'],
+        'Pimcore\\Twig\\Extension\\Templating\\Placeholder\\AbstractExtension' => [
+            '/^(uasort|uksort|setIteratorClass|exchangeArray)$/iD',
+        ],
+    ];
+
+    /**
+     * SPL container methods that take a PHP callable or a class name, lower-cased. They are denied on
+     * the classes in CALLABLE_TAKING_METHOD_CLASSES regardless of the configuration.
+     */
+    private const CALLABLE_TAKING_METHODS = [
+        'uasort',
+        'uksort',
+        'setiteratorclass',
+        'exchangearray',
+    ];
+
+    /**
+     * Classes that expose CALLABLE_TAKING_METHODS, directly or through a `__call()` proxy.
+     */
+    private const CALLABLE_TAKING_METHOD_CLASSES = [
+        ArrayObject::class,
+        ArrayIterator::class,
+        PlaceholderExtension::class,
     ];
 
     /**
@@ -241,6 +270,7 @@ final class SecurityPolicy implements SecurityPolicyInterface
      */
     public function checkMethodAllowed($obj, $method): void
     {
+        $this->assertNotCallableTakingMethod($obj, $method);
         $this->assertNotHardBlockedMethod($obj, $method);
         $this->assertNotHardBlockedMethodPattern($obj, $method);
         $this->assertNotDaoDelegatedMethod($obj, $method);
@@ -307,6 +337,31 @@ final class SecurityPolicy implements SecurityPolicyInterface
     private function isPimcoreFunctionAllowed(string $function): bool
     {
         return !in_array($function, $this->blockedFunctions, true);
+    }
+
+    /**
+     * Always on: not configurable and also enforced in allowlist mode.
+     *
+     * @param object $obj
+     * @param string $method
+     */
+    private function assertNotCallableTakingMethod($obj, $method): void
+    {
+        if (!in_array(strtolower((string) $method), self::CALLABLE_TAKING_METHODS, true)) {
+            return;
+        }
+
+        if (!$this->matchesAnyClass($obj, self::CALLABLE_TAKING_METHOD_CLASSES)) {
+            return;
+        }
+
+        $objClass = $obj::class;
+
+        throw new SecurityNotAllowedMethodError(
+            sprintf('Calling method "%s" on "%s" is not allowed in templates.', $method, $objClass),
+            $objClass,
+            $method,
+        );
     }
 
     /**

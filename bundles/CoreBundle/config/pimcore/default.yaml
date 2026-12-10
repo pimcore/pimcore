@@ -58,6 +58,8 @@ framework:
                 dsn: '%pimcore.messenger.transport_dsn_prefix%pimcore_cdn_purge_failed'
             #Dependency resolving is synchronous by default, use the following commented lines below (transports/routing) to make it async
             #pimcore_dependencies: "%pimcore.messenger.transport_dsn_prefix%pimcore_dependencies"
+            #Pre-generated image thumbnails (pimcore.assets.image.thumbnails.pre_generate) use pimcore_core by default, a dedicated transport lets you scale that work on its own
+            #pimcore_image_thumbnail_generate: "%pimcore.messenger.transport_dsn_prefix%pimcore_image_thumbnail_generate"
         routing:
             'Pimcore\Messenger\VideoConvertMessage': pimcore_core
             'Pimcore\Messenger\CleanupThumbnailsMessage': pimcore_core
@@ -67,6 +69,7 @@ framework:
             'Pimcore\Messenger\GeneratePagePreviewMessage': pimcore_core
             'Pimcore\Messenger\VersionDeleteMessage': pimcore_core
             'Pimcore\Messenger\OptimizeImageMessage': pimcore_image_optimize
+            'Pimcore\Messenger\GenerateImageThumbnailsMessage': pimcore_core
             'Pimcore\Messenger\MaintenanceTaskMessage': pimcore_maintenance
             'Pimcore\Messenger\ScheduledTaskMessage': pimcore_scheduled_tasks
             #'Pimcore\Messenger\ElementDependenciesMessage': pimcore_dependencies
@@ -283,6 +286,7 @@ pimcore:
                     manyToManyRelation: \Pimcore\Model\DataObject\ClassDefinition\Data\ManyToManyRelation
                     advancedManyToManyRelation: \Pimcore\Model\DataObject\ClassDefinition\Data\AdvancedManyToManyRelation
                     multiselect: \Pimcore\Model\DataObject\ClassDefinition\Data\Multiselect
+                    multiValue: \Pimcore\Model\DataObject\ClassDefinition\Data\MultiValue
                     reverseObjectRelation: \Pimcore\Model\DataObject\ClassDefinition\Data\ReverseObjectRelation
                     urlSlug: \Pimcore\Model\DataObject\ClassDefinition\Data\UrlSlug
                     numeric: \Pimcore\Model\DataObject\ClassDefinition\Data\Numeric
@@ -403,6 +407,7 @@ pimcore:
                     - pimcore_asset_version_preview
                     - pimcore_image_version_preview
                     - pimcore_dump
+                    - pimcore_website_config
                 hard_blocked_methods:
                     Pimcore\Model\User:
                         - getPassword
@@ -413,6 +418,7 @@ pimcore:
                         - getStream
                         - getLocalFile
                         - getTemporaryFile
+                        - getText
                         - delete
                         - save
                         - saveVersion
@@ -425,6 +431,15 @@ pimcore:
                         - delete
                         - save
                         - saveVersion
+                    # mail headers of an email document can carry data outside the viewer's
+                    # document workspace - keep them as unreachable as Asset content
+                    Pimcore\Model\Document\Email:
+                        - getSubject
+                        - getTo
+                        - getFrom
+                        - getReplyTo
+                        - getCc
+                        - getBcc
                 # Method families that cannot be enumerated by exact name: the dynamically
                 # generated `setXxx` setters and every other persistent mutator that writes
                 # without a later `save()` (e.g. saveIndex, deleteAutoSaveVersions, dumpClass,
@@ -445,14 +460,29 @@ pimcore:
                         # admin-UI (de)serialisation entry points: read-looking, but they take
                         # caller-supplied data and may persist (Consent writes Notes)
                         - '/editmode/i'
-                    # getDimensions($path, true) persists dimensions read from a caller-chosen path
+                    # layout elements reachable via the Dynamic Text 'layout' variable or the class
+                    # layout tree: their setters change the template, enrichLayoutDefinition() and
+                    # renderLayoutText() start a nested render
+                    Pimcore\Model\DataObject\ClassDefinition\Layout:
+                        - '/^(set|enrich|render|add|remove|clear|delete|save|dump|update|create|trigger|rename|generate|rewrite|enable|disable|batch|import|lock|restore|flush)/i'
+                    # getDimensions($path, true) persists dimensions read from a caller-chosen path;
+                    # getImageTransformInstance() hands back the global image adapter, which is not
+                    # itself a model and so is not covered by the other denylists once returned
                     Pimcore\Model\Asset\Image:
-                        - '/^getDimensions$/iD'
+                        - '/^(getDimensions|getImageTransformInstance)$/iD'
                     # persisted data values returned by generated getters that are not models;
                     # getAction() deletes the slug row when its field definition is gone
                     Pimcore\Model\DataObject\Data\UrlSlug:
                         - '/^(set|save|delete|create|handle)/i'
                         - '/^getAction$/iD'
+                    # SPL container methods that take a callable or a class name (placeholder and head
+                    # helpers proxy them); also denied by a built-in check that cannot be overridden
+                    ArrayObject:
+                        - '/^(uasort|uksort|setIteratorClass|exchangeArray)$/iD'
+                    ArrayIterator:
+                        - '/^(uasort|uksort|setIteratorClass|exchangeArray)$/iD'
+                    Pimcore\Twig\Extension\Templating\Placeholder\AbstractExtension:
+                        - '/^(uasort|uksort|setIteratorClass|exchangeArray)$/iD'
 
     gotenberg:
         base_url: 'http://gotenberg:3000'

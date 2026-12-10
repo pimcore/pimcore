@@ -19,8 +19,11 @@ use Pimcore\Model;
 use Pimcore\Model\DataObject;
 use Pimcore\Model\DataObject\ClassDefinition\Data;
 use Pimcore\Model\DataObject\Concrete;
+use Pimcore\Model\Element\StructuredValidationException;
+use Pimcore\Model\Element\ValidationMessageKey;
 use Pimcore\Normalizer\NormalizerInterface;
 use Symfony\Component\PasswordHasher\Hasher\CheckPasswordLengthTrait;
+use Symfony\Component\PasswordHasher\PasswordHasherInterface;
 
 class Password extends Data implements ResourcePersistenceAwareInterface, QueryResourcePersistenceAwareInterface, TypeDeclarationSupportInterface, EqualComparisonInterface, VarExporterInterface, NormalizerInterface
 {
@@ -59,7 +62,7 @@ class Password extends Data implements ResourcePersistenceAwareInterface, QueryR
             return $data;
         }
 
-        $hashed = $this->calculateHash($data);
+        $hashed = $this->hashIfNeeded($data);
 
         /** set the hashed password back to the object, to be sure that is not plain-text after the first save
          this is especially to avoid plaintext passwords in the search-index see: PIMCORE-1406 */
@@ -80,6 +83,25 @@ class Password extends Data implements ResourcePersistenceAwareInterface, QueryR
         }
 
         return $hashed;
+    }
+
+    /**
+     * Returns the hash of a plain value. A value that already is a password hash is returned unchanged,
+     * an empty value is returned as null.
+     *
+     * @internal
+     */
+    public function hashIfNeeded(?string $data): ?string
+    {
+        if ($data === null || $data === '') {
+            return null;
+        }
+
+        if (password_get_info($data)['algo'] !== null) {
+            return $data;
+        }
+
+        return $this->calculateHash($data);
     }
 
     /**
@@ -373,11 +395,21 @@ class Password extends Data implements ResourcePersistenceAwareInterface, QueryR
     public function checkValidity(mixed $data, bool $omitMandatoryCheck = false, array $params = []): void
     {
         if (is_string($data) && $this->isPasswordTooLong($data)) {
-            throw new Model\Element\ValidationException('Value in field [ ' . $this->getName() . ' ] is too long');
+            throw (new StructuredValidationException('Value in field [ ' . $this->getName() . ' ] is too long'))
+                ->setTranslation(
+                    ValidationMessageKey::MAX_LENGTH,
+                    [
+                        'max' => PasswordHasherInterface::MAX_PASSWORD_LENGTH,
+                    ],
+                );
         }
 
         if (!$omitMandatoryCheck && ($this->getMinimumLength() && is_string($data) && strlen($data) < $this->getMinimumLength())) {
-            throw new Model\Element\ValidationException('Value in field [ ' . $this->getName() . ' ] is not at least ' . $this->getMinimumLength() . ' characters');
+            throw (new StructuredValidationException(
+                'Value in field [ ' . $this->getName() . ' ] is not at least ' . $this->getMinimumLength()
+                    . ' characters'
+            ))
+                ->setTranslation(ValidationMessageKey::MIN_LENGTH, ['min' => $this->getMinimumLength()]);
         }
 
         parent::checkValidity($data, $omitMandatoryCheck, $params);

@@ -211,4 +211,55 @@ class LinkTest extends TestCase
 
         $this->assertSame('<a href="javascript:void(0)" >noop</a>', $link->getHtml());
     }
+
+    /**
+     * @dataProvider scriptExecutingUrlProvider
+     */
+    public function testGetHrefIsEmptyForScriptExecutingUrlUnderStrictPolicy(string $url): void
+    {
+        AttributeSanitizer::setInstance(AttributeSanitizer::strict());
+
+        $link = new Link();
+        $link->setLinktype('direct');
+        $link->setDirect($url);
+
+        $this->assertSame('', $link->getHref());
+        $this->assertSame($url, $link->getRawHref());
+    }
+
+    public function testGetLinkHasNoScriptSchemeUnderStrictPolicy(): void
+    {
+        AttributeSanitizer::setInstance(AttributeSanitizer::strict());
+
+        $link = new Link();
+        $link->setLinktype('direct');
+        $link->setDirect('javascript:alert(1)');
+        $this->setDocumentProperties($link, [
+            'navigation_parameters' => '?a=1',
+            'navigation_anchor' => '#x',
+        ]);
+
+        $this->assertStringNotContainsString('javascript:', $link->getLink());
+    }
+
+    public function testGetHrefKeepsRegularUrlsUnderStrictPolicy(): void
+    {
+        AttributeSanitizer::setInstance(AttributeSanitizer::strict());
+
+        foreach (['https://example.com/path?a=1', '/relative/path', 'data:image/png;base64,iVBORw0KGgo='] as $url) {
+            $link = new Link();
+            $link->setLinktype('direct');
+            $link->setDirect($url);
+            $this->assertSame($url, $link->getHref());
+        }
+    }
+
+    public function testGetHrefKeepsJavascriptUrlUnderPermissiveDefaultPolicy(): void
+    {
+        $link = new Link();
+        $link->setLinktype('direct');
+        $link->setDirect('javascript:void(0)');
+
+        $this->assertSame('javascript:void(0)', $link->getHref());
+    }
 }

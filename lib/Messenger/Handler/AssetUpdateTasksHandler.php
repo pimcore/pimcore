@@ -28,6 +28,8 @@ use function sprintf;
  */
 class AssetUpdateTasksHandler
 {
+    private const EMBEDDED_METADATA_SETTINGS = ['embeddedMetaData', 'embeddedMetaDataExtracted'];
+
     public function __construct(
         protected LoggerInterface $logger,
         protected LongRunningHelper $longRunningHelper,
@@ -45,36 +47,96 @@ class AssetUpdateTasksHandler
         }
         $this->logger->debug(sprintf('Processing asset with ID %s | Path: %s', $asset->getId(), $asset->getRealFullPath()));
 
+        // whether the marker was persisted matters below: clearing it here only reaches the
+        // database if something in this run saves the asset
+        $hadProcessingFailure = (bool) $asset->getCustomSetting(Asset::CUSTOM_SETTING_PROCESSING_FAILED);
         $asset->removeCustomSetting(Asset::CUSTOM_SETTING_PROCESSING_FAILED);
 
-        if ($asset instanceof Asset\Image) {
-            $this->processImage($asset);
-        } elseif ($asset instanceof Asset\Document) {
-            $this->processDocument($asset);
-        } elseif ($asset instanceof Asset\Video) {
-            $this->processVideo($asset);
+        try {
+            if ($asset instanceof Asset\Image) {
+                $this->processImage($asset);
+            } elseif ($asset instanceof Asset\Document) {
+                $this->processDocument($asset, $hadProcessingFailure);
+            } elseif ($asset instanceof Asset\Video) {
+                $this->processVideo($asset);
+            }
+        } finally {
+            // release the queue lock and clean up temporary files even if processing failed
+            $this->longRunningHelper->deleteTemporaryFiles();
+            $this->lockFactory->createLock($asset->getUpdateQueueLockId())->release();
         }
-
-        $this->longRunningHelper->deleteTemporaryFiles();
-        $this->lockFactory->createLock($asset->getUpdateQueueLockId())->release();
     }
 
-    private function saveAsset(Asset $asset, array $saveParams = []): void
+    /**
+     * The asset may have changed or been deleted while it was processed: only the computed settings go onto its
+     * current state.
+     *
+     * @param string[] $computedSettings
+     */
+    private function saveComputedSettings(Asset $processed, array $computedSettings): ?Asset
     {
+        $current = $this->loadCurrentState($processed->getId());
+        if (!$current) {
+            $this->logger->debug(sprintf('Asset with ID %s was deleted during processing', $processed->getId()));
+
+            return null;
+        }
+
+        // file not readable (e.g. moved before it was read): the values describe an empty placeholder
+        if ($processed->isStreamPlaceholder()) {
+            $this->logger->debug(sprintf('Asset with ID %s: file not readable during processing', $processed->getId()));
+
+            return null;
+        }
+
+        foreach ([Asset::CUSTOM_SETTING_PROCESSING_FAILED, ...$computedSettings] as $key) {
+            $value = $processed->getCustomSetting($key);
+            if ($value === null) {
+                $current->removeCustomSetting($key);
+            } else {
+                $current->setCustomSetting($key, $value);
+            }
+        }
+
+        $this->saveAsset($current);
+
+        return $current;
+    }
+
+    protected function loadCurrentState(int $id): ?Asset
+    {
+        return Asset::getById($id, ['force' => true]);
+    }
+
+    private function saveAsset(Asset $asset): void
+    {
+        // Version::disable() flips a process-wide flag, so the state it had before must be
+        // restored - even if save() throws - otherwise versioning stays disabled for every
+        // subsequent asset handled by this (long-running) worker.
+        $versioningWasEnabled = Version::isEnabled();
         Version::disable();
-        $asset->markFieldDirty('modificationDate'); // prevent modificationDate from being changed
-        $asset->save($saveParams);
-        Version::enable();
+
+        try {
+            $asset->markFieldDirty('modificationDate'); // prevent modificationDate from being changed
+            $asset->save();
+        } finally {
+            if ($versioningWasEnabled) {
+                Version::enable();
+            }
+        }
     }
 
-    private function processDocument(Asset\Document $asset): void
+    private function processDocument(Asset\Document $asset, bool $hadProcessingFailure = false): void
     {
-        $save = false;
-        $saveParams = [];
-        if ($asset->getMimeType() === 'application/pdf' && $asset->checkIfPdfContainsJS()) {
-            $save = true;
-            $saveParams['versionNote'] = 'PDF scan result';
-        }
+        // checkIfPdfContainsJS() records the scan status on the asset, so a save is
+        // required to persist it. The $save flag defers that save until after the
+        // (optional) page-count processing and thumbnail generation, so at most one
+        // save happens - and none at all when nothing changed.
+        $save = $asset->getMimeType() === 'application/pdf' && $asset->checkIfPdfContainsJS();
+
+        // Clearing a persisted processing-failure marker is itself a change worth saving.
+        // Ordered after the scan on purpose: || short-circuits, and the scan has to run.
+        $save = $hadProcessingFailure || $save;
 
         if ($asset->isPageCountProcessingEnabled()) {
             $pageCount = $asset->getCustomSetting('document_page_count');
@@ -88,12 +150,21 @@ class AssetUpdateTasksHandler
             }
         }
 
-        if ($asset->isThumbnailsEnabled() && !$asset->getCustomSetting(Asset::CUSTOM_SETTING_PROCESSING_FAILED)) {
-            $asset->getImageThumbnail(Asset\Image\Thumbnail\Config::getPreviewConfig())->generate(false);
+        if ($save) {
+            $asset = $this->saveComputedSettings(
+                $asset,
+                [Asset\Document::CUSTOM_SETTING_PDF_SCAN_STATUS, 'document_page_count']
+            );
+        } else {
+            $asset = $this->loadCurrentState($asset->getId());
         }
 
-        if ($save) {
-            $this->saveAsset($asset, $saveParams);
+        if (!$asset instanceof Asset\Document) {
+            return;
+        }
+
+        if ($asset->isThumbnailsEnabled() && !$asset->getCustomSetting(Asset::CUSTOM_SETTING_PROCESSING_FAILED)) {
+            $asset->getImageThumbnail(Asset\Image\Thumbnail\Config::getPreviewConfig())->generate(false);
         }
     }
 
@@ -117,7 +188,16 @@ class AssetUpdateTasksHandler
         }
 
         $asset->handleEmbeddedMetaData();
-        $this->saveAsset($asset);
+        $asset = $this->saveComputedSettings($asset, [
+            'duration',
+            'videoWidth',
+            'videoHeight',
+            'SphericalMetaData',
+            ...self::EMBEDDED_METADATA_SETTINGS,
+        ]);
+        if (!$asset instanceof Asset\Video) {
+            return;
+        }
 
         if ($asset->getCustomSetting('videoWidth') && $asset->getCustomSetting('videoHeight')) {
             $asset->getImageThumbnail(Asset\Image\Thumbnail\Config::getPreviewConfig())->generate(false);
@@ -151,7 +231,9 @@ class AssetUpdateTasksHandler
         $imageDimensionsCalculated = false;
 
         try {
-            $dimensions = $image->getDimensions(null, true);
+            // getDimensions(force: true) would persist all custom settings of this stale instance
+            $path = $image->getLocalFile();
+            $dimensions = $path ? $image->getDimensionsFromFile($path) : null;
             if ($dimensions && $dimensions['width']) {
                 $image->setCustomSetting('imageWidth', $dimensions['width']);
                 $image->setCustomSetting('imageHeight', $dimensions['height']);
@@ -166,7 +248,15 @@ class AssetUpdateTasksHandler
         // calculate the dimensions on every request an also will create a version, ...
         $image->setCustomSetting('imageDimensionsCalculated', $imageDimensionsCalculated);
         $image->handleEmbeddedMetaData();
-        $this->saveAsset($image);
+        $image = $this->saveComputedSettings($image, [
+            'imageWidth',
+            'imageHeight',
+            'imageDimensionsCalculated',
+            ...self::EMBEDDED_METADATA_SETTINGS,
+        ]);
+        if (!$image instanceof Asset\Image) {
+            return;
+        }
 
         // generating the thumbnails must be after saving the image, because otherwise the generated
         // thumbnail would be invalidated on the next call, because it's older than the modification date of the asset

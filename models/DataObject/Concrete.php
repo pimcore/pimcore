@@ -34,7 +34,9 @@ use Pimcore\Model\DataObject\ClassDefinition\Helper\UnloadedRelation;
 use Pimcore\Model\DataObject\ClassDefinition\Helper\WysiwygPersistingScope;
 use Pimcore\Model\DataObject\Exception\InheritanceParentNotFoundException;
 use Pimcore\Model\Element\ElementDescriptor;
+use Pimcore\Model\Element\StructuredValidationException;
 use Pimcore\SystemSettingsConfig;
+use SplObjectStorage;
 
 /**
  * @method Model\DataObject\Concrete\Dao getDao()
@@ -97,6 +99,17 @@ class Concrete extends DataObject implements LazyLoadedFieldsInterface
     protected bool $allLazyKeysMarkedAsLoaded = false;
 
     /**
+     * Values of calculated fields as of the time this instance was serialized into a version
+     * snapshot, keyed by DataObject\Service::getCalculatedValueSnapshotKey(). Only populated
+     * on instances restored from a version, never on live objects.
+     *
+     * @internal
+     *
+     * @var array<string, scalar|array|null>|null
+     */
+    protected ?array $__calculatedValueSnapshot = null;
+
+    /**
      * returns the class ID of the current object class
      *
      */
@@ -119,6 +132,8 @@ class Concrete extends DataObject implements LazyLoadedFieldsInterface
         $fieldDefinitions = $this->getClass()->getFieldDefinitions();
 
         $validationExceptions = [];
+        /** @var SplObjectStorage<Model\Element\ValidationException, ClassDefinition\Data> $failedFields */
+        $failedFields = new SplObjectStorage();
 
         foreach ($fieldDefinitions as $fd) {
             try {
@@ -190,8 +205,10 @@ class Concrete extends DataObject implements LazyLoadedFieldsInterface
                                 if (!$e instanceof Model\Element\ValidationException) {
                                     throw $e;
                                 }
-                                $exceptionClass = get_class($e);
-                                $newException = new $exceptionClass($e->getMessage() . ' fieldname=' . $fd->getName(), $e->getCode(), $e->getPrevious());
+                                $newException = StructuredValidationException::copyWithMessage(
+                                    $e,
+                                    $e->getMessage() . ' fieldname=' . $fd->getName()
+                                );
                                 $newException->setSubItems($e->getSubItems());
 
                                 throw $newException;
@@ -202,6 +219,7 @@ class Concrete extends DataObject implements LazyLoadedFieldsInterface
                     }
                 }
             } catch (Model\Element\ValidationException $ve) {
+                $failedFields[$ve] = $fd;
                 $validationExceptions[] = $ve;
             }
         }
@@ -224,7 +242,7 @@ class Concrete extends DataObject implements LazyLoadedFieldsInterface
             }
             $message .= implode($preUpdateEvent->getArgument('separator'), $errors);
 
-            throw new Model\Element\ValidationException($message);
+            throw $this->createAggregatedValidationException($message, $validationExceptions, $failedFields);
         }
 
         $isDirtyDetectionDisabled = self::isDirtyDetectionDisabled();
@@ -250,6 +268,33 @@ class Concrete extends DataObject implements LazyLoadedFieldsInterface
         } finally {
             self::setDisableDirtyDetection($isDirtyDetectionDisabled);
         }
+    }
+
+    /**
+     * Builds the exception thrown by update() from the (possibly listener-modified) list of validation exceptions.
+     * Each one becomes a violation, named after the field it was caught for. An exception a listener added or
+     * replaced was not caught for a field, so its violation has none.
+     *
+     * @param Model\Element\ValidationException[] $validationExceptions
+     * @param SplObjectStorage<Model\Element\ValidationException, ClassDefinition\Data> $failedFields
+     */
+    private function createAggregatedValidationException(
+        string $message,
+        array $validationExceptions,
+        SplObjectStorage $failedFields
+    ): StructuredValidationException {
+        $aggregatedException = new StructuredValidationException($message);
+
+        foreach ($validationExceptions as $validationException) {
+            $violation = StructuredValidationException::from($validationException);
+            if ($failedFields->contains($validationException)) {
+                $fieldDefinition = $failedFields[$validationException];
+                $violation->setField($fieldDefinition->getName(), $fieldDefinition->getTitle());
+            }
+            $aggregatedException->addViolations($violation);
+        }
+
+        return $aggregatedException;
     }
 
     /**
@@ -391,9 +436,13 @@ class Concrete extends DataObject implements LazyLoadedFieldsInterface
 
     protected function doDelete(): void
     {
-        // Dispatch Symfony Message Bus to delete versions
+        // Dispatch Symfony Message Bus to delete versions, bounded to the currently existing ones
         Pimcore::getContainer()->get('messenger.bus.pimcore-core')->dispatch(
-            new VersionDeleteMessage(Model\Element\Service::getElementType($this), $this->getId())
+            new VersionDeleteMessage(
+                Model\Element\Service::getElementType($this),
+                $this->getId(),
+                Model\Version::getHighestIdForElement(Model\Element\Service::getElementType($this), $this->getId(), true) ?? 0
+            )
         );
 
         $this->getDao()->deleteAllTasks();
@@ -484,6 +533,30 @@ class Concrete extends DataObject implements LazyLoadedFieldsInterface
     public function setVersions(array $versions): static
     {
         $this->versions = $versions;
+
+        return $this;
+    }
+
+    /**
+     * @internal
+     *
+     * @return array<string, scalar|array|null>|null
+     */
+    public function __getCalculatedValueSnapshot(): ?array
+    {
+        return $this->__calculatedValueSnapshot;
+    }
+
+    /**
+     * @internal
+     *
+     * @param array<string, scalar|array|null>|null $calculatedValueSnapshot
+     *
+     * @return $this
+     */
+    public function __setCalculatedValueSnapshot(?array $calculatedValueSnapshot): static
+    {
+        $this->__calculatedValueSnapshot = $calculatedValueSnapshot;
 
         return $this;
     }
@@ -835,6 +908,10 @@ class Concrete extends DataObject implements LazyLoadedFieldsInterface
      */
     public function save(array $parameters = []): static
     {
+        // an object restored from a version becomes a live object again when it is saved, so calculated fields
+        // have to be computed freshly from now on - before the pre-save events, so listeners already see that
+        $this->__calculatedValueSnapshot = null;
+
         $isDirtyDetectionDisabled = DataObject::isDirtyDetectionDisabled();
 
         // if the class is newer then better disable the dirty detection. This should fix issues with the query table if
