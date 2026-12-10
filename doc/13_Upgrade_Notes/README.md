@@ -1,5 +1,16 @@
 # Upgrade Notes
 
+## Pimcore 2027.1.0
+
+### [Custom Reports]
+- [Security] The built-in `sql` Custom Report adapter is now **disabled by default**: `pimcore_custom_reports.enabled_adapters.sql` defaults to `false` (it was `true`). With it enabled, any user holding the `reports_config` permission can define a report with an arbitrary `SELECT` statement and read any table of the application database through it, including tables that were never meant to be exposed to report editors. Existing reports of the type `sql` can no longer be loaded or run after the upgrade, as long as the adapter stays disabled. If your project needs them, enable the adapter again explicitly and make sure that only trusted users hold the `reports_config` permission:
+    ```yaml
+    pimcore_custom_reports:
+        enabled_adapters:
+            sql: true
+    ```
+    Adapters other than `sql` are not affected: an adapter that is not listed in `enabled_adapters` is still enabled. See [Custom Reports](../06_Reporting/01_Custom_Reports.md#enablingdisabling-adapters).
+
 ## Pimcore 2026.4.0
 
 ### [Assets]
