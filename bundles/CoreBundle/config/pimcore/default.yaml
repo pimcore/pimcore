@@ -44,6 +44,8 @@ framework:
             pimcore_core: "%pimcore.messenger.transport_dsn_prefix%pimcore_core"
             pimcore_maintenance: "%pimcore.messenger.transport_dsn_prefix%pimcore_maintenance"
             pimcore_scheduled_tasks: "%pimcore.messenger.transport_dsn_prefix%pimcore_scheduled_tasks"
+            #Deprecated: no message is routed to pimcore_image_optimize anymore, image optimization runs on pimcore_asset_update.
+            #It stays declared so that messages queued before the upgrade are still consumed and existing worker commands keep working.
             pimcore_image_optimize: "%pimcore.messenger.transport_dsn_prefix%pimcore_image_optimize"
             pimcore_asset_update: "%pimcore.messenger.transport_dsn_prefix%pimcore_asset_update"
             pimcore_cdn_purge:
@@ -68,7 +70,7 @@ framework:
             'Pimcore\Messenger\AssetPreviewImageMessage': pimcore_core
             'Pimcore\Messenger\GeneratePagePreviewMessage': pimcore_core
             'Pimcore\Messenger\VersionDeleteMessage': pimcore_core
-            'Pimcore\Messenger\OptimizeImageMessage': pimcore_image_optimize
+            'Pimcore\Messenger\OptimizeImageMessage': pimcore_asset_update
             'Pimcore\Messenger\GenerateImageThumbnailsMessage': pimcore_core
             'Pimcore\Messenger\MaintenanceTaskMessage': pimcore_maintenance
             'Pimcore\Messenger\ScheduledTaskMessage': pimcore_scheduled_tasks
