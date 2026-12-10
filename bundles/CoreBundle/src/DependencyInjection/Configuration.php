@@ -186,6 +186,11 @@ final class Configuration implements ConfigurationInterface
                         ->info('Integer value in seconds.')
                         ->defaultValue(1800)
                     ->end()
+                    ->integerNode('cleanup_tmp_directories_older_than')
+                        ->info('Integer value in seconds. Empty directories under the system temp directory are removed once untouched for this long; files are governed by cleanup_tmp_files_atime_older_than.')
+                        ->min(0)
+                        ->defaultValue(604800) // 7 days
+                    ->end()
         ;
     }
 
@@ -449,6 +454,15 @@ final class Configuration implements ConfigurationInterface
                             ->end()
                         ->end()
                     ->end()
+                    ->arrayNode('webdav')
+                        ->addDefaultsIfNotSet()
+                        ->children()
+                            ->booleanNode('browser_plugin')
+                                ->info('Registers the Sabre HTML browser plugin on /asset/webdav, which renders a directory listing (and a POST-based file/folder creation form) when the endpoint is opened in a regular web browser. Disabled by default: the form posts carry no CSRF protection under the HTTP Basic authentication of the endpoint. Enable it only if you rely on browsing assets that way.')
+                                ->defaultFalse()
+                            ->end()
+                        ->end()
+                    ->end()
                     ->arrayNode('frontend_prefixes')
                         ->addDefaultsIfNotSet()
                         ->children()
@@ -546,6 +560,22 @@ final class Configuration implements ConfigurationInterface
                                     ->integerNode('max_srcset_dpi_factor')
                                         ->info('Maximum generated srcset DPI factor for web images.')
                                         ->defaultValue(2)
+                                    ->end()
+                                    ->arrayNode('pre_generate')
+                                        ->addDefaultsIfNotSet()
+                                        ->info('Generates the listed named thumbnail configurations asynchronously (Symfony Messenger) whenever the binary of an image is uploaded or replaced, so that they exist before the first request. Disabled as long as the list is empty.')
+                                        ->children()
+                                            ->arrayNode('definitions')
+                                                ->info('Names of the thumbnail configurations to generate. Every listed configuration is generated for every uploaded or replaced image, so list only those most images are actually requested with.')
+                                                ->stringPrototype()->cannotBeEmpty()->end()
+                                                ->defaultValue([])
+                                            ->end()
+                                            ->integerNode('max_variants_per_config')
+                                                ->info('Upper limit of the files generated per image and configuration (media queries x DPI factors x formats). Variants beyond it are generated on request as usual.')
+                                                ->min(1)
+                                                ->defaultValue(25)
+                                            ->end()
+                                        ->end()
                                     ->end()
                                     ->arrayNode('image_optimizers')
                                         ->addDefaultsIfNotSet()
@@ -829,6 +859,20 @@ final class Configuration implements ConfigurationInterface
                             .'setting. Defaults to false to preserve existing behavior; the permissive default is deprecated '
                             .'since 2026.3 and will be removed in 2027.1. See Pimcore\\Model\\DataObject\\Data\\Link\\SanitizerPolicy.'
                         ))
+                        ->arrayNode('hydration_lock')
+                            ->addDefaultsIfNotSet()
+                            ->children()
+                                ->arrayNode('disabled_for')
+                                    ->info('Data object classes (FQCN, subclasses included) loaded without the FOR UPDATE row '
+                                        .'lock. Their saves are checked against the change token of the object and throw a '
+                                        .'Pimcore\\Model\\Exception\\StaleDataException on outdated data. Use '
+                                        .'Pimcore\\Model\\DataObject\\Concrete for all classes. See '
+                                        .'Pimcore\\Model\\DataObject\\HydrationLock.')
+                                    ->scalarPrototype()->cannotBeEmpty()->end()
+                                    ->defaultValue([])
+                                ->end()
+                            ->end()
+                        ->end()
                         ->arrayNode('block')
                             ->addDefaultsIfNotSet()
                             ->children()
@@ -865,6 +909,16 @@ final class Configuration implements ConfigurationInterface
                                 ->scalarNode('steps')->defaultNull()->end()
                                 ->booleanNode('disable_events')->defaultFalse()->end()
                                 ->booleanNode('disable_stack_trace')
+                                    ->beforeNormalization()
+                                    ->ifString()
+                                        ->then(function ($v) {
+                                            return (bool)$v;
+                                        })
+                                    ->end()
+                                    ->defaultFalse()
+                                ->end()
+                                ->booleanNode('calculated_value_snapshot')
+                                    ->info('Compute the values of calculated fields (object level and localized fields) when a version of a data object is created and store them in the version. Version previews/comparisons and objects restored from a version then return the value as of the snapshot instead of recomputing it. Calculators are then invoked on every version creation except auto-saves (manual drafts included), which costs time and database queries proportional to the number of calculated fields.')
                                     ->beforeNormalization()
                                     ->ifString()
                                         ->then(function ($v) {
@@ -1741,7 +1795,7 @@ final class Configuration implements ConfigurationInterface
                                         'type' => 'expression',
                                         'arguments' => [
                                             '\Pimcore\Model\DataObject\Product',
-                                            'subject.getProductType() == "article" and is_fully_authenticated() and "ROLE_PIMCORE_ADMIN" in roles',
+                                            'subject.getProductType() == "article"',
                                         ],
                                     ])
                                 ->end()
@@ -1807,7 +1861,7 @@ final class Configuration implements ConfigurationInterface
                                                 'label' => 'close product',
                                                 'permissions' => [
                                                     [
-                                                        'condition' => "is_fully_authenticated() and 'ROLE_PIMCORE_ADMIN' in roles",
+                                                        'condition' => "is_fully_authenticated() and 'ROLE_PIMCORE_ADMIN' in role_names",
                                                         'modify' => false,
                                                     ],
                                                     [

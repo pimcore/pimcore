@@ -128,6 +128,7 @@ class PimcoreCoreBundleEmbedSanitizerTest extends TestCase
             'pimcore.objects.link_sanitizer.strict' => false,
             'pimcore.objects.link_sanitizer.blocked_url_schemes' => ['javascript:', 'vbscript:'],
             'pimcore.objects.link_sanitizer.block_unsafe_data_urls' => true,
+            'pimcore.objects.hydration_lock.disabled_for' => [],
         ])));
         $bundle->boot();
 

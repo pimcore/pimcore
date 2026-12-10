@@ -246,14 +246,44 @@ abstract class AbstractElement extends Model\AbstractModel implements ElementInt
             $this->properties = $properties;
         }
 
-        $properties = $this->properties;
-        if (!static::getGetInheritedProperties()) {
-            $properties = array_filter($properties, static function (Model\Property $property) {
-                return !$property->isInherited();
-            });
+        return $this->filterInheritedProperties($this->properties);
+    }
+
+    /**
+     * Drops the inherited properties when the inheritance of properties is switched off
+     * (see Service::useInheritedProperties()). Only the returned list is filtered, never the stored one.
+     *
+     * @param array<string, Model\Property> $properties
+     *
+     * @return array<string, Model\Property>
+     */
+    protected function filterInheritedProperties(array $properties): array
+    {
+        if (static::getGetInheritedProperties()) {
+            return $properties;
         }
 
-        return $properties;
+        return array_filter($properties, static function (Model\Property $property) {
+            return !$property->isInherited();
+        });
+    }
+
+    /**
+     * The properties including the inherited ones, independent of the inheritance setting. Used wherever the list is
+     * changed and written back, so that switching the inheritance off cannot drop inherited properties for good.
+     *
+     * @return array<string, Model\Property>
+     */
+    private function getPropertiesIncludingInherited(): array
+    {
+        $backup = static::getGetInheritedProperties();
+        static::setGetInheritedProperties(true);
+
+        try {
+            return $this->getProperties();
+        } finally {
+            static::setGetInheritedProperties($backup);
+        }
     }
 
     public function setProperties(?array $properties): static
@@ -271,7 +301,7 @@ abstract class AbstractElement extends Model\AbstractModel implements ElementInt
         bool $inherited = false,
         bool $inheritable = false
     ): static {
-        $properties = $this->getProperties();
+        $properties = $this->getPropertiesIncludingInherited();
 
         $id = $this->getId();
         $property = new Model\Property();
@@ -367,7 +397,7 @@ abstract class AbstractElement extends Model\AbstractModel implements ElementInt
 
     public function removeProperty(string $name): void
     {
-        $properties = $this->getProperties();
+        $properties = $this->getPropertiesIncludingInherited();
         unset($properties[$name]);
         $this->setProperties($properties);
     }
@@ -849,7 +879,7 @@ abstract class AbstractElement extends Model\AbstractModel implements ElementInt
      * Runs $retryableFunc in a database transaction and runs it again when it fails with a RetryableException
      * (e.g. a deadlock).
      *
-     * @deprecated since Pimcore 2026.3.8, will be removed in 2027.1: use retryableTransaction(). When the database server
+     * @deprecated since Pimcore 2026.4, will be removed in 2027.1: use retryableTransaction(). When the database server
      *      rolls back the transaction of the caller by itself (deadlock victim, MariaDB >= 11.6.2 snapshot conflict,
      *      error 1020), this method retries the operation outside of any transaction: its writes cannot be rolled back
      *      and the earlier writes of the caller are lost.
@@ -864,7 +894,7 @@ abstract class AbstractElement extends Model\AbstractModel implements ElementInt
     ): void {
         trigger_deprecation(
             'pimcore/pimcore',
-            '2026.3.8',
+            '2026.4',
             'AbstractElement::retryableFunction() is deprecated and will be removed in Pimcore 2027.1, use '
             . 'retryableTransaction(): it does not retry the operation outside of any transaction when the database '
             . 'server has rolled back the transaction of the caller.'

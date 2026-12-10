@@ -47,18 +47,24 @@ class AssetUpdateTasksHandler
         }
         $this->logger->debug(sprintf('Processing asset with ID %s | Path: %s', $asset->getId(), $asset->getRealFullPath()));
 
+        // whether the marker was persisted matters below: clearing it here only reaches the
+        // database if something in this run saves the asset
+        $hadProcessingFailure = (bool) $asset->getCustomSetting(Asset::CUSTOM_SETTING_PROCESSING_FAILED);
         $asset->removeCustomSetting(Asset::CUSTOM_SETTING_PROCESSING_FAILED);
 
-        if ($asset instanceof Asset\Image) {
-            $this->processImage($asset);
-        } elseif ($asset instanceof Asset\Document) {
-            $this->processDocument($asset);
-        } elseif ($asset instanceof Asset\Video) {
-            $this->processVideo($asset);
+        try {
+            if ($asset instanceof Asset\Image) {
+                $this->processImage($asset);
+            } elseif ($asset instanceof Asset\Document) {
+                $this->processDocument($asset, $hadProcessingFailure);
+            } elseif ($asset instanceof Asset\Video) {
+                $this->processVideo($asset);
+            }
+        } finally {
+            // release the queue lock and clean up temporary files even if processing failed
+            $this->longRunningHelper->deleteTemporaryFiles();
+            $this->lockFactory->createLock($asset->getUpdateQueueLockId())->release();
         }
-
-        $this->longRunningHelper->deleteTemporaryFiles();
-        $this->lockFactory->createLock($asset->getUpdateQueueLockId())->release();
     }
 
     /**
@@ -67,9 +73,9 @@ class AssetUpdateTasksHandler
      *
      * @param string[] $computedSettings
      */
-    private function saveComputedSettings(Asset $processed, array $computedSettings, array $saveParams = []): ?Asset
+    private function saveComputedSettings(Asset $processed, array $computedSettings): ?Asset
     {
-        $current = Asset::getById($processed->getId(), ['force' => true]);
+        $current = $this->loadCurrentState($processed->getId());
         if (!$current) {
             $this->logger->debug(sprintf('Asset with ID %s was deleted during processing', $processed->getId()));
 
@@ -92,27 +98,45 @@ class AssetUpdateTasksHandler
             }
         }
 
-        $this->saveAsset($current, $saveParams);
+        $this->saveAsset($current);
 
         return $current;
     }
 
-    private function saveAsset(Asset $asset, array $saveParams = []): void
+    protected function loadCurrentState(int $id): ?Asset
     {
-        Version::disable();
-        $asset->markFieldDirty('modificationDate'); // prevent modificationDate from being changed
-        $asset->save($saveParams);
-        Version::enable();
+        return Asset::getById($id, ['force' => true]);
     }
 
-    private function processDocument(Asset\Document $asset): void
+    private function saveAsset(Asset $asset): void
     {
-        $save = false;
-        $saveParams = [];
-        if ($asset->getMimeType() === 'application/pdf' && $asset->checkIfPdfContainsJS()) {
-            $save = true;
-            $saveParams['versionNote'] = 'PDF scan result';
+        // Version::disable() flips a process-wide flag, so the state it had before must be
+        // restored - even if save() throws - otherwise versioning stays disabled for every
+        // subsequent asset handled by this (long-running) worker.
+        $versioningWasEnabled = Version::isEnabled();
+        Version::disable();
+
+        try {
+            $asset->markFieldDirty('modificationDate'); // prevent modificationDate from being changed
+            $asset->save();
+        } finally {
+            if ($versioningWasEnabled) {
+                Version::enable();
+            }
         }
+    }
+
+    private function processDocument(Asset\Document $asset, bool $hadProcessingFailure = false): void
+    {
+        // checkIfPdfContainsJS() records the scan status on the asset, so a save is
+        // required to persist it. The $save flag defers that save until after the
+        // (optional) page-count processing and thumbnail generation, so at most one
+        // save happens - and none at all when nothing changed.
+        $save = $asset->getMimeType() === 'application/pdf' && $asset->checkIfPdfContainsJS();
+
+        // Clearing a persisted processing-failure marker is itself a change worth saving.
+        // Ordered after the scan on purpose: || short-circuits, and the scan has to run.
+        $save = $hadProcessingFailure || $save;
 
         if ($asset->isPageCountProcessingEnabled()) {
             $pageCount = $asset->getCustomSetting('document_page_count');
@@ -129,11 +153,10 @@ class AssetUpdateTasksHandler
         if ($save) {
             $asset = $this->saveComputedSettings(
                 $asset,
-                [Asset\Document::CUSTOM_SETTING_PDF_SCAN_STATUS, 'document_page_count'],
-                $saveParams
+                [Asset\Document::CUSTOM_SETTING_PDF_SCAN_STATUS, 'document_page_count']
             );
         } else {
-            $asset = Asset::getById($asset->getId(), ['force' => true]);
+            $asset = $this->loadCurrentState($asset->getId());
         }
 
         if (!$asset instanceof Asset\Document) {

@@ -34,6 +34,7 @@ use Pimcore\Bundle\CoreBundle\DependencyInjection\Compiler\TranslationSanitizerP
 use Pimcore\Bundle\CoreBundle\DependencyInjection\Compiler\WorkflowPass;
 use Pimcore\Bundle\CoreBundle\DependencyInjection\PimcoreCoreExtension;
 use Pimcore\Model\DataObject\Data\Link\SanitizerPolicy;
+use Pimcore\Model\DataObject\HydrationLock;
 use Pimcore\Model\Document\Editable\Embed\UrlSanitizer;
 use Pimcore\Model\Document\Editable\Link\AttributeSanitizer;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
@@ -77,7 +78,15 @@ class PimcoreCoreBundle extends Bundle
     {
         $this->bootDocumentLinkSanitizer();
         $this->bootDataObjectLinkSanitizer();
+        $this->bootHydrationLock();
         $this->bootDocumentEmbedSanitizer();
+    }
+
+    private function bootHydrationLock(): void
+    {
+        foreach ($this->container->getParameter('pimcore.objects.hydration_lock.disabled_for') as $className) {
+            HydrationLock::disable($className);
+        }
     }
 
     private function bootDocumentLinkSanitizer(): void

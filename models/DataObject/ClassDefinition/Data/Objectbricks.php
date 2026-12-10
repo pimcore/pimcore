@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace Pimcore\Model\DataObject\ClassDefinition\Data;
 
 use Exception;
+use Pimcore;
 use Pimcore\Logger;
 use Pimcore\Model;
 use Pimcore\Model\DataObject;
@@ -24,6 +25,9 @@ use Pimcore\Model\DataObject\Concrete;
 use Pimcore\Model\DataObject\Fieldcollection\Data\AbstractData;
 use Pimcore\Model\DataObject\Localizedfield;
 use Pimcore\Model\DataObject\Objectbrick;
+use Pimcore\Model\Element\StructuredValidationException;
+use Pimcore\Model\Element\ValidationMessageKey;
+use Pimcore\Model\Element\ValidationPathSegment;
 use Pimcore\Normalizer\NormalizerInterface;
 use Pimcore\Tool;
 use stdClass;
@@ -263,8 +267,9 @@ class Objectbricks extends Data implements CustomResourcePersistingInterface, Ty
                 $getter = 'get' . ucfirst($collectionRaw['type']);
                 $brick = $container->$getter();
                 if (empty($brick)) {
+                    $modelFactory = Pimcore::getContainer()->get('pimcore.model.factory');
                     $brickClass = '\\Pimcore\\Model\\DataObject\\Objectbrick\\Data\\' . ucfirst($collectionRaw['type']);
-                    $brick = new $brickClass($object);
+                    $brick = $modelFactory->build($brickClass, [$object]);
                 }
 
                 $brick->setFieldname($this->getName());
@@ -520,6 +525,7 @@ class Objectbricks extends Data implements CustomResourcePersistingInterface, Ty
     {
         if ($data instanceof DataObject\Objectbrick) {
             $validationExceptions = [];
+            $violations = [];
 
             $itemCount = 0;
             $allowedTypes = $this->getAllowedTypes();
@@ -540,7 +546,9 @@ class Objectbricks extends Data implements CustomResourcePersistingInterface, Ty
 
                     //max limit check should be performed irrespective of omitMandatory check
                     if (!empty($this->maxItems) && $itemCount > $this->maxItems) {
-                        throw new Model\Element\ValidationException('Maximum limit reached for items in brick: ' . $this->getName());
+                        throw (new StructuredValidationException(
+                            'Maximum limit reached for items in brick: ' . $this->getName()
+                        ))->setTranslation(ValidationMessageKey::MAX_ITEMS, ['max' => $this->maxItems]);
                     }
 
                     //needed when new brick is added but not saved yet - then validity check fails.
@@ -592,11 +600,11 @@ class Objectbricks extends Data implements CustomResourcePersistingInterface, Ty
                                         if (!$e instanceof Model\Element\ValidationException) {
                                             throw $e;
                                         }
-                                        $e->addContext($this->getName());
+                                        $violations[] = $this->addBrickContext($e, $fd, $collectionDef);
                                         $validationExceptions[] = $e;
                                     }
                                 } else {
-                                    $ve->addContext($this->getName());
+                                    $violations[] = $this->addBrickContext($ve, $fd, $collectionDef);
                                     $validationExceptions[] = $ve;
                                 }
                             }
@@ -607,15 +615,36 @@ class Objectbricks extends Data implements CustomResourcePersistingInterface, Ty
 
             if ($validationExceptions) {
                 $errors = [];
+                // the original exceptions, so a custom getAggregatedMessage() keeps its text
                 /** @var Model\Element\ValidationException $e */
                 foreach ($validationExceptions as $e) {
                     $errors[] = $e->getAggregatedMessage();
                 }
                 $message = implode(' / ', $errors);
 
-                throw new Model\Element\ValidationException('invalid brick ' . $this->getName().': '.$message);
+                throw (new StructuredValidationException('invalid brick ' . $this->getName().': '.$message))
+                    ->addViolations(...$violations);
             }
         }
+    }
+
+    private function addBrickContext(
+        Model\Element\ValidationException $exception,
+        Data $fieldDefinition,
+        DataObject\Objectbrick\Definition $brickDefinition
+    ): StructuredValidationException {
+        $exception->addContext($this->getName());
+        $title = $this->getTitle();
+        $brickTitle = $brickDefinition->getTitle();
+
+        return StructuredValidationException::from($exception)
+            ->setField($fieldDefinition->getName(), $fieldDefinition->getTitle())
+            ->addPathSegment(new ValidationPathSegment(
+                field: $this->getName(),
+                title: $title !== '' ? $title : null,
+                type: $brickDefinition->getKey(),
+                typeTitle: $brickTitle !== null && $brickTitle !== '' ? $brickTitle : null
+            ));
     }
 
     /**
@@ -735,8 +764,9 @@ class Objectbricks extends Data implements CustomResourcePersistingInterface, Ty
             $brick = $brickdata->$getter();
             if (!$brick) {
                 // brick must be added to object
+                $modelFactory = Pimcore::getContainer()->get('pimcore.model.factory');
                 $brickClass = '\\Pimcore\\Model\\DataObject\\Objectbrick\\Data\\' . ucfirst($brickname);
-                $brick = new $brickClass($object);
+                $brick = $modelFactory->build($brickClass, [$object]);
             }
 
             $fieldname = $subdata['name'];

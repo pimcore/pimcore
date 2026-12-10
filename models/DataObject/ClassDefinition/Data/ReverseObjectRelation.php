@@ -21,6 +21,8 @@ use Pimcore\Model\DataObject;
 use Pimcore\Model\DataObject\Concrete;
 use Pimcore\Model\DataObject\Fieldcollection\Data\AbstractData;
 use Pimcore\Model\DataObject\Localizedfield;
+use Pimcore\Model\Element\StructuredValidationException;
+use Pimcore\Model\Element\ValidationMessageKey;
 
 class ReverseObjectRelation extends ManyToManyObjectRelation implements DerivedValueInterface
 {
@@ -148,14 +150,18 @@ class ReverseObjectRelation extends ManyToManyObjectRelation implements DerivedV
     {
         //TODO
         if (!$omitMandatoryCheck && $this->getMandatory() && empty($data)) {
-            throw new Model\Element\ValidationException('Empty mandatory field [ '.$this->getName().' ]');
+            throw (new StructuredValidationException('Empty mandatory field [ '.$this->getName().' ]'))
+                ->setTranslation(ValidationMessageKey::MANDATORY);
         }
 
         if (is_array($data)) {
             foreach ($data as $o) {
                 $allowClass = $this->allowObjectRelation($o);
                 if (!$allowClass || !($o instanceof DataObject\Concrete)) {
-                    throw new Model\Element\ValidationException('Invalid non owner object relation to object ['.$o->getId().']');
+                    throw (new StructuredValidationException(
+                        'Invalid non owner object relation to object ['.$o->getId().']'
+                    ))
+                        ->setTranslation(ValidationMessageKey::INVALID_RELATION);
                 }
             }
         }
@@ -243,11 +249,29 @@ class ReverseObjectRelation extends ManyToManyObjectRelation implements DerivedV
             throw new Exception('Function ReverseObjectRelation::getFilterConditionExt called without a table prefix.');
         }
 
-        if ($value === null || $value === 'null') {
+        $ownerClassId = $this->getOwnerClassId();
+        if ($ownerClassId === null) {
+            // no owner class resolved (getOwnerClassId() logs why), so there is no relation table
+            // to query - the same situation load() answers with an empty result
             return $noResult;
         }
 
         $db = \Pimcore\Db::get();
+
+        if ($value === null || $value === 'null') {
+            // An empty filter value means "no relation from the owner side": select the objects
+            // that are not referenced by any object of the owner class through the owner field.
+            //
+            // The destination type is constrained as well: object_relations_* also holds asset and
+            // document destinations, whose ids share a sequence with nothing - an asset dest_id can
+            // equal an object id - so a mixed relation would otherwise mark an unrelated object as
+            // referenced and drop it from the result.
+            return $tablePrefix . 'id NOT IN ('
+                . 'SELECT dest_id FROM object_relations_' . $ownerClassId
+                . ' WHERE fieldname = ' . $db->quote($this->getOwnerFieldName())
+                . " AND ownertype = 'object' AND type = 'object'"
+            . ')';
+        }
 
         if ($operator === '=') {
             $subFilter = '`' . 'src_id' . '`' . ' = ' . $db->quote((string) $value);
@@ -269,10 +293,10 @@ class ReverseObjectRelation extends ManyToManyObjectRelation implements DerivedV
 
         // we are looking for membership in the reverse relation
         return $tablePrefix . 'id IN ('
-            . 'SELECT dest_id FROM object_relations_'. $this->getOwnerClassId()
+            . 'SELECT dest_id FROM object_relations_'. $ownerClassId
             . ' WHERE '. $subFilter
             . ' AND fieldname = ' . $db->quote($this->getOwnerFieldName())
-            . " AND ownertype = 'object'"
+            . " AND ownertype = 'object' AND type = 'object'"
         . ')';
     }
 }

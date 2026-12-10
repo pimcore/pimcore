@@ -24,6 +24,8 @@ use Pimcore\Messenger\VersionDeleteMessage;
 use Pimcore\Model;
 use Pimcore\Model\Document;
 use Pimcore\Model\Document\Editable\Loader\EditableLoaderInterface;
+use Pimcore\Model\Element\StructuredValidationException;
+use Pimcore\Model\Element\ValidationMessageKey;
 use Pimcore\SystemSettingsConfig;
 use TypeError;
 
@@ -128,7 +130,9 @@ abstract class PageSnippet extends Model\Document
         // before the database transaction, see also https://github.com/pimcore/pimcore/issues/8992
         $this->checkMissingRequiredEditable();
         if ($this->getMissingRequiredEditable() && $this->getPublished()) {
-            throw new Model\Element\ValidationException('Prevented publishing document - missing values for required editables');
+            throw (new StructuredValidationException(
+                'Prevented publishing document - missing values for required editables'
+            ))->setTranslation(ValidationMessageKey::MISSING_REQUIRED_EDITABLES);
         }
 
         return parent::save($parameters);
@@ -227,9 +231,13 @@ abstract class PageSnippet extends Model\Document
 
     protected function doDelete(): void
     {
-        // Dispatch Symfony Message Bus to delete versions
+        // Dispatch Symfony Message Bus to delete versions, bounded to the currently existing ones
         Pimcore::getContainer()->get('messenger.bus.pimcore-core')->dispatch(
-            new VersionDeleteMessage(Service::getElementType($this), $this->getId())
+            new VersionDeleteMessage(
+                Service::getElementType($this),
+                $this->getId(),
+                Model\Version::getHighestIdForElement(Service::getElementType($this), $this->getId(), true) ?? 0
+            )
         );
 
         // remove all tasks
