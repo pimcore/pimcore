@@ -250,6 +250,45 @@ requires converting the data and updating that column, which these steps don't c
 4. Verify it, e.g. by opening and restoring a version of each re-routed element type.
 5. Only once step 4 succeeded, remove the data from the old storage.
 
+## Events of Auto-Saves (Drafts)
+
+While an element is edited in Pimcore Studio, the editor stores drafts without saving the element: an auto-save
+creates a version flagged as auto-save (`Version::isAutoSave()`) and does not change the element itself. In the PHP API
+this is `saveVersion(true, true, null, true)` of data objects and of pages and snippets.
+
+An auto-save dispatches its own events instead of the update events, so a listener of `DataObjectEvents::PRE_UPDATE`,
+`POST_UPDATE` or `POST_UPDATE_FAILURE` (and their `DocumentEvents` counterparts) is not triggered by a draft and does
+not have to check for it:
+
+| Save | Events (data objects) | Events (documents) |
+|---|---|---|
+| `save()`, `saveVersion()` | `DataObjectEvents::PRE_UPDATE`, `POST_UPDATE`, `POST_UPDATE_FAILURE` | `DocumentEvents::PRE_UPDATE`, `POST_UPDATE`, `POST_UPDATE_FAILURE` |
+| `saveVersion(…, $isAutoSave = true)` | `DataObjectEvents::PRE_AUTO_SAVE`, `POST_AUTO_SAVE`, `POST_AUTO_SAVE_FAILURE` | `DocumentEvents::PRE_AUTO_SAVE`, `POST_AUTO_SAVE`, `POST_AUTO_SAVE_FAILURE` |
+
+Subscribe to the auto-save events if drafts matter to you, e.g. to validate or enrich them:
+
+```php
+use Pimcore\Event\DataObjectEvents;
+use Pimcore\Event\Model\DataObjectEvent;
+use Symfony\Component\EventDispatcher\EventSubscriberInterface;
+
+class DraftSubscriber implements EventSubscriberInterface
+{
+    public static function getSubscribedEvents(): array
+    {
+        return [DataObjectEvents::POST_AUTO_SAVE => 'onDraft'];
+    }
+
+    public function onDraft(DataObjectEvent $event): void
+    {
+        $object = $event->getObject();
+        // ...
+    }
+}
+```
+
+Assets have no drafts, so there are no auto-save events for them.
+
 ## Disable Versioning for the Current Process
 
 For bulk operations like imports or third-party synchronizations, disable versioning temporarily:
