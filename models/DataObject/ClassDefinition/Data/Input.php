@@ -38,34 +38,34 @@ class Input extends Data implements
     /**
      * @internal
      */
-    public ?string $defaultValue = null;
+    public protected(set) ?string $defaultValue = null;
 
     /**
      * Column length
      *
      * @internal
      */
-    public int $columnLength = 190;
+    public protected(set) int $columnLength = 190;
 
     /**
      * @internal
      */
-    public string $regex = '';
+    public protected(set) string $regex = '';
 
     /**
      * @internal
      */
-    public array $regexFlags = [];
+    public protected(set) array $regexFlags = [];
 
     /**
      * @internal
      */
-    public bool $unique = false;
+    public protected(set) bool $unique = false;
 
     /**
      * @internal
      */
-    public bool $showCharCount = false;
+    public protected(set) bool $showCharCount = false;
 
     /**
      * @param null|Model\DataObject\Concrete $object

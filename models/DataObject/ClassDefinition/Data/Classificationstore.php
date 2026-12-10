@@ -45,7 +45,7 @@ class Classificationstore extends Data implements CustomResourcePersistingInterf
      * @internal
      *
      */
-    public array $children = [];
+    public protected(set) array $children = [];
 
     /**
      * @internal
@@ -57,13 +57,13 @@ class Classificationstore extends Data implements CustomResourcePersistingInterf
      * @internal
      *
      */
-    public string $region;
+    public protected(set) string $region;
 
     /**
      * @internal
      *
      */
-    public string $layout;
+    public protected(set) string $layout;
 
     /**
      * @internal
@@ -75,13 +75,13 @@ class Classificationstore extends Data implements CustomResourcePersistingInterf
      * @internal
      *
      */
-    public int $maxTabs;
+    public protected(set) int $maxTabs;
 
     /**
      * @internal
      *
      */
-    public int $labelWidth = 0;
+    public protected(set) int $labelWidth = 0;
 
     /**
      * @internal
@@ -89,23 +89,23 @@ class Classificationstore extends Data implements CustomResourcePersistingInterf
      * @deprecated use the per key flag Pimcore\Model\DataObject\Classificationstore\KeyConfig::setLocalized()
      *             instead; this stays the default for the keys that carry none
      */
-    public bool $localized = false;
+    public protected(set) bool $localized = false;
 
     /**
      * @internal
      *
      */
-    public int $storeId;
+    public protected(set) int $storeId;
 
     /**
      * @internal
      */
-    public bool $hideEmptyData = false;
+    public protected(set) bool $hideEmptyData = false;
 
     /**
      * @internal
      */
-    public bool $disallowAddRemove = false;
+    public protected(set) bool $disallowAddRemove = false;
 
     /**
      * contains further localized field definitions if there are more than one localized fields in on class
@@ -119,37 +119,37 @@ class Classificationstore extends Data implements CustomResourcePersistingInterf
      * @internal
      *
      */
-    public ?array $fieldDefinitionsCache = null;
+    public protected(set) ?array $fieldDefinitionsCache = null;
 
     /**
      * @internal
      *
      */
-    public array $allowedGroupIds;
+    public protected(set) array $allowedGroupIds;
 
     /**
      * @internal
      *
      */
-    public array $activeGroupDefinitions = [];
+    public protected(set) array $activeGroupDefinitions = [];
 
     /**
      * @internal
      *
      */
-    public ?int $maxItems = null;
+    public protected(set) ?int $maxItems = null;
 
     /**
      * @internal
      *
      */
-    public array $permissionView;
+    public protected(set) array $permissionView;
 
     /**
      * @internal
      *
      */
-    public array $permissionEdit;
+    public protected(set) array $permissionEdit;
 
     /**
      * @param Concrete|null $object

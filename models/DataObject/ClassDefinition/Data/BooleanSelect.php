@@ -70,26 +70,26 @@ class BooleanSelect extends Data implements
      * @internal
      *
      */
-    public string $yesLabel;
+    public protected(set) string $yesLabel;
 
     /**
      * @internal
      *
      */
-    public string $noLabel;
+    public protected(set) string $noLabel;
 
     /**
      * @internal
      *
      */
-    public string $emptyLabel;
+    public protected(set) string $emptyLabel;
 
     /**
      * @internal
      *
      * @var array<int, array{key: string, value: int}>
      */
-    public array $options = self::DEFAULT_OPTIONS;
+    public protected(set) array $options = self::DEFAULT_OPTIONS;
 
     public function getOptions(): array
     {

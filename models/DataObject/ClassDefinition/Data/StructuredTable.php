@@ -34,7 +34,7 @@ class StructuredTable extends Data implements ResourcePersistenceAwareInterface,
      * @internal
      *
      */
-    public int $labelWidth = 0;
+    public protected(set) int $labelWidth = 0;
 
     /**
      * v
@@ -46,13 +46,13 @@ class StructuredTable extends Data implements ResourcePersistenceAwareInterface,
      * @internal
      *
      */
-    public array $cols = [];
+    public protected(set) array $cols = [];
 
     /**
      * @internal
      *
      */
-    public array $rows = [];
+    public protected(set) array $rows = [];
 
     public function getLabelWidth(): int
     {

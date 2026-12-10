@@ -28,25 +28,25 @@ class Time extends Model\DataObject\ClassDefinition\Data\Input
      * @internal
      *
      */
-    public int $columnLength = 5;
+    public protected(set) int $columnLength = 5;
 
     /**
      * @internal
      *
      */
-    public ?string $minValue = null;
+    public protected(set) ?string $minValue = null;
 
     /**
      * @internal
      *
      */
-    public ?string $maxValue = null;
+    public protected(set) ?string $maxValue = null;
 
     /**
      * @internal
      *
      */
-    public int $increment = 15 ;
+    public protected(set) int $increment = 15 ;
 
     public function getMinValue(): ?string
     {

@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace Pimcore\Model\DataObject\ClassDefinition;
 
+use Closure;
 use Exception;
 use Pimcore;
 use Pimcore\Loader\ImplementationLoader\LoaderInterface;
@@ -43,6 +44,29 @@ class Service
         self::$doRemoveDynamicOptions = $doRemoveDynamicOptions;
     }
 
+    /**
+     * Unsets the given properties of a layout or data definition, as far as they are accessible from the outside.
+     *
+     * The properties of the data types may be declared `protected(set)`, which also forbids `unset()` from
+     * outside of the class hierarchy, so they are unset in the scope of the object's own class.
+     *
+     * @internal
+     *
+     * @param string[] $propertyNames
+     */
+    public static function unsetProperties(object $object, array $propertyNames): void
+    {
+        $propertyNames = array_filter($propertyNames, static fn (string $propertyName): bool => isset($object->{$propertyName}));
+
+        $unset = static function (object $object, array $propertyNames): void {
+            foreach ($propertyNames as $propertyName) {
+                unset($object->{$propertyName});
+            }
+        };
+
+        Closure::bind($unset, null, $object::class)($object, $propertyNames);
+    }
+
     public static function generateClassDefinitionJson(DataObject\ClassDefinition $class): string
     {
         $class = clone $class;
@@ -62,16 +86,7 @@ class Service
     private static function removeDynamicOptionsFromLayoutDefinition(mixed &$layout): void
     {
         if ($layout instanceof VarExporterInterface) {
-            $blockedVars = $layout->resolveBlockedVars();
-            foreach ($blockedVars as $blockedVar) {
-                if (isset($layout->{$blockedVar})) {
-                    unset($layout->{$blockedVar});
-                }
-            }
-
-            if (isset($layout->blockedVarsForExport)) {
-                unset($layout->blockedVarsForExport);
-            }
+            self::unsetProperties($layout, [...$layout->resolveBlockedVars(), 'blockedVarsForExport']);
         }
 
         if (method_exists($layout, 'getChildren')) {
@@ -80,7 +95,7 @@ class Service
                 foreach ($children as $child) {
                     if ($child instanceof DataObject\ClassDefinition\Data\Select) {
                         if (!$child->useConfiguredOptions() && $child->getOptionsProviderClass()) {
-                            $child->options = null;
+                            $child->setOptions(null);
                         }
                     }
                     self::removeDynamicOptionsFromLayoutDefinition($child);

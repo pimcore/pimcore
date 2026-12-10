@@ -27,7 +27,7 @@ class Country extends Model\DataObject\ClassDefinition\Data\Select
      * @internal
      *
      */
-    public ?string $restrictTo = null;
+    public protected(set) ?string $restrictTo = null;
 
     public function isDiffChangeAllowed(Concrete $object, array $params = []): bool
     {

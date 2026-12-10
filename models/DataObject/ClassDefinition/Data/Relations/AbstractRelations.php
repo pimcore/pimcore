@@ -44,14 +44,14 @@ abstract class AbstractRelations extends Data implements
      * @internal
      *
      */
-    public array $classes = [];
+    public protected(set) array $classes = [];
 
     /**
      * Optional display mode
      *
      * @internal
      */
-    public ?string $displayMode = null;
+    public protected(set) ?string $displayMode = null;
 
     /**
      * Optional path formatter class
@@ -59,7 +59,7 @@ abstract class AbstractRelations extends Data implements
      * @internal
      *
      */
-    public ?string $pathFormatterClass = null;
+    public protected(set) ?string $pathFormatterClass = null;
 
     /**
      * @return array<array{classes: string}>

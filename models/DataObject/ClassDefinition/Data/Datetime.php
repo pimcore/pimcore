@@ -32,22 +32,22 @@ class Datetime extends Data implements ResourcePersistenceAwareInterface, QueryR
      * @internal
      *
      */
-    public ?int $defaultValue = null;
+    public protected(set) ?int $defaultValue = null;
 
     /**
      * @internal
      */
-    public bool $useCurrentDate = false;
+    public protected(set) bool $useCurrentDate = false;
 
     /**
      * @internal
      */
-    public bool $respectTimezone = true;
+    public protected(set) bool $respectTimezone = true;
 
     /**
      * @internal
      */
-    public string $columnType = 'bigint(20)';
+    public protected(set) string $columnType = 'bigint(20)';
 
     /**
      * @param null|Model\DataObject\Concrete $object

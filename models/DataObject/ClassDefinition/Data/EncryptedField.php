@@ -51,12 +51,12 @@ class EncryptedField extends Data implements ResourcePersistenceAwareInterface, 
     /**
      * @internal
      */
-    public string $delegateDatatype;
+    public protected(set) string $delegateDatatype;
 
     /**
      * @internal
      */
-    public Data|array|null $delegate = null;
+    public protected(set) Data|array|null $delegate = null;
 
     /**
      * @see ResourcePersistenceAwareInterface::getDataForResource

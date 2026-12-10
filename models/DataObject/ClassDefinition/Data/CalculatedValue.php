@@ -41,28 +41,28 @@ class CalculatedValue extends Data implements QueryResourcePersistenceAwareInter
      * @internal
      *
      */
-    public string $elementType = 'input';
+    public protected(set) string $elementType = 'input';
 
     /**
      * @internal
      */
-    public string $calculatorType = self::CALCULATOR_TYPE_CLASS;
+    public protected(set) string $calculatorType = self::CALCULATOR_TYPE_CLASS;
 
     /**
      * @internal
      */
-    public ?string $calculatorExpression = null;
+    public protected(set) ?string $calculatorExpression = null;
 
     /**
      * @internal
      *
      */
-    public string $calculatorClass;
+    public protected(set) string $calculatorClass;
 
     /**
      * @internal
      */
-    public ?string $calculatorData = null;
+    public protected(set) ?string $calculatorData = null;
 
     /**
      * Column length
@@ -70,7 +70,7 @@ class CalculatedValue extends Data implements QueryResourcePersistenceAwareInter
      * @internal
      *
      */
-    public int $columnLength = 190;
+    public protected(set) int $columnLength = 190;
 
     public function getElementType(): string
     {

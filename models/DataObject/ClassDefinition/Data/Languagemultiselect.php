@@ -24,7 +24,7 @@ class Languagemultiselect extends Model\DataObject\ClassDefinition\Data\Multisel
     /**
      * @internal
      */
-    public bool $onlySystemLanguages = false;
+    public protected(set) bool $onlySystemLanguages = false;
 
     /**
      * @internal

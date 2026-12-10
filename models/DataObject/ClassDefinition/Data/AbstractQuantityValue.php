@@ -32,27 +32,27 @@ abstract class AbstractQuantityValue extends Data implements ResourcePersistence
     /**
      * @internal
      */
-    public string|int|null $unitWidth = null;
+    public protected(set) string|int|null $unitWidth = null;
 
     /**
      * @internal
      */
-    public ?string $defaultUnit = null;
+    public protected(set) ?string $defaultUnit = null;
 
     /**
      * @internal
      */
-    public array $validUnits = [];
+    public protected(set) array $validUnits = [];
 
     /**
      * @internal
      */
-    public bool $unique = false;
+    public protected(set) bool $unique = false;
 
     /**
      * @internal
      */
-    public bool $autoConvert = false;
+    public protected(set) bool $autoConvert = false;
 
     public function getUnitWidth(): int|string|null
     {

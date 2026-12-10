@@ -37,23 +37,23 @@ class Table extends Data implements ResourcePersistenceAwareInterface, QueryReso
      * @internal
      *
      */
-    public ?int $cols = null;
+    public protected(set) ?int $cols = null;
 
     /**
      * @internal
      */
-    public bool $colsFixed = false;
+    public protected(set) bool $colsFixed = false;
 
     /**
      * @internal
      *
      */
-    public ?int $rows = null;
+    public protected(set) ?int $rows = null;
 
     /**
      * @internal
      */
-    public bool $rowsFixed = false;
+    public protected(set) bool $rowsFixed = false;
 
     /**
      * Default data
@@ -61,18 +61,18 @@ class Table extends Data implements ResourcePersistenceAwareInterface, QueryReso
      * @internal
      *
      */
-    public string $data = '';
+    public protected(set) string $data = '';
 
     /**
      * @internal
      */
-    public bool $columnConfigActivated = false;
+    public protected(set) bool $columnConfigActivated = false;
 
     /**
      * @internal
      *
      */
-    public array $columnConfig = [];
+    public protected(set) array $columnConfig = [];
 
     /**
      * @internal

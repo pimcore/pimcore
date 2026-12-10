@@ -1,5 +1,11 @@
 # Upgrade Notes
 
+## Pimcore 2027.1.0
+
+### [DataObjects]
+- [BC Break] The properties of the data types in `Pimcore\Model\DataObject\ClassDefinition\Data` that are marked as `@internal` (for example `Input::$regex`, `Select::$options` or `Numeric::$minValue`), and the `$width` and `$height` properties of the data types, are now declared `public protected(set)`. They stay readable from everywhere, but can only be written by the data type itself and by classes extending it. Use the setters of the data type (`setRegex()`, `setOptions()`, ...) instead of assigning the properties, and do not `unset()` them from the outside. Calling `Pimcore\Model\DataObject\ClassDefinition\Data::setValues()` or restoring a definition with `__set_state()` is not affected. The properties of `Pimcore\Model\DataObject\ClassDefinition\Data` itself and the ones not marked as `@internal` are unchanged.
+- [BC Break] A data type that extends one of the core data types and redeclares one of these properties as a plain `public` property (without `protected(set)`) now fails with a fatal error, because a child class must not widen the set visibility of the property it overrides. Declare it as `public protected(set)` or drop the redeclaration.
+
 ## Pimcore 2026.4.0
 
 ### [Assets]

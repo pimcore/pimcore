@@ -30,27 +30,27 @@ class QuantityValueRange extends Data implements ResourcePersistenceAwareInterfa
     /**
      * @internal
      */
-    public string|int $unitWidth = 0;
+    public protected(set) string|int $unitWidth = 0;
 
     /**
      * @internal
      */
-    public ?string $defaultUnit = null;
+    public protected(set) ?string $defaultUnit = null;
 
     /**
      * @internal
      */
-    public array $validUnits = [];
+    public protected(set) array $validUnits = [];
 
     /**
      * @internal
      */
-    public ?int $decimalPrecision = null;
+    public protected(set) ?int $decimalPrecision = null;
 
     /**
      * @internal
      */
-    public bool $autoConvert = false;
+    public protected(set) bool $autoConvert = false;
 
     /**
      * Lazily-resolved translator instance.

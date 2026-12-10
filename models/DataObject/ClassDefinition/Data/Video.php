@@ -46,19 +46,19 @@ class Video extends Data implements
     /**
      * @internal
      */
-    public string $uploadPath = '';
+    public protected(set) string $uploadPath = '';
 
     /**
      * @internal
      *
      */
-    public ?array $allowedTypes = null;
+    public protected(set) ?array $allowedTypes = null;
 
     /**
      * @internal
      *
      */
-    public array $supportedTypes = [
+    public protected(set) array $supportedTypes = [
         self::TYPE_ASSET,
         self::TYPE_YOUTUBE,
         self::TYPE_VIMEO,

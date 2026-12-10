@@ -37,37 +37,37 @@ class AdvancedManyToManyObjectRelation extends ManyToManyObjectRelation implemen
      * @internal
      *
      */
-    public ?string $allowedClassId = null;
+    public protected(set) ?string $allowedClassId = null;
 
     /**
      * @internal
      *
      */
-    public array $columns = [];
+    public protected(set) array $columns = [];
 
     /**
      * @internal
      *
      * @var string[]
      */
-    public array $columnKeys = [];
+    public protected(set) array $columnKeys = [];
 
     /**
      * @internal
      */
-    public bool $enableBatchEdit = false;
+    public protected(set) bool $enableBatchEdit = false;
 
     /**
      * @internal
      */
-    public bool $allowMultipleAssignments = false;
+    public protected(set) bool $allowMultipleAssignments = false;
 
     /**
      * @internal
      *
      * @var array<string, array<string, mixed>>
      */
-    public array $visibleFieldDefinitions = [];
+    public protected(set) array $visibleFieldDefinitions = [];
 
     protected function prepareDataForPersistence(array|Element\ElementInterface $data, Localizedfield|AbstractData|\Pimcore\Model\DataObject\Objectbrick\Data\AbstractData|Concrete|null $object = null, array $params = []): mixed
     {

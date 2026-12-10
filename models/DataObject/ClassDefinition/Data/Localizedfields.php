@@ -41,7 +41,7 @@ class Localizedfields extends Data implements CustomResourcePersistingInterface,
     /**
      * @internal
      */
-    public array $children = [];
+    public protected(set) array $children = [];
 
     /**
      * @internal
@@ -51,12 +51,12 @@ class Localizedfields extends Data implements CustomResourcePersistingInterface,
     /**
      * @internal
      */
-    public string|null $region = null;
+    public protected(set) string|null $region = null;
 
     /**
      * @internal
      */
-    public string|null $layout = null;
+    public protected(set) string|null $layout = null;
 
     /**
      * @internal
@@ -66,27 +66,27 @@ class Localizedfields extends Data implements CustomResourcePersistingInterface,
     /**
      * @internal
      */
-    public int|null $maxTabs = null;
+    public protected(set) int|null $maxTabs = null;
 
     /**
      * @internal
      */
-    public bool $border = false;
+    public protected(set) bool $border = false;
 
     /**
      * @internal
      */
-    public bool $provideSplitView = false;
+    public protected(set) bool $provideSplitView = false;
 
     /**
      * @internal
      */
-    public ?string $tabPosition = 'top';
+    public protected(set) ?string $tabPosition = 'top';
 
     /**
      * @internal
      */
-    public ?int $hideLabelsWhenTabsReached = null;
+    public protected(set) ?int $hideLabelsWhenTabsReached = null;
 
     /**
      * contains further localized field definitions if there are more than one localized fields in on class
@@ -98,12 +98,12 @@ class Localizedfields extends Data implements CustomResourcePersistingInterface,
     /**
      * @internal
      */
-    public ?array $permissionView = null;
+    public protected(set) ?array $permissionView = null;
 
     /**
      * @internal
      */
-    public ?array $permissionEdit = null;
+    public protected(set) ?array $permissionEdit = null;
 
     public function getDataForEditmode(mixed $localizedField, ?DataObject\Concrete $object = null, array $params = []): array
     {

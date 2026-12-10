@@ -21,7 +21,7 @@ trait DataHeightTrait
     /**
      * @internal
      */
-    public string|int|null $height = null;
+    public protected(set) string|int|null $height = null;
 
     public function getHeight(): int|string|null
     {

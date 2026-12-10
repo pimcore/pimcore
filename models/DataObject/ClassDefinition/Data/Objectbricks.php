@@ -40,18 +40,18 @@ class Objectbricks extends Data implements CustomResourcePersistingInterface, Ty
      * @internal
      *
      */
-    public array $allowedTypes = [];
+    public protected(set) array $allowedTypes = [];
 
     /**
      * @internal
      *
      */
-    public ?int $maxItems = null;
+    public protected(set) ?int $maxItems = null;
 
     /**
      * @internal
      */
-    public bool $border = false;
+    public protected(set) bool $border = false;
 
     /**
      * @return $this

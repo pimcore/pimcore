@@ -39,22 +39,22 @@ class NumericRange extends Data implements
     /**
      * @internal
      */
-    public bool $integer = false;
+    public protected(set) bool $integer = false;
 
     /**
      * @internal
      */
-    public bool $unsigned = false;
+    public protected(set) bool $unsigned = false;
 
     /**
      * @internal
      */
-    public ?float $minValue = null;
+    public protected(set) ?float $minValue = null;
 
     /**
      * @internal
      */
-    public ?float $maxValue = null;
+    public protected(set) ?float $maxValue = null;
 
     /**
      * This is the x part in DECIMAL(x, y) and denotes the total amount of digits. In MySQL this is called precision
@@ -63,7 +63,7 @@ class NumericRange extends Data implements
      *
      * @internal
      */
-    public ?int $decimalSize = null;
+    public protected(set) ?int $decimalSize = null;
 
     /**
      * This is the y part in DECIMAL(x, y) and denotes amount of digits after a comma. In MySQL this is called scale. See
@@ -71,7 +71,7 @@ class NumericRange extends Data implements
      *
      * @internal
      */
-    public ?int $decimalPrecision = null;
+    public protected(set) ?int $decimalPrecision = null;
 
     public function getInteger(): bool
     {

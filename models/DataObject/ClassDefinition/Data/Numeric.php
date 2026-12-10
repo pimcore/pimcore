@@ -49,34 +49,34 @@ class Numeric extends Data implements ResourcePersistenceAwareInterface, QueryRe
      * @internal
      *
      */
-    public string|int|null|float $defaultValue = null;
+    public protected(set) string|int|null|float $defaultValue = null;
 
     /**
      * @internal
      */
-    public bool $integer = false;
+    public protected(set) bool $integer = false;
 
     /**
      * @internal
      */
-    public bool $unsigned = false;
-
-    /**
-     * @internal
-     *
-     */
-    public ?float $minValue = null;
+    public protected(set) bool $unsigned = false;
 
     /**
      * @internal
      *
      */
-    public ?float $maxValue = null;
+    public protected(set) ?float $minValue = null;
+
+    /**
+     * @internal
+     *
+     */
+    public protected(set) ?float $maxValue = null;
 
     /**
      * @internal
      */
-    public bool $unique = false;
+    public protected(set) bool $unique = false;
 
     /**
      * This is the x part in DECIMAL(x, y) and denotes the total amount of digits. In MySQL this is called precision
@@ -86,7 +86,7 @@ class Numeric extends Data implements ResourcePersistenceAwareInterface, QueryRe
      * @internal
      *
      */
-    public ?int $decimalSize = null;
+    public protected(set) ?int $decimalSize = null;
 
     /**
      * This is the y part in DECIMAL(x, y) and denotes amount of digits after a comma. In MySQL this is called scale. See
@@ -95,7 +95,7 @@ class Numeric extends Data implements ResourcePersistenceAwareInterface, QueryRe
      * @internal
      *
      */
-    public ?int $decimalPrecision = null;
+    public protected(set) ?int $decimalPrecision = null;
 
     private function getPhpdocType(): string
     {

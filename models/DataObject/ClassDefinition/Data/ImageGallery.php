@@ -32,28 +32,28 @@ class ImageGallery extends Data implements ResourcePersistenceAwareInterface, Qu
      * @internal
      *
      */
-    public string $uploadPath;
+    public protected(set) string $uploadPath;
 
     /**
      * @internal
      */
-    public string $searchPath = '';
+    public protected(set) string $searchPath = '';
 
     /**
      * @internal
      */
-    public ?int $ratioX = null;
+    public protected(set) ?int $ratioX = null;
 
     /**
      * @internal
      */
-    public ?int $ratioY = null;
+    public protected(set) ?int $ratioY = null;
 
     /**
      * @internal
      *
      */
-    public string $predefinedDataTemplates;
+    public protected(set) string $predefinedDataTemplates;
 
     public function setRatioX(int $ratioX): void
     {

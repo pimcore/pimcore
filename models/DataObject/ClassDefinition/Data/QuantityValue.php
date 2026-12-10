@@ -32,27 +32,27 @@ class QuantityValue extends AbstractQuantityValue
     /**
      * @internal
      */
-    public float|int|string|null $defaultValue = null;
+    public protected(set) float|int|string|null $defaultValue = null;
 
     /**
      * @internal
      */
-    public bool $integer = false;
+    public protected(set) bool $integer = false;
 
     /**
      * @internal
      */
-    public bool $unsigned = false;
+    public protected(set) bool $unsigned = false;
 
     /**
      * @internal
      */
-    public ?float $minValue = null;
+    public protected(set) ?float $minValue = null;
 
     /**
      * @internal
      */
-    public ?float $maxValue = null;
+    public protected(set) ?float $maxValue = null;
 
     /**
      * This is the x part in DECIMAL(x, y) and denotes the total amount of digits. In MySQL this is called precision
@@ -61,7 +61,7 @@ class QuantityValue extends AbstractQuantityValue
      *
      * @internal
      */
-    public ?int $decimalSize = null;
+    public protected(set) ?int $decimalSize = null;
 
     /**
      * This is the y part in DECIMAL(x, y) and denotes amount of digits after a comma. In MySQL this is called scale. See
@@ -69,7 +69,7 @@ class QuantityValue extends AbstractQuantityValue
      *
      * @internal
      */
-    public ?int $decimalPrecision = null;
+    public protected(set) ?int $decimalPrecision = null;
 
     public function getDefaultValue(): float|int|string|null
     {

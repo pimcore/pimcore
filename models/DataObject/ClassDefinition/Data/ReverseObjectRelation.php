@@ -29,19 +29,19 @@ class ReverseObjectRelation extends ManyToManyObjectRelation implements DerivedV
     /**
      * @internal
      */
-    public ?string $ownerClassName = null;
+    public protected(set) ?string $ownerClassName = null;
 
     /**
      * @internal
      *
      */
-    public ?string $ownerClassId = null;
+    public protected(set) ?string $ownerClassId = null;
 
     /**
      * @internal
      *
      */
-    public string $ownerFieldName;
+    public protected(set) string $ownerFieldName;
 
     public function isValueDerived(): bool
     {
@@ -53,7 +53,7 @@ class ReverseObjectRelation extends ManyToManyObjectRelation implements DerivedV
      *
      * @internal
      */
-    public bool $lazyLoading = true;
+    public protected(set) bool $lazyLoading = true;
 
     public function setClasses(array $classes): static
     {

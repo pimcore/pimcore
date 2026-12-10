@@ -23,7 +23,7 @@ class Language extends Model\DataObject\ClassDefinition\Data\Select
     /**
      * @internal
      */
-    public bool $onlySystemLanguages = false;
+    public protected(set) bool $onlySystemLanguages = false;
 
     /**
      * @internal

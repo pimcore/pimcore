@@ -40,18 +40,18 @@ class ManyToOneRelation extends AbstractRelations implements QueryResourcePersis
     /**
      * @internal
      */
-    public bool $assetInlineDownloadAllowed = false;
+    public protected(set) bool $assetInlineDownloadAllowed = false;
 
     /**
      * @internal
      *
      */
-    public string $assetUploadPath;
+    public protected(set) string $assetUploadPath;
 
     /**
      * @internal
      */
-    public bool $allowToClearRelation = true;
+    public protected(set) bool $allowToClearRelation = true;
 
     /**
      * @internal
@@ -61,12 +61,12 @@ class ManyToOneRelation extends AbstractRelations implements QueryResourcePersis
     /**
      * @internal
      */
-    public bool $objectsAllowed = false;
+    public protected(set) bool $objectsAllowed = false;
 
     /**
      * @internal
      */
-    public bool $assetsAllowed = false;
+    public protected(set) bool $assetsAllowed = false;
 
     /**
      * Allowed asset types
@@ -74,12 +74,12 @@ class ManyToOneRelation extends AbstractRelations implements QueryResourcePersis
      * @internal
      *
      */
-    public array $assetTypes = [];
+    public protected(set) array $assetTypes = [];
 
     /**
      * @internal
      */
-    public bool $documentsAllowed = false;
+    public protected(set) bool $documentsAllowed = false;
 
     /**
      * Allowed document types
@@ -87,7 +87,7 @@ class ManyToOneRelation extends AbstractRelations implements QueryResourcePersis
      * @internal
      *
      */
-    public array $documentTypes = [];
+    public protected(set) array $documentTypes = [];
 
     public function getObjectsAllowed(): bool
     {
