@@ -1,5 +1,10 @@
 # Upgrade Notes
 
+## Pimcore 2027.1.0
+
+### [Assets]
+- [BC break] `Pimcore\Model\Asset::saveVersion()` has a regular fourth parameter `array $parameters = []` now (it was an optional argument read via `func_get_arg()` since 2026.3.0). Classes overriding `saveVersion()` have to add it to their signature: `saveVersion(bool $setModificationDate = true, bool $saveOnlyVersion = true, ?string $versionNote = null, array $parameters = []): ?Version`, and pass it on to `parent::saveVersion()`. A non-array fourth argument now throws PHP's native `TypeError`.
+
 ## Pimcore 2026.4.0
 
 ### [Assets]
