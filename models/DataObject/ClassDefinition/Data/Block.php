@@ -30,6 +30,9 @@ use Pimcore\Model\DataObject\Concrete;
 use Pimcore\Model\DataObject\Fieldcollection\Data\AbstractData;
 use Pimcore\Model\DataObject\Localizedfield;
 use Pimcore\Model\Element;
+use Pimcore\Model\Element\StructuredValidationException;
+use Pimcore\Model\Element\ValidationMessageKey;
+use Pimcore\Model\Element\ValidationPathSegment;
 use Pimcore\Normalizer\NormalizerInterface;
 use Pimcore\Tool\Serialize;
 
@@ -143,7 +146,7 @@ class Block extends Data implements CustomResourcePersistingInterface, ResourceP
 
                         continue;
                     }
-                    $elementData = $blockElement->getData();
+                    $elementData = $this->hashPasswordData($fd, $blockElement);
 
                     // $encodedDataBC = $fd->marshal($elementData, $object, ['raw' => true, 'blockmode' => true]);
 
@@ -177,6 +180,52 @@ class Block extends Data implements CustomResourcePersistingInterface, ResourceP
         $result = Serialize::serialize($result);
 
         return $result;
+    }
+
+    /**
+     * Password values are stored as hash. The hash is written back to the block element, so the in-memory
+     * object (and therefore versions and API responses) does not keep the plain value.
+     */
+    private function hashPasswordData(Data $fd, DataObject\Data\BlockElement $blockElement): mixed
+    {
+        $elementData = $blockElement->getData();
+
+        if ($fd instanceof Password && is_string($elementData)) {
+            $hashed = $fd->hashIfNeeded($elementData);
+            if ($hashed !== $elementData) {
+                $blockElement->setData($hashed);
+            }
+
+            return $hashed;
+        }
+
+        if (!$fd instanceof Localizedfields || !$elementData instanceof Localizedfield) {
+            return $elementData;
+        }
+
+        $items = $elementData->getItems();
+        $changed = false;
+        foreach ($items as $language => $languageData) {
+            if (!is_array($languageData)) {
+                continue;
+            }
+            foreach ($languageData as $name => $value) {
+                $childDefinition = $fd->getFieldDefinition((string) $name);
+                if (!$childDefinition instanceof Password || !is_string($value)) {
+                    continue;
+                }
+                $hashed = $childDefinition->hashIfNeeded($value);
+                if ($hashed !== $value) {
+                    $items[$language][$name] = $hashed;
+                    $changed = true;
+                }
+            }
+        }
+        if ($changed) {
+            $elementData->setItems($items);
+        }
+
+        return $elementData;
     }
 
     /**
@@ -1037,6 +1086,7 @@ class Block extends Data implements CustomResourcePersistingInterface, ResourceP
                 $blockDefinitions = $this->getFieldDefinitions();
 
                 $validationExceptions = [];
+                $violations = [];
 
                 $idx = -1;
                 foreach ($data as $item) {
@@ -1050,7 +1100,9 @@ class Block extends Data implements CustomResourcePersistingInterface, ResourceP
                             $blockElement = $item[$fd->getName()] ?? null;
                             if (!$blockElement) {
                                 if ($fd->getMandatory()) {
-                                    throw new Element\ValidationException('Block element empty [ ' . $fd->getName() . ' ]');
+                                    throw (new StructuredValidationException(
+                                        'Block element empty [ ' . $fd->getName() . ' ]'
+                                    ))->setTranslation(ValidationMessageKey::MANDATORY);
                                 } else {
                                     continue;
                                 }
@@ -1080,19 +1132,27 @@ class Block extends Data implements CustomResourcePersistingInterface, ResourceP
                         } catch (Model\Element\ValidationException $ve) {
                             $ve->addContext($this->getName() . '-' . $idx);
                             $validationExceptions[] = $ve;
+                            $violations[] = StructuredValidationException::from($ve)
+                                ->setField($fd->getName(), $fd->getTitle())
+                                ->addPathSegment(new ValidationPathSegment(
+                                    field: $this->getName(),
+                                    title: $this->getTitle() !== '' ? $this->getTitle() : null,
+                                    index: $idx
+                                ));
                         }
                     }
                 }
 
                 if ($validationExceptions) {
                     $errors = [];
-                    /** @var Element\ValidationException $e */
+                    // the original exceptions, so a custom getAggregatedMessage() keeps its text
+                    /** @var Model\Element\ValidationException $e */
                     foreach ($validationExceptions as $e) {
                         $errors[] = $e->getAggregatedMessage();
                     }
                     $message = implode(' / ', $errors);
 
-                    throw new Model\Element\ValidationException($message);
+                    throw (new StructuredValidationException($message))->addViolations(...$violations);
                 }
             }
         }

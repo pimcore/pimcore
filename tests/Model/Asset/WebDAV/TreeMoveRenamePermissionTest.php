@@ -15,17 +15,13 @@ namespace Pimcore\Tests\Model\Asset\WebDAV;
 
 use Pimcore;
 use Pimcore\Model\Asset;
-use Pimcore\Model\Asset\WebDAV\File;
 use Pimcore\Model\Asset\WebDAV\Folder;
-use Pimcore\Model\Asset\WebDAV\Service as WebDavService;
 use Pimcore\Model\Asset\WebDAV\Tree;
 use Pimcore\Model\User;
 use Pimcore\Model\User\Workspace\Asset as AssetWorkspace;
 use Pimcore\Security\User\TokenStorageUserResolver;
 use Pimcore\Security\User\User as SecurityUser;
-use Pimcore\Tests\Model\DataType\UnserializeWakeupProbe;
 use Pimcore\Tests\Support\Test\ModelTestCase;
-use Pimcore\Tool\Serialize;
 use ReflectionProperty;
 use Sabre\DAV\Exception\Forbidden;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
@@ -63,11 +59,6 @@ class TreeMoveRenamePermissionTest extends ModelTestCase
         $this->createdUser?->delete();
         $this->createdRole?->delete();
 
-        $deleteLogFile = WebDavService::getDeleteLogFile();
-        if (file_exists($deleteLogFile)) {
-            unlink($deleteLogFile);
-        }
-
         parent::tearDown();
     }
 
@@ -88,6 +79,26 @@ class TreeMoveRenamePermissionTest extends ModelTestCase
             'rename-source-forbidden.txt',
             $reloaded->getFilename(),
             'a user with publish but not rename permission must not be able to rename the asset via WebDAV MOVE'
+        );
+    }
+
+    public function testSameDirectoryMoveIsForbiddenForInactiveUser(): void
+    {
+        $asset = $this->createAsset('rename-source-inactive.txt');
+        $this->loginAs($this->createUserWithWorkspace($asset, publish: true, rename: true, active: false));
+
+        try {
+            $this->createTree()->move($asset->getFilename(), 'rename-target-inactive.txt');
+            $this->fail('Expected a Forbidden exception because the user is not active.');
+        } catch (Forbidden $e) {
+            // expected
+        }
+
+        $reloaded = Asset::getById($asset->getId(), ['force' => true]);
+        $this->assertSame(
+            'rename-source-inactive.txt',
+            $reloaded->getFilename(),
+            'a user whose active flag is false must not be able to move the asset via WebDAV, whatever its workspace permissions'
         );
     }
 
@@ -145,63 +156,6 @@ class TreeMoveRenamePermissionTest extends ModelTestCase
         );
     }
 
-    /**
-     * Delete + move onto the deleted path (how e.g. Photoshop saves) restores the deleted asset from
-     * the signed delete-log entry, so the destination keeps its id.
-     */
-    public function testDeleteThenMoveRestoresTheDeletedAsset(): void
-    {
-        $destination = $this->createAsset('delete-move-target.txt', 'destination content');
-        $destinationId = $destination->getId();
-        $source = $this->createAsset('delete-move-source.txt', 'source content');
-
-        $this->loginAs($this->createUserWithWorkspace(
-            Asset::getByPath('/'),
-            publish: true,
-            rename: true,
-            delete: true
-        ));
-
-        (new File($destination))->delete();
-        $this->createTree()->move($source->getFilename(), 'delete-move-target.txt');
-
-        $reloaded = Asset::getById($destinationId, ['force' => true]);
-        $this->assertNotNull($reloaded, 'the deleted destination must be restored with its id');
-        $this->assertSame('source content', $reloaded->getData());
-    }
-
-    /**
-     * A delete-log entry that was not signed by Pimcore is never unserialized; the move then falls
-     * back to a plain rename of the source asset.
-     */
-    public function testUnsignedDeleteLogEntryFallsBackToPlainMove(): void
-    {
-        UnserializeWakeupProbe::$wokeUp = false;
-        $source = $this->createAsset('unsigned-log-source.txt', 'source content');
-        $sourceId = $source->getId();
-
-        WebDavService::saveDeleteLog([
-            '/unsigned-log-target.txt' => [
-                'id' => $sourceId + 1000,
-                'timestamp' => time(),
-                'data' => Serialize::serialize(new UnserializeWakeupProbe()),
-            ],
-        ]);
-
-        $this->loginAs($this->createUserWithWorkspace(
-            Asset::getByPath('/'),
-            publish: true,
-            rename: true,
-            delete: true
-        ));
-
-        $this->createTree()->move($source->getFilename(), 'unsigned-log-target.txt');
-
-        $this->assertFalse(UnserializeWakeupProbe::$wokeUp);
-        $reloaded = Asset::getById($sourceId, ['force' => true]);
-        $this->assertSame('unsigned-log-target.txt', $reloaded->getFilename());
-    }
-
     private function createAsset(string $filename, string $data = 'some content'): Asset
     {
         $asset = new Asset();
@@ -213,7 +167,7 @@ class TreeMoveRenamePermissionTest extends ModelTestCase
         return $asset;
     }
 
-    private function createUserWithWorkspace(Asset $asset, bool $publish, bool $rename, bool $delete = false): User
+    private function createUserWithWorkspace(Asset $asset, bool $publish, bool $rename, bool $delete = false, bool $active = true): User
     {
         $workspace = new AssetWorkspace();
         $workspace->setCid($asset->getId());
@@ -235,7 +189,7 @@ class TreeMoveRenamePermissionTest extends ModelTestCase
         $user = new User();
         $user->setParentId(0);
         $user->setName('webdav_rename_user_' . uniqid());
-        $user->setActive(true);
+        $user->setActive($active);
         $user->setAdmin(false);
         $user->setPermissions(['assets']);
         $user->setRoles([$role->getId()]);

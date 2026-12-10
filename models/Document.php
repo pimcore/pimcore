@@ -303,7 +303,7 @@ class Document extends Element\AbstractElement
         $differentOldPath = null;
         $updatedChildren = [];
 
-        $this->retryableFunction(
+        $this->retryableTransaction(
             beforeRetryables: function () use (&$isUpdate, &$parameters) {
                 $preEvent = new DocumentEvent($this, $parameters);
                 if ($this->getId()) {
@@ -632,7 +632,7 @@ class Document extends Element\AbstractElement
     public function delete(): void
     {
 
-        $this->retryableFunction(
+        $this->retryableTransaction(
             beforeRetryables: function () {
                 $this->dispatchEvent(new DocumentEvent($this), DocumentEvents::PRE_DELETE);
             },
@@ -707,9 +707,13 @@ class Document extends Element\AbstractElement
                 $differentDomain = $site->getMainDomain() != $request->getHost();
             }
 
+            // a request outside of any site (main domain) cannot serve documents of a site below its real path
+            $siteDocumentOutsideSite = !Site::isSiteRequest() && $site instanceof Site && $site->getMainDomain();
+
             if ((Site::isSiteRequest() && !FrontendTool::isDocumentInCurrentSite($this))
-                || $differentDomain) {
-                if ($mainRequest && ($mainDocument = $mainRequest->get(DynamicRouter::CONTENT_KEY))) {
+                || $differentDomain
+                || $siteDocumentOutsideSite) {
+                if ($mainRequest && Site::isSiteRequest() && ($mainDocument = $mainRequest->get(DynamicRouter::CONTENT_KEY))) {
                     if ($mainDocument instanceof WrapperInterface) {
                         $hardlinkPath = '';
                         $hardlink = $mainDocument->getHardLinkSource();
@@ -741,7 +745,7 @@ class Document extends Element\AbstractElement
                                 $link = $scheme . $site->getMainDomain() . '/';
                             } else {
                                 $link = $scheme . $site->getMainDomain() .
-                                    preg_replace('@^' . $site->getRootPath() . '/@', '/', $this->getRealFullPath());
+                                    preg_replace('@^' . preg_quote($site->getRootPath(), '@') . '/@', '/', $this->getRealFullPath());
                             }
                         }
                     }

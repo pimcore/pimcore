@@ -42,12 +42,6 @@ parameters:
 			message: '#^File is missing a "declare\(strict_types\=1\)" declaration\.$#'
 			identifier: ergebnis.declareStrictTypes
 			count: 1
-			path: bundles/CoreBundle/src/Controller/WebDavController.php
-
-		-
-			message: '#^File is missing a "declare\(strict_types\=1\)" declaration\.$#'
-			identifier: ergebnis.declareStrictTypes
-			count: 1
 			path: bundles/CoreBundle/src/DependencyInjection/Compiler/SerializerPass.php
 
 		-
@@ -165,6 +159,12 @@ parameters:
 			identifier: function.alreadyNarrowedType
 			count: 1
 			path: lib/Bootstrap.php
+
+		-
+			message: '#^Trait Pimcore\\Console\\Traits\\ParallelizationFallback is used zero times and is not analysed\.$#'
+			identifier: trait.unused
+			count: 1
+			path: lib/Console/Traits/ParallelizationFallback.php
 
 		-
 			message: '#^Trait Pimcore\\Console\\Traits\\Timeout is used zero times and is not analysed\.$#'
