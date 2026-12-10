@@ -167,9 +167,14 @@ class ConcreteMandatoryDefaultValueGuardTest extends TestCase
 
     public function testQuantityValueFieldWithValueAndUnitIsRecognizedAsHavingADefault(): void
     {
-        foreach ([new QuantityValue(), new InputQuantityValue()] as $field) {
+        $quantityValue = new QuantityValue();
+        $quantityValue->setDefaultValue(5);
+
+        $inputQuantityValue = new InputQuantityValue();
+        $inputQuantityValue->setDefaultValue('5');
+
+        foreach ([$quantityValue, $inputQuantityValue] as $field) {
             $field->setMandatory(true);
-            $field->setDefaultValue(5);
             $field->setDefaultUnit('unit-1');
 
             $this->assertTrue(
