@@ -126,6 +126,10 @@ replaced by the real key, so the content of the new item is saved under a name t
 found after the page has been reloaded. With `reload(true)` the editmode is reloaded when an
 item is added, so the item is rendered with its real key from the start.
 
+Since Pimcore 2027.1.0, Studio replaces the placeholder in names that append the block index to a fixed
+prefix, like the one above, so the explicit `reload(true)` is only needed for the classic admin UI and for names
+that are computed from the index in other ways (e.g. `"details" ~ (i * 2)`).
+
 > **WARNING**
 > Do not remove the index from the name of an editable afterwards. This renames the editable, and content that
 > was saved under the old names is no longer displayed.
