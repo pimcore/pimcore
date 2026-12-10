@@ -14,7 +14,6 @@ declare(strict_types=1);
 
 namespace Pimcore\Tests\Unit\Twig;
 
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Pimcore\Model\Document\Editable\EditableInterface;
 use Pimcore\Model\Document\PageSnippet;
@@ -58,7 +57,9 @@ final class DocumentEditableExtensionTest extends TestCase
         ];
     }
 
-    #[DataProvider('removedBlockFunctionProvider')]
+    /**
+     * @dataProvider removedBlockFunctionProvider
+     */
     public function testPimcoreBlockFunctionIsRemoved(string $template): void
     {
         [$env, $renderer, $document] = $this->buildTwigEnvironment();
