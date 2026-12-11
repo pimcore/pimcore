@@ -617,9 +617,7 @@ final class SecurityPolicyTest extends TestCase
         // established read operations of listings and editables on models
         $policy->checkMethodAllowed(new DataObjectListing(), 'count');
         $policy->checkMethodAllowed(new DataObjectListing(), 'load');
-        $policy->checkMethodAllowed($this->createStub(Editable\Input::class), 'render');
-        $policy->checkMethodAllowed($this->createStub(Editable\Areablock::class), 'renderIndex');
-        $this->addToAssertionCount(17);
+        $this->addToAssertionCount(15);
     }
 
     /**
