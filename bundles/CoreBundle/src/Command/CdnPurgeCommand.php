@@ -105,7 +105,9 @@ HELP
         // header into unrelated keys. Fail fast on malformed input.
         $invalidConfigs = array_filter(
             $configs,
-            static fn (string $name): bool => preg_match('/^[a-zA-Z0-9_\-]+$/', $name) !== 1,
+            // `\z` rather than `$`: PCRE `$` also matches before a trailing newline, so a
+            // name like "foo\n" would otherwise pass this filter.
+            static fn (string $name): bool => preg_match('/^[a-zA-Z0-9_\-]+\z/', $name) !== 1,
         );
         if ($invalidConfigs !== []) {
             $io->error(sprintf(
