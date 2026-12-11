@@ -38,7 +38,7 @@ use Pimcore\Video\Adapter\Ffmpeg;
  */
 final class VideoImageThumbnailTest extends ModelTestCase
 {
-    private const PLACEHOLDER = '/bundles/pimcoreadmin/img/filetype-not-supported.svg';
+    private const PLACEHOLDER = '/bundles/pimcorecore/img/filetype-not-supported.svg';
 
     protected function tearDown(): void
     {

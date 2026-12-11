@@ -289,7 +289,7 @@ final class Config extends Model\AbstractModel
                 'width' => 400,
             ]);
             $thumbnail->addItem('setBackgroundImage', [
-                'path' => '/bundles/pimcoreadmin/img/tree-preview-transparent-background.png',
+                'path' => '/bundles/pimcorecore/img/tree-preview-transparent-background.png',
                 'mode' => 'asTexture',
             ]);
             $thumbnail->setQuality(60);
