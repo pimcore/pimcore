@@ -54,6 +54,28 @@ class MailDocumentRenderTest extends TestCase
         $this->assertStringContainsString('{{ 7*7 }} and {% if 1 %}x{% endif %}', html_entity_decode($html));
     }
 
+    public function testNestedParamValueNotEvaluatedWhilePlaceholderResolved(): void
+    {
+        $renderer = new class() implements DocumentRendererInterface {
+            public function render(PageSnippet $document, array $attributes = [], array $query = [], array $options = []): string
+            {
+                return '<p>' . htmlspecialchars((string) ($attributes['user']['note'] ?? ''), ENT_QUOTES) . '</p>'
+                    . '<p>Dear {{ name }}</p>';
+            }
+        };
+        Pimcore::getContainer()->set(DocumentRendererInterface::class, $renderer);
+
+        $mail = new Mail();
+        $mail->setDocument(new Email());
+        $mail->setParams(['name' => 'John', 'user' => ['note' => '{{ 7*7 }}{% if 1 %}y{% endif %}']]);
+
+        $html = $mail->getBodyHtmlRendered();
+
+        $this->assertStringContainsString('Dear John', $html);
+        $this->assertStringNotContainsString('49', $html);
+        $this->assertStringNotContainsString('y' . '</p>', $html);
+    }
+
     public function testDocumentPlaceholderStillResolved(): void
     {
         $this->useAutoescapingRenderer();
