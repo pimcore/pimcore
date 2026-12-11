@@ -192,6 +192,9 @@ class NotificationEmailService extends AbstractNotificationService
 
         $mail->html($this->getHtmlBody($subjectType, $subject, $workflow, $action, $language, $mailPath, $deeplink));
 
+        // subject and body are already rendered and contain element data, they must be sent as they are
+        $mail->disableTwigRendering();
+
         $mail->send();
     }
 

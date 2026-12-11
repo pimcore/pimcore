@@ -2,6 +2,19 @@
 
 ## Pimcore 2026.4.0
 
+### [Mail] Twig rendering of mail content
+
+- When an Email document is rendered, the `{` character in string params (also in nested arrays) is replaced by
+  the HTML entity `&#123;` for the document template, so values printed by the template are not evaluated as Twig
+  afterwards. Mail clients display it as `{`. A document template that compares or measures such values sees the
+  encoded string. Placeholders in the document's editables still receive the original params.
+- New methods `Pimcore\Mail::disableTwigRendering()`, `enableTwigRendering()` and `isTwigRenderingEnabled()`: when
+  disabled, the subject, html and text are used exactly as set. By default the rendering stays enabled.
+  The workflow notification mail and the application logger error mail now use it.
+- The subject, html and text set on `Pimcore\Mail` are still evaluated as Twig templates by default. Do not
+  concatenate untrusted input into them; pass it via `setParams()` or disable the Twig rendering.
+  See [Pimcore Mail](../../09_Development_Tools/05_Email_Framework/01_Pimcore_Mail.md#twig-rendering-and-untrusted-input).
+
 ### [DataObjects] Change token and opting out of the hydration row lock
 
 The `objects` table has a new column `changeToken` (`DATETIME(6)`, migration `Version20261109120000`). The database

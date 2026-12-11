@@ -21,6 +21,7 @@ into the HTML with a `<style>` tag because image paths are also normalized.
 | Method                            | Description                                                                                                                                                                                                |
 |-----------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | disableLogging()                  | Disables email logging - by default it is enabled                                                                                                                                                          |
+| disableTwigRendering()            | Uses the subject, html and text exactly as set, without evaluating them as Twig templates - by default the Twig rendering is enabled (`enableTwigRendering()`, `isTwigRenderingEnabled()`) |
 | setParams(array)                  | Sets the parameters to the request object and the Twig engine                                                                                                                                             |
 | setParam($key, $value)            | Sets a single parameter to the request object and the Twig engine                                                                                                                                         |
 | isValidEmailAddress(emailAddress) | Static helper to validate a email address                                                                                                                                                                  |
@@ -74,5 +75,29 @@ $mail->embed($asset->getData(), 'logo', $asset->getMimeType());
 $mail->embedFromPath($asset->getRealFullPath(), 'logo', $asset->getMimeType());
 
 $mail->html("Embedded Image: <img src='cid:logo'>"); //image name(passed second argument in embed) as ref
+$mail->send();
+```
+
+## Twig Rendering and Untrusted Input
+
+The subject, the html and the text body set on `Pimcore\Mail`, as well as the rendered Email document, are
+evaluated as Twig templates (in the [Twig sandbox](../03_Security_and_Authentication/07_Twig_Sandbox_Object_Access.md)) with
+the params set via `setParams()`/`setParam()`. Therefore:
+
+- Never concatenate untrusted input (e.g. form data) into the subject or the body. Pass it as a param and use a
+  placeholder such as `{{ myParam }}` instead.
+- When rendering an Email document, the `{` character in string params (also in nested arrays) is replaced by the
+  HTML entity `&#123;` for the document template, so that printed values cannot form Twig syntax. Values printed
+  through getters of object params are not changed; pass untrusted data as plain string params.
+- If the content is already rendered or contains data that must be sent as it is, call `disableTwigRendering()`.
+  The subject, html and text are then used exactly as set; CSS embedding, URL normalization and the generated text
+  part still apply.
+
+```php
+$mail = new \Pimcore\Mail();
+$mail->to('example@pimcore.org');
+$mail->subject($alreadyRenderedSubject);
+$mail->html($alreadyRenderedHtml);
+$mail->disableTwigRendering();
 $mail->send();
 ```
