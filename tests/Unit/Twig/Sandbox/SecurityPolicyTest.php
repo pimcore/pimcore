@@ -813,6 +813,73 @@ final class SecurityPolicyTest extends TestCase
         );
     }
 
+    /**
+     * @return iterable<string, array{Editable, string}>
+     */
+    public static function editableRenderEntryPointsProvider(): iterable
+    {
+        foreach ([
+            'Renderlet' => Editable\Renderlet::class,
+            'Snippet' => Editable\Snippet::class,
+            'Areablock' => Editable\Areablock::class,
+            'Input' => Editable\Input::class,
+        ] as $label => $class) {
+            foreach (['frontend', 'FRONTEND', 'render', 'admin', 'renderIndex', 'content', 'blockStart'] as $method) {
+                yield $label . '::' . $method => [new $class(), $method];
+            }
+        }
+    }
+
+    /**
+     * @dataProvider editableRenderEntryPointsProvider
+     */
+    public function testEditableRenderEntryPointsAreBlockedByDefault(Editable $instance, string $method): void
+    {
+        $policy = new SecurityPolicy(
+            hardBlockedMethodPatterns: self::defaultSandboxSecurityPolicyConfig()['hard_blocked_method_patterns'],
+        );
+
+        $this->expectException(SecurityNotAllowedMethodError::class);
+        $policy->checkMethodAllowed($instance, $method);
+    }
+
+    /**
+     * @dataProvider editableRenderEntryPointsProvider
+     */
+    public function testEditableRenderEntryPointsAreBlockedWithoutPassedPatterns(Editable $instance, string $method): void
+    {
+        $policy = new SecurityPolicy();
+
+        $this->expectException(SecurityNotAllowedMethodError::class);
+        $policy->checkMethodAllowed($instance, $method);
+    }
+
+    /**
+     * @dataProvider editableRenderEntryPointsProvider
+     */
+    public function testEditableRenderEntryPointsAreBlockedInAllowlistMode(Editable $instance, string $method): void
+    {
+        $policy = new SecurityPolicy(
+            allowedClasses: [Editable::class, $instance::class],
+            hardBlockedMethodPatterns: self::defaultSandboxSecurityPolicyConfig()['hard_blocked_method_patterns'],
+        );
+
+        $this->expectException(SecurityNotAllowedMethodError::class);
+        $policy->checkMethodAllowed($instance, $method);
+    }
+
+    public function testEditableReadAccessorsStayReachableByDefault(): void
+    {
+        $policy = new SecurityPolicy(
+            hardBlockedMethodPatterns: self::defaultSandboxSecurityPolicyConfig()['hard_blocked_method_patterns'],
+        );
+        $renderlet = new Editable\Renderlet();
+
+        $policy->checkMethodAllowed($renderlet, 'getData');
+        $policy->checkMethodAllowed($renderlet, 'isEmpty');
+        $this->addToAssertionCount(2);
+    }
+
     public function testMalformedHardBlockedMethodPatternIsRejectedByConstructor(): void
     {
         $this->expectException(InvalidArgumentException::class);
