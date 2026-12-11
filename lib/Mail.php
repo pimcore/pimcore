@@ -119,6 +119,8 @@ class Mail extends Email
     /**
      * Whether the subject, html and text body are evaluated as Twig templates (with the params) on rendering.
      */
+    private const BRACE_PLACEHOLDER = "\u{E000}pimcore-lbrace\u{E000}";
+
     private bool $twigRenderingEnabled = true;
 
     /**
@@ -679,8 +681,9 @@ class Mail extends Email
     }
 
     /**
-     * Replaces "{" in string values (recursively in arrays) by its HTML entity, so that values printed
+     * Replaces "{" in string values (recursively in arrays) by a placeholder token, so that values printed
      * by a document template cannot form Twig delimiters when the rendered document is evaluated again.
+     * The token is replaced by "{" again after the second pass.
      *
      * @param array<mixed> $params
      *
@@ -690,7 +693,7 @@ class Mail extends Email
     {
         foreach ($params as $key => $value) {
             if (is_string($value)) {
-                $params[$key] = str_replace('{', '&#123;', $value);
+                $params[$key] = str_replace('{', self::BRACE_PLACEHOLDER, $value);
             } elseif (is_array($value)) {
                 $params[$key] = $this->escapeTwigDelimiters($value);
             }
@@ -779,6 +782,7 @@ class Mail extends Email
 
         // if the content was manually set with $obj->setBody(); this content will be used
         // and not the content of the Document!
+        $braceProtected = false;
         if (!$html) {
             // render document
             if ($this->getDocument() instanceof Model\Document) {
@@ -786,12 +790,16 @@ class Mail extends Email
                 $attributes = $this->escapeTwigDelimiters($this->getParams());
 
                 $html = Model\Document\Service::render($this->getDocument(), $attributes);
+                $braceProtected = true;
             }
         }
 
         $content = null;
         if ($html) {
             $content = $this->twigRenderingEnabled ? $this->renderParams($html, 'body') : $html;
+            if ($braceProtected) {
+                $content = str_replace(self::BRACE_PLACEHOLDER, '{', $content);
+            }
 
             // modifying the content e.g set absolute urls...
             $content = MailHelper::embedAndModifyCss($content, $this->getDocument());
