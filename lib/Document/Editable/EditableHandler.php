@@ -30,6 +30,7 @@ use Pimcore\Model\Document\Editable;
 use Pimcore\Model\Document\Editable\Area\Info;
 use Pimcore\Model\Document\PageSnippet;
 use Pimcore\Model\Translation;
+use Pimcore\Templating\TwigDefaultDelegatingEngine;
 use Pimcore\Tool;
 use Pimcore\Translation\Translator;
 use Psr\Log\LoggerAwareInterface;
@@ -435,6 +436,7 @@ class EditableHandler implements LoggerAwareInterface
     public function renderAction(string $controller, array $attributes = [], array $query = []): string|Response
     {
         $this->assertValidControllerReference($controller);
+        $this->assertNotInSandboxedRender($controller);
 
         $document = $attributes['document'] ?? null;
         if ($document && $document instanceof PageSnippet) {
@@ -482,6 +484,23 @@ class EditableHandler implements LoggerAwareInterface
             throw new InvalidControllerReferenceException(sprintf(
                 'Invalid controller reference "%s": expected the "Class::method" (or "service_id::method") ' .
                 'format. A bare function/callable name is not allowed as an editable controller.',
+                $controller,
+            ));
+        }
+    }
+
+    /**
+     * A controller rendered as a fragment runs with the identity of the user who renders the template.
+     * Sandboxed templates hold content written by other users and may only read data, so they must not
+     * reach the fragment renderer.
+     *
+     * @throws InvalidControllerReferenceException
+     */
+    private function assertNotInSandboxedRender(string $controller): void
+    {
+        if ($this->templating instanceof TwigDefaultDelegatingEngine && $this->templating->isSandboxed()) {
+            throw new InvalidControllerReferenceException(sprintf(
+                'Rendering the controller "%s" is not allowed while a sandboxed template is rendered.',
                 $controller,
             ));
         }
