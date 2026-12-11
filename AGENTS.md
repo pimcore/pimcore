@@ -6,6 +6,17 @@ Apply these guidelines when reviewing changes to PHP code or PHP behaviour.
 Follow affected callers, Symfony configuration, schemas, tests, and docs even
 when they are outside the changed PHP files.
 
+These guidelines restate the Pimcore PHP Coding Guidelines for review. Where
+the coding guidelines mark a rule as a recommendation rather than an
+obligation, this file words it as a preference, and a deviation from it is a
+note, not a violation.
+
+Pimcore is a framework. Its own guidelines carry the standing exception that
+parts of it have to stay open for customization, so a class, method, property
+or constant that is deliberately public, non-final or mutable as an extension
+point follows the guidelines rather than breaking them. Ask whether the PR
+made that choice deliberately before reporting it.
+
 ### Findings
 
 - Use the PR title, description, and discussion to understand the intended
@@ -14,12 +25,35 @@ when they are outside the changed PHP files.
   concrete impact. Anchor each finding to the smallest relevant changed line
   range. Explain what fails, under which conditions, and what the author
   should change.
+- Match the severity to the impact. P0 and P1 describe a concrete failure:
+  wrong behaviour, lost or corrupted data, a security hole, or a broken public
+  contract. A deviation from a preference in this file, with no path that
+  fails, is at most a P2 note.
+- Justify a finding by what breaks, not by a rule. A finding whose only
+  support is a citation of this file, without a caller, input, configuration,
+  or upgrade path that suffers, belongs in the summary rather than in an
+  inline finding.
+- This file does not override an established convention of the file or
+  construct under change. Where the changed file already follows a pattern for
+  the same construct, consistency with that pattern wins. Question the pattern
+  itself separately, not as a finding against the PR that follows it.
 - Inspect nearby legacy code for context. Leave unrelated issues and style
   preferences out of the review. State material verification gaps in the
   summary.
 - Skip formatting, line length, import order, unused imports, and routine
   diagnostics covered by CI. Report correctness, security, and compatibility
   issues even when static analysis passes.
+
+### Out of scope
+
+- Restating the PR description, the change summary, or a decision the PR makes
+  and documents deliberately.
+- Re-raising a break that the PR already labels, documents in the upgrade
+  notes, and targets at the right branch. Review whether that documentation is
+  complete and correct instead.
+- Speculation without a path. Where a concern cannot be traced to a caller,
+  input, or configuration in this repository, state it as a verification gap
+  in the summary.
 
 ### Behaviour and compatibility
 
@@ -31,7 +65,16 @@ when they are outside the changed PHP files.
   consistent.
 - Check compatibility of public APIs, subclass overrides, OpenAPI schemas,
   DTOs, and events. Name the affected caller or integration and describe the
-  break. Check whether an intentional break is documented.
+  break. Check whether an intentional break is documented: the `BC-BREAK`
+  label, an entry in the upgrade notes under the milestone's section, and a
+  target branch that may carry it (`2026.x` for features and breaking
+  changes, the maintenance branch for bug fixes).
+- Treat a changed default argument value on a symbol that is not `@internal`
+  as a break: it silently changes behaviour for every caller that omits the
+  argument. On a maintenance branch, expect the old default to stay, the
+  omitted argument to be detected, `trigger_deprecation()` to be called, and
+  the flip to be deferred. A security or bug fix is no exception; it belongs
+  at the call sites rather than in a flipped shared default.
 - For persisted or cached data, follow the write, rename, and delete paths.
   Check cleanup and invalidation against what subsequent reads return.
   Verify that PHP validation matches the database contract, including
@@ -58,20 +101,34 @@ when they are outside the changed PHP files.
 - Use the narrowest visibility. Mark new classes `@internal` unless they are
   intentional extension points or public APIs.
 - Prefer constructor injection, interface dependencies, and `readonly` where
-  the lifecycle permits it. Add setters only where mutation is needed.
-- Catch specific exceptions where recovery is possible. Preserve the original
-  exception when wrapping it in a domain exception. Reserve `Throwable` for
-  boundaries that deliberately handle all failures. Explain intentional
-  exception swallowing.
-- Prefer guard clauses and explicit checks where `empty()` would conflate
-  values such as `0`, `"0"`, and `null`.
-- Declare new public constants only in interfaces. Flag public constants
-  introduced outside an interface as violations of Pimcore's coding guidelines.
-  For existing public constants, check backward compatibility before suggesting
-  a move or removal.
+  the lifecycle permits it. Add setters only where mutation is needed. Do not
+  ask for an interface over a value object, DTO, or mapped request object.
+- Require a domain exception that derives from an SPL or Symfony exception,
+  and preserve the original exception when wrapping it. Reserve `Throwable`
+  for boundaries that deliberately handle all failures. Flag an empty catch
+  block, and expect an explanation for intentional exception swallowing.
+  Expect the non-runtime exceptions of a method in the docblock of the
+  interface that declares it, or of the method itself where no interface does.
+- Prefer guard clauses and explicit checks. Flag an implicit type conversion
+  in a condition, and `empty()` where it would conflate values such as `0`,
+  `"0"`, `[]`, and `null`.
+- Expect constants to be private by default. Prefer an interface for a new
+  public constant that forms a contract an implementer has to honour. Do not
+  flag a constant added to a class that already holds a registry of related
+  public constants, such as the event name classes in `lib/Event`: a registry
+  split across a class and an interface serves nobody, and consistency with
+  the surrounding file wins. For existing public constants, check backward
+  compatibility before suggesting a move or removal.
 - Prefer enums for closed sets in new code and typed objects for records with
-  a stable shape. Keep value objects immutable and self-validating. Preserve
-  existing scalar contracts at public boundaries.
+  a stable shape, required where they are part of a public API. Keep value
+  objects immutable and self-validating. Preserve existing scalar contracts at
+  public boundaries, including event names, element types, and other string
+  constants that integrators pass, store, or dispatch on; an enum is not worth
+  a break there.
+- Flag a call that mixes positional and named arguments. Expect named
+  arguments where a call passes several optional or defaulted parameters.
+- Flag a new third-party dependency in `composer.json`. It needs sign-off from
+  a software architect, so name it in the summary rather than assuming it.
 - Follow Symfony conventions and use the framework's existing mechanisms.
   Flag duplicated business rules when the copies can diverge.
 - For DBAL, bind values as parameters. Use `quote()` only when binding a value
@@ -83,8 +140,10 @@ when they are outside the changed PHP files.
 
 - Flag missing documentation or upgrade notes when users or integrators need
   them to understand an observable change.
-- Verify that upgrade notes are in the canonical file and under the correct
-  release section on the target branch.
+- Verify that upgrade notes are in `doc/13_Upgrade_Notes/README.md`, under a
+  `## Pimcore <version>` section that matches the milestone of the PR, and
+  that an entry carries the area and change-type prefixes the neighbouring
+  entries use.
 - For database schema changes, check both the migration and `install.sql`
   so upgraded and fresh installations agree.
 
@@ -95,7 +154,8 @@ when they are outside the changed PHP files.
   and assumptions against the branch under review.
 - Trace untrusted input through deserialization, authentication,
   authorization, SQL, and file handling. Check validation, authorization,
-  and context-appropriate escaping at the relevant boundaries.
+  and context-appropriate escaping at the relevant boundaries. Expect escaping
+  where it is relevant to the sink, not blanket escaping at the entry point.
 - For changes to authentication, routing, or policy enforcement, trace the
   affected framework entry point and any relevant proxy, configuration, or
   fallback path. Check that the intended protection holds across those paths.
