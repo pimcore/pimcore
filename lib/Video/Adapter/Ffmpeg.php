@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace Pimcore\Video\Adapter;
 
 use Exception;
+use InvalidArgumentException;
 use Pimcore\Logger;
 use Pimcore\Tool\Console;
 use Pimcore\Video\AdapterInterface;
@@ -24,6 +25,8 @@ use Symfony\Component\Process\Process;
  */
 class Ffmpeg implements AdapterInterface
 {
+    private const COLOR_CHANNEL_MIXER_EFFECT_PATTERN = '/^-?(\d+\.?\d*|\.\d+)(:-?(\d+\.?\d*|\.\d+)){0,15}\z/';
+
     public int $videoBitrate;
 
     public int $audioBitrate;
@@ -533,8 +536,22 @@ class Ffmpeg implements AdapterInterface
 
     public function colorChannelMixer(?string $effect = null): void
     {
-        if (!empty($effect)) {
-            $this->videoFilter[] = 'colorchannelmixer='.$effect;
+        if ($effect === null || $effect === '') {
+            return;
         }
+
+        if (!self::isValidColorChannelMixerEffect($effect)) {
+            throw new InvalidArgumentException('Invalid colorChannelMixer effect, expected numbers separated by ":"');
+        }
+
+        $this->videoFilter[] = 'colorchannelmixer='.$effect;
+    }
+
+    /**
+     * Accepts 1 to 16 optionally signed decimal numbers separated by ":".
+     */
+    public static function isValidColorChannelMixerEffect(string $effect): bool
+    {
+        return preg_match(self::COLOR_CHANNEL_MIXER_EFFECT_PATTERN, $effect) === 1;
     }
 }
