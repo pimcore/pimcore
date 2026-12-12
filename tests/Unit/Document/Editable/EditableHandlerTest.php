@@ -27,12 +27,12 @@ use Pimcore\HttpKernel\BundleLocator\BundleLocatorInterface;
 use Pimcore\HttpKernel\WebPathResolver;
 use Pimcore\Model\Document\Editable\Areablock;
 use Pimcore\Model\Translation;
+use Pimcore\Templating\TwigDefaultDelegatingEngine;
 use Pimcore\Tests\Support\Test\TestCase;
 use Pimcore\Tool;
 use Pimcore\Tool\Console;
 use Pimcore\Translation\Translator;
 use ReflectionClassConstant;
-use Twig\Extension\SandboxExtension;
 use Symfony\Bridge\Twig\Extension\HttpKernelRuntime;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpFoundation\Request;
@@ -428,23 +428,31 @@ final class EditableHandlerTest extends TestCase
         (new ControllerResolver())->getController($request);
     }
 
-    /**
-     * The guard has to follow the state of Twig's own sandbox extension, whichever templating engine
-     * (original, decorated or replaced) the handler was wired with.
-     */
-    public function testRenderActionIsRefusedWhileTheTwigSandboxIsActive(): void
+    public function testRenderActionIsRefusedWhileASandboxedRenderIsInProgress(): void
     {
-        $container = Pimcore::getContainer();
-        $handler = $container->get(EditableHandler::class);
-        $sandbox = $container->get('pimcore.templating.engine.delegating')->getTwigEnvironment()->getExtension(SandboxExtension::class);
+        $engine = Pimcore::getContainer()->get('pimcore.templating.engine.delegating');
+        self::assertInstanceOf(TwigDefaultDelegatingEngine::class, $engine);
 
-        $sandbox->enableSandbox();
+        $requestHelper = $this->createMock(RequestHelper::class);
+        $requestHelper->method('hasCurrentRequest')->willReturn(false);
+        $requestHelper->method('createRequestWithContext')->willReturn(Request::create('/'));
+
+        $fragmentRenderer = $this->createMock(FragmentRendererInterface::class);
+        $fragmentRenderer->expects($this->never())->method('render');
+
+        $handler = $this->createHandler(
+            requestHelper: $requestHelper,
+            fragmentRenderer: $fragmentRenderer,
+            templating: $engine,
+        );
+
+        $engine->getTwigEnvironment(true);
 
         try {
             $this->expectException(InvalidControllerReferenceException::class);
             $handler->renderAction('App\\Controller\\FooController::barAction');
         } finally {
-            $sandbox->disableSandbox();
+            $engine->disableSandboxExtensionFromTwigEnvironment();
         }
     }
 
@@ -525,6 +533,7 @@ final class EditableHandlerTest extends TestCase
         string $name = 'Teaser',
         ?RequestHelper $requestHelper = null,
         ?FragmentRendererInterface $fragmentRenderer = null,
+        ?EngineInterface $templating = null,
     ): EditableHandler {
         $brick = $this->createMock(AreabrickInterface::class);
         $brick->method('getId')->willReturn('teaser');
@@ -538,7 +547,7 @@ final class EditableHandlerTest extends TestCase
 
         return new EditableHandler(
             $brickManager,
-            $this->createMock(EngineInterface::class),
+            $templating ?? $this->createMock(EngineInterface::class),
             $this->createMock(BundleLocatorInterface::class),
             $this->createMock(WebPathResolver::class),
             $requestHelper ?? $this->createMock(RequestHelper::class),
