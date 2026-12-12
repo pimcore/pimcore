@@ -197,7 +197,7 @@ The chain runs sequentially and yields a single output, so a missing binary only
 step is skipped — the remaining ones still run. `Pimcore\Image\Optimizer` then keeps the smallest
 result across all registered optimizer *services*; out of the box there is only one such service,
 so the chain's output is what gets written back to thumbnail storage. Optimization is triggered
-through the `pimcore_image_optimize` queue and can be run manually:
+through the `pimcore_asset_update` queue and can be run manually:
 
 ```bash
 bin/console pimcore:thumbnails:optimize-images
