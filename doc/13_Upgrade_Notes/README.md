@@ -1,5 +1,12 @@
 # Upgrade Notes
 
+## Pimcore 2027.1.0
+
+### [Core]
+- [Events][BC-Break] An auto-save (draft) of a data object, page or snippet, i.e. `saveVersion()` with `$isAutoSave = true`, as Pimcore Studio and the Classic Admin UI do it while an element is edited, no longer dispatches `DataObjectEvents::PRE_UPDATE`, `POST_UPDATE` and `POST_UPDATE_FAILURE` (`DocumentEvents::*` for pages and snippets). It dispatches the new `DataObjectEvents::PRE_AUTO_SAVE`, `POST_AUTO_SAVE`, `POST_AUTO_SAVE_FAILURE` (`pimcore.dataobject.preAutoSave`, `postAutoSave`, `postAutoSaveFailure`) and `DocumentEvents::PRE_AUTO_SAVE`, `POST_AUTO_SAVE`, `POST_AUTO_SAVE_FAILURE` (`pimcore.document.preAutoSave`, `postAutoSave`, `postAutoSaveFailure`) instead, with the same event classes and arguments (`saveVersionOnly`, `isAutoSave`, `exception`). Listeners of the update events no longer have to skip drafts, so a check like `$event->hasArgument('isAutoSave') && $event->getArgument('isAutoSave')` in such a listener is now always false and can be removed. The `isAutoSave` argument is still set (`false` on the update events).
+    - Who is affected: code that relied on the update events to see drafts (e.g. to validate or enrich the data of a draft, or to react to every Studio edit). Subscribe to the auto-save events in addition. The core listeners `PermissionCacheInvalidationListener`, `CdnPurgeListener` and `StaticPageGeneratorListener` are not triggered by drafts any more either (the latter two skipped version-only saves already).
+    - Assets have no auto-saves and are not affected. A regular `save()`, `saveVersion()` without `$isAutoSave` and the `existingVersion` flow dispatch the same events as before. See [Events of Auto-Saves](../05_Content_Management_Features/01_Versioning.md#events-of-auto-saves-drafts).
+
 ## Pimcore 2026.4.0
 
 ### [Assets]
