@@ -1,5 +1,10 @@
 # Upgrade Notes
 
+## Pimcore 2027.1.0
+
+### [DataObjects]
+- [Quantity Value] **BC break:** A mandatory `QuantityValue` / `InputQuantityValue` field configured with a default value but no default unit no longer skips its mandatory check when a new object is created. Such a default resolves to an incomplete value without unit, which was persisted although the field's own validation rejects it. Creating an object with that field left empty now throws a `Pimcore\Model\Element\ValidationException` ("Empty mandatory field"), like the mirror case (default unit without default value) already did. Configure a default unit on the affected fields in the class definition, or set a unit before the first save. Saving an existing object with such an incomplete value already failed the mandatory check before, that is unchanged.
+
 ## Pimcore 2026.4.0
 
 ### [Assets]
