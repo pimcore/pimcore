@@ -58,6 +58,9 @@ use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpFoundation\ServerBag;
 use Symfony\Component\HttpFoundation\Session\SessionInterface;
 use Symfony\Component\Yaml\Yaml;
+use Twig\Environment;
+use Twig\Extension\SandboxExtension;
+use Twig\Loader\ArrayLoader;
 use Twig\Sandbox\SecurityNotAllowedFunctionError;
 use Twig\Sandbox\SecurityNotAllowedMethodError;
 use Twig\Sandbox\SecurityNotAllowedPropertyError;
@@ -704,6 +707,31 @@ final class SecurityPolicyTest extends TestCase
 
         $this->expectException(SecurityNotAllowedMethodError::class);
         $policy->checkMethodAllowed($instance, $method);
+    }
+
+    public function testEditableImplicitStringConversionIsDenied(): void
+    {
+        $policy = new SecurityPolicy();
+
+        $this->expectException(SecurityNotAllowedMethodError::class);
+        $policy->checkMethodAllowed(new Editable\Renderlet(), '__toString');
+    }
+
+    public function testEditableImplicitStringConversionIsDeniedInAllowlistMode(): void
+    {
+        $policy = new SecurityPolicy(allowedClasses: [Editable\Renderlet::class]);
+
+        $this->expectException(SecurityNotAllowedMethodError::class);
+        $policy->checkMethodAllowed(new Editable\Renderlet(), '__toString');
+    }
+
+    public function testEditableOutputInSandboxedTemplateIsRejected(): void
+    {
+        $twig = new Environment(new ArrayLoader(['t' => '{{ editable }}']));
+        $twig->addExtension(new SandboxExtension(new SecurityPolicy(allowedFilters: ['escape']), true));
+
+        $this->expectException(SecurityNotAllowedMethodError::class);
+        $twig->render('t', ['editable' => new Editable\Renderlet()]);
     }
 
     public function testAuditedDelegatedListingReadsAndOwnMagicAccessorsStayReachable(): void
