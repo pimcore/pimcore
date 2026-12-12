@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace Pimcore\Model\DataObject\ClassDefinition;
 
+use Closure;
 use Exception;
 use Pimcore;
 use Pimcore\Loader\ImplementationLoader\LoaderInterface;
@@ -20,6 +21,7 @@ use Pimcore\Logger;
 use Pimcore\Model\DataObject;
 use Pimcore\Model\DataObject\ClassDefinition\Data\VarExporterInterface;
 use Pimcore\Tool;
+use ReflectionClass;
 
 class Service
 {
@@ -43,6 +45,96 @@ class Service
         self::$doRemoveDynamicOptions = $doRemoveDynamicOptions;
     }
 
+    /**
+     * The properties of the data types that were never part of the exported definition, because they have always
+     * been `protected` state of the data type.
+     */
+    private const NOT_EXPORTED_PROPERTIES = [
+        'referencedFields',
+        'translator',
+        'blockedVarsForExport',
+        'fieldDefinitionsCache',
+        'loadedLazyKeys',
+    ];
+
+    /**
+     * @var array<string, bool>
+     */
+    private static array $exportedPropertyCache = [];
+
+    /**
+     * Tells if a property of a layout or data definition belongs to its exported state: everything that can be
+     * read from the outside, and the `protected` properties declared by the core data types (apart from
+     * their internal state). `protected` properties of data types of other bundles are never exported.
+     *
+     * @internal
+     */
+    public static function isExportedProperty(object $definition, string $propertyName): bool
+    {
+        $cacheKey = $definition::class . '::' . $propertyName;
+        if (isset(self::$exportedPropertyCache[$cacheKey])) {
+            return self::$exportedPropertyCache[$cacheKey];
+        }
+
+        $exported = true; // dynamic properties are public
+        $class = new ReflectionClass($definition);
+        if ($class->hasProperty($propertyName)) {
+            $property = $class->getProperty($propertyName);
+            $exported = $property->isPublic()
+                || (
+                    $property->isProtected()
+                    && str_starts_with($property->getDeclaringClass()->getName(), 'Pimcore\\Model\\DataObject\\ClassDefinition\\Data\\')
+                    && !in_array($propertyName, self::NOT_EXPORTED_PROPERTIES, true)
+                );
+        }
+
+        return self::$exportedPropertyCache[$cacheKey] = $exported;
+    }
+
+    /**
+     * The exported state of a layout or data definition as an array keyed by property name, i.e. the properties
+     * `isExportedProperty()` accepts, whatever their visibility. This is what `(array) $definition` used to return
+     * while all of them were public: a cast prefixes the keys of the `protected` properties, which
+     * `Data::setValues()` and `VarExporterInterface::__set_state()` do not match.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>
+     */
+    public static function getExportedProperties(object $definition): array
+    {
+        $properties = Closure::bind(static fn (object $object): array => get_object_vars($object), null, $definition::class)($definition);
+
+        return array_filter(
+            $properties,
+            static fn (string|int $propertyName): bool => self::isExportedProperty($definition, (string) $propertyName),
+            ARRAY_FILTER_USE_KEY
+        );
+    }
+
+    /**
+     * Unsets the given properties of a layout or data definition, as far as they belong to its exported state.
+     *
+     * The properties of the data types may be `protected` or `protected(set)`, which also forbids `unset()` from
+     * outside of the class hierarchy, so they are unset in the scope of the object's own class.
+     *
+     * @internal
+     *
+     * @param string[] $propertyNames
+     */
+    public static function unsetProperties(object $object, array $propertyNames): void
+    {
+        $unset = static function (object $object, array $propertyNames): void {
+            foreach ($propertyNames as $propertyName) {
+                if (Service::isExportedProperty($object, $propertyName) && isset($object->{$propertyName})) {
+                    unset($object->{$propertyName});
+                }
+            }
+        };
+
+        Closure::bind($unset, null, $object::class)($object, $propertyNames);
+    }
+
     public static function generateClassDefinitionJson(DataObject\ClassDefinition $class): string
     {
         $class = clone $class;
@@ -62,16 +154,7 @@ class Service
     private static function removeDynamicOptionsFromLayoutDefinition(mixed &$layout): void
     {
         if ($layout instanceof VarExporterInterface) {
-            $blockedVars = $layout->resolveBlockedVars();
-            foreach ($blockedVars as $blockedVar) {
-                if (isset($layout->{$blockedVar})) {
-                    unset($layout->{$blockedVar});
-                }
-            }
-
-            if (isset($layout->blockedVarsForExport)) {
-                unset($layout->blockedVarsForExport);
-            }
+            self::unsetProperties($layout, [...$layout->resolveBlockedVars(), 'blockedVarsForExport']);
         }
 
         if (method_exists($layout, 'getChildren')) {
@@ -80,7 +163,7 @@ class Service
                 foreach ($children as $child) {
                     if ($child instanceof DataObject\ClassDefinition\Data\Select) {
                         if (!$child->useConfiguredOptions() && $child->getOptionsProviderClass()) {
-                            $child->options = null;
+                            $child->setOptions(null);
                         }
                     }
                     self::removeDynamicOptionsFromLayoutDefinition($child);

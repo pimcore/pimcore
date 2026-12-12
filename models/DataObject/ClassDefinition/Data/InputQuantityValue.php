@@ -33,7 +33,7 @@ class InputQuantityValue extends AbstractQuantityValue
     /**
      * @internal
      */
-    public string|null $defaultValue = null;
+    public protected(set) string|null $defaultValue = null;
 
     public function getDefaultValue(): string|null
     {

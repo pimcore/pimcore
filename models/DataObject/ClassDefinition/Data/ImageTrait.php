@@ -27,12 +27,12 @@ trait ImageTrait
     /**
      * @internal
      */
-    public string $uploadPath;
+    protected string $uploadPath;
 
     /**
      * @internal
      */
-    public string $searchPath = '';
+    protected string $searchPath = '';
 
     /**
      * @return $this

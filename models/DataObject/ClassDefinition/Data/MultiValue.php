@@ -92,7 +92,7 @@ class MultiValue extends Data implements
      *
      * @var array<int, array<string, string>>
      */
-    public array $variants = [];
+    protected array $variants = [];
 
     /**
      * Whether the default variant, the slot of a value that names no variant, is permitted. On by
@@ -100,14 +100,14 @@ class MultiValue extends Data implements
      *
      * @internal
      */
-    public bool $unqualifiedValue = true;
+    public protected(set) bool $unqualifiedValue = true;
 
     /**
      * The label of the default variant slot, or null for none - the way a declared variant carries one.
      *
      * @internal
      */
-    public ?string $unqualifiedValueLabel = null;
+    protected ?string $unqualifiedValueLabel = null;
 
     /**
      * The inner type of the key, or null for a definition blob that names none - a stored key config
@@ -116,12 +116,12 @@ class MultiValue extends Data implements
      *
      * @internal
      */
-    public ?string $delegateDatatype = null;
+    protected ?string $delegateDatatype = null;
 
     /**
      * @internal
      */
-    public Data|array|null $delegate = null;
+    protected Data|array|null $delegate = null;
 
     /**
      * @return array<int, array<string, string>>

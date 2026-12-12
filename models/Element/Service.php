@@ -883,6 +883,11 @@ class Service extends Model\AbstractModel
             return $data;
         }
 
+        // a class definition holds no references to elements, and its properties must not be written from here
+        if ($data instanceof DataObject\ClassDefinition\Data) {
+            return $data;
+        }
+
         if ($data instanceof ElementInterface && !$initial) {
             return self::getElementById(self::getElementType($data), $data->getId());
         }
