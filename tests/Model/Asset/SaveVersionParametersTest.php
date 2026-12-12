@@ -20,6 +20,7 @@ use Pimcore\Event\Model\AssetEvent;
 use Pimcore\Model\Asset;
 use Pimcore\Tests\Support\Test\ModelTestCase;
 use Pimcore\Tests\Support\Util\TestHelper;
+use ReflectionMethod;
 use TypeError;
 
 /**
@@ -140,6 +141,17 @@ class SaveVersionParametersTest extends ModelTestCase
         $this->assertSame('customValue', $capturedArguments['customParameter']);
         $this->assertTrue($capturedArguments['saveVersionOnly']);
         $this->assertSame($listenerException, $capturedArguments['exception']);
+    }
+
+    public function testParametersIsARegularSignatureParameter(): void
+    {
+        $parameters = (new ReflectionMethod(Asset::class, 'saveVersion'))->getParameters();
+
+        $this->assertCount(4, $parameters);
+        $this->assertSame('parameters', $parameters[3]->getName());
+        $this->assertSame('array', (string) $parameters[3]->getType());
+        $this->assertTrue($parameters[3]->isDefaultValueAvailable());
+        $this->assertSame([], $parameters[3]->getDefaultValue());
     }
 
     public function testSaveVersionRejectsNonArrayParameters(): void
