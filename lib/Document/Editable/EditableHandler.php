@@ -30,6 +30,7 @@ use Pimcore\Model\Document\Editable;
 use Pimcore\Model\Document\Editable\Area\Info;
 use Pimcore\Model\Document\PageSnippet;
 use Pimcore\Model\Translation;
+use Pimcore\Templating\TwigDefaultDelegatingEngine;
 use Pimcore\Tool;
 use Pimcore\Translation\Translator;
 use Psr\Log\LoggerAwareInterface;
@@ -44,6 +45,8 @@ use Symfony\Component\Templating\EngineInterface;
 use Symfony\Component\Translation\TranslatorBagInterface;
 use Symfony\Contracts\Translation\LocaleAwareInterface;
 use Symfony\Contracts\Translation\TranslatorInterface;
+use Twig\Environment;
+use Twig\Extension\SandboxExtension;
 
 /**
  * @internal
@@ -58,6 +61,8 @@ class EditableHandler implements LoggerAwareInterface
      * @deprecated since 12.3, will be removed in 13.0. Use Twig\Environment instead.
      */
     protected EngineInterface $templating;
+
+    private ?Environment $twig;
 
     protected BundleLocatorInterface $bundleLocator;
 
@@ -107,8 +112,10 @@ class EditableHandler implements LoggerAwareInterface
         EditmodeResolver $editmodeResolver,
         HttpKernelRuntime $httpKernelRuntime,
         FragmentRendererInterface $fragmentRenderer,
-        RequestStack $requestStack
+        RequestStack $requestStack,
+        ?Environment $twig = null
     ) {
+        $this->twig = $twig;
         $this->brickManager = $brickManager;
         $this->templating = $templating;
         $this->bundleLocator = $bundleLocator;
@@ -435,6 +442,7 @@ class EditableHandler implements LoggerAwareInterface
     public function renderAction(string $controller, array $attributes = [], array $query = []): string|Response
     {
         $this->assertValidControllerReference($controller);
+        $this->assertNotInSandboxedRender($controller);
 
         $document = $attributes['document'] ?? null;
         if ($document && $document instanceof PageSnippet) {
@@ -485,6 +493,34 @@ class EditableHandler implements LoggerAwareInterface
                 $controller,
             ));
         }
+    }
+
+    /**
+     * A controller rendered as a fragment runs with the identity of the user who renders the template.
+     * Sandboxed templates hold content written by other users and may only read data, so they must not
+     * reach the fragment renderer.
+     *
+     * @throws InvalidControllerReferenceException
+     */
+    private function assertNotInSandboxedRender(string $controller): void
+    {
+        if ($this->isSandboxedRenderInProgress()) {
+            throw new InvalidControllerReferenceException(sprintf(
+                'Rendering the controller "%s" is not allowed while a sandboxed template is rendered.',
+                $controller,
+            ));
+        }
+    }
+
+    private function isSandboxedRenderInProgress(): bool
+    {
+        if ($this->twig?->hasExtension(SandboxExtension::class) === true
+            && $this->twig->getExtension(SandboxExtension::class)->isSandboxed()
+        ) {
+            return true;
+        }
+
+        return $this->templating instanceof TwigDefaultDelegatingEngine && $this->templating->isSandboxed();
     }
 
     public function addDocumentAttributes(PageSnippet $document, array $attributes = []): array

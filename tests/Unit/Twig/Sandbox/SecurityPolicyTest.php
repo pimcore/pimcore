@@ -58,6 +58,9 @@ use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpFoundation\ServerBag;
 use Symfony\Component\HttpFoundation\Session\SessionInterface;
 use Symfony\Component\Yaml\Yaml;
+use Twig\Environment;
+use Twig\Extension\SandboxExtension;
+use Twig\Loader\ArrayLoader;
 use Twig\Sandbox\SecurityNotAllowedFunctionError;
 use Twig\Sandbox\SecurityNotAllowedMethodError;
 use Twig\Sandbox\SecurityNotAllowedPropertyError;
@@ -617,9 +620,7 @@ final class SecurityPolicyTest extends TestCase
         // established read operations of listings and editables on models
         $policy->checkMethodAllowed(new DataObjectListing(), 'count');
         $policy->checkMethodAllowed(new DataObjectListing(), 'load');
-        $policy->checkMethodAllowed($this->createStub(Editable\Input::class), 'render');
-        $policy->checkMethodAllowed($this->createStub(Editable\Areablock::class), 'renderIndex');
-        $this->addToAssertionCount(17);
+        $this->addToAssertionCount(15);
     }
 
     /**
@@ -706,6 +707,31 @@ final class SecurityPolicyTest extends TestCase
 
         $this->expectException(SecurityNotAllowedMethodError::class);
         $policy->checkMethodAllowed($instance, $method);
+    }
+
+    public function testEditableImplicitStringConversionIsDenied(): void
+    {
+        $policy = new SecurityPolicy();
+
+        $this->expectException(SecurityNotAllowedMethodError::class);
+        $policy->checkMethodAllowed(new Editable\Renderlet(), '__toString');
+    }
+
+    public function testEditableImplicitStringConversionIsDeniedInAllowlistMode(): void
+    {
+        $policy = new SecurityPolicy(allowedClasses: [Editable\Renderlet::class]);
+
+        $this->expectException(SecurityNotAllowedMethodError::class);
+        $policy->checkMethodAllowed(new Editable\Renderlet(), '__toString');
+    }
+
+    public function testEditableOutputInSandboxedTemplateIsRejected(): void
+    {
+        $twig = new Environment(new ArrayLoader(['t' => '{{ editable }}']));
+        $twig->addExtension(new SandboxExtension(new SecurityPolicy(allowedFilters: ['escape']), true));
+
+        $this->expectException(SecurityNotAllowedMethodError::class);
+        $twig->render('t', ['editable' => new Editable\Renderlet()]);
     }
 
     public function testAuditedDelegatedListingReadsAndOwnMagicAccessorsStayReachable(): void
@@ -811,6 +837,73 @@ final class SecurityPolicyTest extends TestCase
             self::defaultSandboxSecurityPolicyConfig()['hard_blocked_method_patterns'],
             $builtIn,
         );
+    }
+
+    /**
+     * @return iterable<string, array{Editable, string}>
+     */
+    public static function editableRenderEntryPointsProvider(): iterable
+    {
+        foreach ([
+            'Renderlet' => Editable\Renderlet::class,
+            'Snippet' => Editable\Snippet::class,
+            'Areablock' => Editable\Areablock::class,
+            'Input' => Editable\Input::class,
+        ] as $label => $class) {
+            foreach (['frontend', 'FRONTEND', 'render', 'admin', 'renderIndex', 'content', 'blockStart'] as $method) {
+                yield $label . '::' . $method => [new $class(), $method];
+            }
+        }
+    }
+
+    /**
+     * @dataProvider editableRenderEntryPointsProvider
+     */
+    public function testEditableRenderEntryPointsAreBlockedByDefault(Editable $instance, string $method): void
+    {
+        $policy = new SecurityPolicy(
+            hardBlockedMethodPatterns: self::defaultSandboxSecurityPolicyConfig()['hard_blocked_method_patterns'],
+        );
+
+        $this->expectException(SecurityNotAllowedMethodError::class);
+        $policy->checkMethodAllowed($instance, $method);
+    }
+
+    /**
+     * @dataProvider editableRenderEntryPointsProvider
+     */
+    public function testEditableRenderEntryPointsAreBlockedWithoutPassedPatterns(Editable $instance, string $method): void
+    {
+        $policy = new SecurityPolicy();
+
+        $this->expectException(SecurityNotAllowedMethodError::class);
+        $policy->checkMethodAllowed($instance, $method);
+    }
+
+    /**
+     * @dataProvider editableRenderEntryPointsProvider
+     */
+    public function testEditableRenderEntryPointsAreBlockedInAllowlistMode(Editable $instance, string $method): void
+    {
+        $policy = new SecurityPolicy(
+            allowedClasses: [Editable::class, $instance::class],
+            hardBlockedMethodPatterns: self::defaultSandboxSecurityPolicyConfig()['hard_blocked_method_patterns'],
+        );
+
+        $this->expectException(SecurityNotAllowedMethodError::class);
+        $policy->checkMethodAllowed($instance, $method);
+    }
+
+    public function testEditableReadAccessorsStayReachableByDefault(): void
+    {
+        $policy = new SecurityPolicy(
+            hardBlockedMethodPatterns: self::defaultSandboxSecurityPolicyConfig()['hard_blocked_method_patterns'],
+        );
+        $renderlet = new Editable\Renderlet();
+
+        $policy->checkMethodAllowed($renderlet, 'getData');
+        $policy->checkMethodAllowed($renderlet, 'isEmpty');
+        $this->addToAssertionCount(2);
     }
 
     public function testMalformedHardBlockedMethodPatternIsRejectedByConstructor(): void

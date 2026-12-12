@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace Pimcore\Tests\Unit\Document\Editable;
 
 use PHPUnit\Framework\MockObject\MockObject;
+use Pimcore;
 use Pimcore\Cache\RuntimeCache;
 use Pimcore\Document\Editable\EditableHandler;
 use Pimcore\Document\Editable\Exception\InvalidControllerReferenceException;
@@ -26,6 +27,7 @@ use Pimcore\HttpKernel\BundleLocator\BundleLocatorInterface;
 use Pimcore\HttpKernel\WebPathResolver;
 use Pimcore\Model\Document\Editable\Areablock;
 use Pimcore\Model\Translation;
+use Pimcore\Templating\TwigDefaultDelegatingEngine;
 use Pimcore\Tests\Support\Test\TestCase;
 use Pimcore\Tool;
 use Pimcore\Tool\Console;
@@ -426,6 +428,34 @@ final class EditableHandlerTest extends TestCase
         (new ControllerResolver())->getController($request);
     }
 
+    public function testRenderActionIsRefusedWhileASandboxedRenderIsInProgress(): void
+    {
+        $engine = Pimcore::getContainer()->get('pimcore.templating.engine.delegating');
+        self::assertInstanceOf(TwigDefaultDelegatingEngine::class, $engine);
+
+        $requestHelper = $this->createMock(RequestHelper::class);
+        $requestHelper->method('hasCurrentRequest')->willReturn(false);
+        $requestHelper->method('createRequestWithContext')->willReturn(Request::create('/'));
+
+        $fragmentRenderer = $this->createMock(FragmentRendererInterface::class);
+        $fragmentRenderer->expects($this->never())->method('render');
+
+        $handler = $this->createHandler(
+            requestHelper: $requestHelper,
+            fragmentRenderer: $fragmentRenderer,
+            templating: $engine,
+        );
+
+        $engine->getTwigEnvironment(true);
+
+        try {
+            $this->expectException(InvalidControllerReferenceException::class);
+            $handler->renderAction('App\\Controller\\FooController::barAction');
+        } finally {
+            $engine->disableSandboxExtensionFromTwigEnvironment();
+        }
+    }
+
     public function testControllerResolverWouldResolveTheConsoleGadgetWithoutTheCheck(): void
     {
         // pins down why the attribute is needed: without it, the qualified callable is resolved
@@ -503,6 +533,7 @@ final class EditableHandlerTest extends TestCase
         string $name = 'Teaser',
         ?RequestHelper $requestHelper = null,
         ?FragmentRendererInterface $fragmentRenderer = null,
+        ?EngineInterface $templating = null,
     ): EditableHandler {
         $brick = $this->createMock(AreabrickInterface::class);
         $brick->method('getId')->willReturn('teaser');
@@ -516,7 +547,7 @@ final class EditableHandlerTest extends TestCase
 
         return new EditableHandler(
             $brickManager,
-            $this->createMock(EngineInterface::class),
+            $templating ?? $this->createMock(EngineInterface::class),
             $this->createMock(BundleLocatorInterface::class),
             $this->createMock(WebPathResolver::class),
             $requestHelper ?? $this->createMock(RequestHelper::class),

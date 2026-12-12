@@ -98,6 +98,13 @@ delete, rename or overwrite elements it was handed (or looked up via `pimcore_ob
   `delete`, `save`, `dump`, `update`, `create`, `trigger`, `rename`, `generate`, `rewrite`,
   `enable`, `disable`, `batch`, `import`, `lock`, `restore` or `flush` is blocked (e.g. `setHtml()`,
   `enrichLayoutDefinition()`); read-only getters such as `getName()` or `getHtml()` stay callable.
+- On `Pimcore\Model\Document\Editable` (document editables, e.g. returned by the `pimcore_*`
+  editable functions) the rendering entry points `frontend`, `admin`, `render`, `renderIndex`,
+  `content`, `start`, `end`, `loop`, `blockStart`, `blockEnd`, `blockControls`, `blockConstruct`
+  and `blockDestruct` are blocked (case-insensitive, exact names): they render controllers or
+  nested templates instead of reading content. Read accessors such as `getData()` or `isEmpty()`
+  stay callable. Independently of the policy, controller references of editables (renderlets,
+  snippets) are never rendered while a sandboxed render is in progress.
 - On field definitions the admin-UI (de)serialisation methods (every method whose name
   contains `editmode`, e.g. `getDataFromEditmode`) are blocked too: they accept
   caller-supplied data and can persist (the `Consent` field definition writes a `Note`).
@@ -323,6 +330,8 @@ pimcore:
                         - '/editmode/i'
                     Pimcore\Model\DataObject\ClassDefinition\Layout:
                         - '/^(set|enrich|render|add|remove|clear|delete|save|dump|update|create|trigger|rename|generate|rewrite|enable|disable|batch|import|lock|restore|flush)/i'
+                    Pimcore\Model\Document\Editable:
+                        - '/^(frontend|admin|render|renderIndex|content|start|end|loop|block(Start|End|Controls|Construct|Destruct))$/iD'
                     Pimcore\Model\Asset\Image:
                         - '/^(getDimensions|getImageTransformInstance)$/iD'
                     Pimcore\Model\DataObject\Data\UrlSlug:
