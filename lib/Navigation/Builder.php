@@ -149,6 +149,10 @@ class Builder
                 $cacheKeys[] = 'pageCallback_' . closureHash($pageCallback);
             }
 
+            if ($rootCallback instanceof Closure) {
+                $cacheKeys[] = 'rootCallback_' . closureHash($rootCallback);
+            }
+
             if ($maxDepth) {
                 $cacheKeys[] = 'maxDepth_' . $maxDepth;
             }

@@ -17,6 +17,7 @@ use Closure;
 use DeepCopy\Filter\SetNullFilter;
 use DeepCopy\Matcher\PropertyNameMatcher;
 use Exception;
+use InvalidArgumentException;
 use Pimcore;
 use Pimcore\Db;
 use Pimcore\Event\DataObjectEvents;
@@ -930,6 +931,9 @@ class Service extends Model\Element\Service
 
         if (!$object instanceof Concrete) {
             $object = '\\' . ltrim($object, '\\');
+            if (!is_a($object, Concrete::class, true)) {
+                throw new InvalidArgumentException(sprintf('"%s" is not a data object class', $object));
+            }
             $object = new $object();
         }
         $class = $object->getClass();
