@@ -47,6 +47,8 @@ use Pimcore\Model\User;
 use Pimcore\Twig\Extension\Templating\HeadTitle;
 use Pimcore\Twig\Extension\Templating\Placeholder\Container;
 use Pimcore\Twig\Extension\Templating\Placeholder\ContainerService;
+use Pimcore\Navigation\Container as NavigationContainer;
+use Pimcore\Navigation\Page\Url as NavigationUrl;
 use Pimcore\Twig\Sandbox\SecurityPolicy;
 use ReflectionClassConstant;
 use stdClass;
@@ -1249,6 +1251,51 @@ final class SecurityPolicyTest extends TestCase
         foreach (['append', 'prepend', 'set', 'toString'] as $method) {
             $policy->checkMethodAllowed(new HeadTitle(new ContainerService()), $method);
         }
+        $this->addToAssertionCount(1);
+    }
+
+    public static function navigationMutatorProvider(): iterable
+    {
+        foreach (['addPage', 'ADDPAGE', 'addPages', 'setPages', 'removePage', 'removePages'] as $m) {
+            yield $m => [$m];
+        }
+    }
+
+    /**
+     * @dataProvider navigationMutatorProvider
+     */
+    public function testNavigationContainerMutatorsAreHardBlockedByDefault(string $method): void
+    {
+        $policy = new SecurityPolicy(
+            hardBlockedMethodPatterns: self::defaultSandboxSecurityPolicyConfig()['hard_blocked_method_patterns'],
+        );
+
+        $this->expectException(SecurityNotAllowedMethodError::class);
+        $policy->checkMethodAllowed(new NavigationContainer(), $method);
+    }
+
+    /**
+     * @dataProvider navigationMutatorProvider
+     */
+    public function testNavigationPageMutatorsAreHardBlockedInAllowlistMode(string $method): void
+    {
+        $policy = new SecurityPolicy(
+            allowedClasses: [NavigationUrl::class],
+            hardBlockedMethodPatterns: self::defaultSandboxSecurityPolicyConfig()['hard_blocked_method_patterns'],
+        );
+
+        $this->expectException(SecurityNotAllowedMethodError::class);
+        $policy->checkMethodAllowed(new NavigationUrl(['uri' => '/x']), $method);
+    }
+
+    public function testNavigationReadMethodsStayAllowed(): void
+    {
+        $policy = new SecurityPolicy(
+            hardBlockedMethodPatterns: self::defaultSandboxSecurityPolicyConfig()['hard_blocked_method_patterns'],
+        );
+        $container = new NavigationContainer();
+        $policy->checkMethodAllowed($container, 'getPages');
+        $policy->checkMethodAllowed($container, 'count');
         $this->addToAssertionCount(1);
     }
 }
