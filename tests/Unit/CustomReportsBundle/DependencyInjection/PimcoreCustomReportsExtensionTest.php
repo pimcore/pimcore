@@ -16,6 +16,7 @@ namespace Pimcore\Tests\Unit\CustomReportsBundle\DependencyInjection;
 use Pimcore\Bundle\CustomReportsBundle\DependencyInjection\PimcoreCustomReportsExtension;
 use Pimcore\Tests\Support\Test\TestCase;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\Yaml\Yaml;
 
 /**
  * Verifies that a disabled adapter is never registered into the shared
@@ -58,5 +59,36 @@ final class PimcoreCustomReportsExtensionTest extends TestCase
     public function testAdapterExplicitlyEnabledStaysRegistered(): void
     {
         $this->assertSame(['sql', 'other'], $this->registeredAdapterKeys(['sql' => true]));
+    }
+
+    /**
+     * Loads the configuration shipped with the bundle (config/pimcore/config.yaml), which is what a project
+     * gets without any configuration of its own, optionally followed by project configuration.
+     *
+     * @return string[]
+     */
+    private function registeredAdapterKeysWithBundleDefaults(array $projectConfig = []): array
+    {
+        $defaults = Yaml::parseFile(
+            __DIR__ . '/../../../../bundles/CustomReportsBundle/config/pimcore/config.yaml'
+        )['pimcore_custom_reports'];
+
+        $container = new ContainerBuilder();
+        (new PimcoreCustomReportsExtension())->load([$defaults, $projectConfig], $container);
+
+        return array_keys($container->getDefinition('pimcore.custom_report.adapter.factories')->getArgument(0));
+    }
+
+    public function testSqlAdapterIsNotRegisteredByDefault(): void
+    {
+        $this->assertNotContains('sql', $this->registeredAdapterKeysWithBundleDefaults());
+    }
+
+    public function testSqlAdapterCanBeEnabledExplicitly(): void
+    {
+        $this->assertContains(
+            'sql',
+            $this->registeredAdapterKeysWithBundleDefaults(['enabled_adapters' => ['sql' => true]])
+        );
     }
 }
