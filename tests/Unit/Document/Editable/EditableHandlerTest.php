@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace Pimcore\Tests\Unit\Document\Editable;
 
 use PHPUnit\Framework\MockObject\MockObject;
+use Pimcore;
 use Pimcore\Cache\RuntimeCache;
 use Pimcore\Document\Editable\EditableHandler;
 use Pimcore\Document\Editable\Exception\InvalidControllerReferenceException;
@@ -31,6 +32,7 @@ use Pimcore\Tool;
 use Pimcore\Tool\Console;
 use Pimcore\Translation\Translator;
 use ReflectionClassConstant;
+use Twig\Extension\SandboxExtension;
 use Symfony\Bridge\Twig\Extension\HttpKernelRuntime;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpFoundation\Request;
@@ -424,6 +426,26 @@ final class EditableHandlerTest extends TestCase
 
         $this->expectException(BadRequestException::class);
         (new ControllerResolver())->getController($request);
+    }
+
+    /**
+     * The guard has to follow the state of Twig's own sandbox extension, whichever templating engine
+     * (original, decorated or replaced) the handler was wired with.
+     */
+    public function testRenderActionIsRefusedWhileTheTwigSandboxIsActive(): void
+    {
+        $container = Pimcore::getContainer();
+        $handler = $container->get(EditableHandler::class);
+        $sandbox = $container->get('pimcore.templating.engine.delegating')->getTwigEnvironment()->getExtension(SandboxExtension::class);
+
+        $sandbox->enableSandbox();
+
+        try {
+            $this->expectException(InvalidControllerReferenceException::class);
+            $handler->renderAction('App\\Controller\\FooController::barAction');
+        } finally {
+            $sandbox->disableSandbox();
+        }
     }
 
     public function testControllerResolverWouldResolveTheConsoleGadgetWithoutTheCheck(): void
