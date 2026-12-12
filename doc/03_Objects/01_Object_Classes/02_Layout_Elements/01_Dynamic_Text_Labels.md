@@ -35,6 +35,7 @@ Here is an example for a rendering class.
 
 namespace App\Helpers;
 
+use Pimcore\Model\DataObject\ClassDefinition\Layout\DynamicTextLabelInterface;
 use Pimcore\Model\DataObject\Concrete;
 
 class CustomRenderer implements DynamicTextLabelInterface
@@ -45,16 +46,20 @@ class CustomRenderer implements DynamicTextLabelInterface
     public function renderLayoutText(string $data, ?Concrete $object, array $params): string
     {
         $text = '<h1 style="color: #F00;">Last reload: ' . date('c') . '</h1>' .
-            '<h2>Additional Data: ' . $data . '</h2>';
+            '<h2>Additional Data: ' . htmlspecialchars($data) . '</h2>';
 
         if ($object) {
-            $text .= '<h3>BTW, my fullpath is: ' . $object->getFullPath() . ' and my ID is ' . $object->getId() . '</h3>';
+            $text .= '<h3>BTW, my fullpath is: ' . htmlspecialchars($object->getFullPath()) . ' and my ID is ' . $object->getId() . '</h3>';
         }
 
         return $text;
     }
 }
 ```
+
+The returned string is used as final HTML. It is **not** evaluated as a Twig template, so escape all element data
+(keys, paths, field values) and the additional data before adding it to the output, as shown above. If a renderer
+needs Twig, it has to render its own trusted template and pass element data only as template variables.
 
 *$data* will contain the additional data from the class definition. In *$params* you will find additional information about the current context.
 For example: If the text label lives inside a field collection, *$params* will contain the name of the field collection (and the name of the label itself).
@@ -64,7 +69,8 @@ The result will be as follows:
 ![Editmode](../../../img/dynamic_textlabel_2.png)
 
 ## Twig & Preview
-Use Twig syntax inside the HTML editor (Source Edit) or Renderer class. You can also check the generated output in preview tab.
+Use Twig syntax inside the HTML editor (Source Edit). Twig is only evaluated in the static text of the class
+definition, not in the output of a Renderer class. You can also check the generated output in preview tab.
 
 Following variables are available in twig context: 
 - `object` - current data object
