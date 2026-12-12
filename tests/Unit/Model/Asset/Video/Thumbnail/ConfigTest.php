@@ -52,4 +52,24 @@ class ConfigTest extends TestCase
         $this->expectException(InvalidArgumentException::class);
         $config->addItemAt(0, 'colorChannelMixer', ['effect' => self::BAD]);
     }
+
+    public function testInvalidEffectViaItemsSetterIsRejectedBeforePersisting(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $config = new Config();
+        $config->setName('regression_items');
+        $config->setItems([['method' => 'colorChannelMixer', 'arguments' => ['effect' => self::BAD]]]);
+        $config->save();
+    }
+
+    public function testInvalidEffectViaMediasSetterIsRejectedBeforePersisting(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $config = new Config();
+        $config->setName('regression_medias');
+        $config->setMedias([
+            'mobile' => [['method' => 'colorChannelMixer', 'arguments' => ['effect' => self::BAD]]],
+        ]);
+        $config->save();
+    }
 }
