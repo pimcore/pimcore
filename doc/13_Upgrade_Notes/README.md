@@ -1,5 +1,22 @@
 # Upgrade Notes
 
+## Pimcore 2027.1.0
+
+### [Documents]
+- [BC-Break][Twig] The Twig function `pimcore_block()`, deprecated since Pimcore 11.5, was removed. Rendering a template that still calls it (in any spelling of the name, e.g. `pimcore_Block()`) throws an exception that names the replacement. Use the `pimcoreblock` tag, or the `pimcoremanualblock` tag for the manual mode, instead:
+  ```twig
+  {# before #}
+  {% for i in pimcore_iterate_block(pimcore_block('contentblock')) %}
+      {{ pimcore_input('headline') }}
+  {% endfor %}
+
+  {# after #}
+  {% pimcoreblock 'contentblock' %}
+      {{ pimcore_input('headline') }}
+  {% endpimcoreblock %}
+  ```
+  The tags provide the block as `_block`. `pimcore_count_block()` is unchanged. Search your templates and bundles for `pimcore_block(` before upgrading: a template that is not rendered during the upgrade fails only when it is first used.
+
 ## Pimcore 2026.4.0
 
 ### [Assets]
