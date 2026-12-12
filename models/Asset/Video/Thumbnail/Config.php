@@ -210,6 +210,32 @@ final class Config extends Model\AbstractModel
     }
 
     /**
+     * Validates all items of the default media and of all named medias, used at the save boundary.
+     *
+     * @internal
+     *
+     * @throws InvalidArgumentException
+     */
+    public function validateItems(): void
+    {
+        $containers = [$this->items];
+        foreach ($this->medias as $mediaItems) {
+            $containers[] = is_array($mediaItems) ? $mediaItems : [];
+        }
+
+        foreach ($containers as $container) {
+            foreach ($container as $item) {
+                if (!is_array($item) || !is_string($item['method'] ?? null)) {
+                    continue;
+                }
+
+                $arguments = $item['arguments'] ?? [];
+                $this->validateItem($item['method'], is_array($arguments) ? $arguments : []);
+            }
+        }
+    }
+
+    /**
      * @throws InvalidArgumentException
      */
     private function validateItem(string $name, array $parameters): void
