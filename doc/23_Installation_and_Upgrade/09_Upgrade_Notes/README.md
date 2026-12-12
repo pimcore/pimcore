@@ -2,17 +2,6 @@
 
 ## Pimcore 2026.4.0
 
-### [DataObjects] Dynamic Text renderer output is no longer evaluated as Twig
-
-The output of a Dynamic Text renderer class (`DynamicTextLabelInterface::renderLayoutText()`) is now used as final
-HTML and is no longer compiled and rendered as a Twig template, because it usually contains element data that must
-not be evaluated as template code. Static text of a Dynamic Text layout in the class definition (without a renderer
-class) is still rendered with Twig in the sandbox as before.
-
-If your renderer returned Twig syntax, render your own trusted template inside the renderer instead and pass element
-data as template variables. Escape element data (for example with `htmlspecialchars()`) before adding it to the
-returned HTML.
-
 ### [DataObjects] Change token and opting out of the hydration row lock
 
 The `objects` table has a new column `changeToken` (`DATETIME(6)`, migration `Version20261109120000`). The database
