@@ -479,12 +479,14 @@ class Numeric extends Data implements ResourcePersistenceAwareInterface, QueryRe
         return (float) $value;
     }
 
+    /**
+     * The value is kept as it was set. Fields with a decimal precision are typed as string and the DECIMAL
+     * column rounds on save, so pushing the value through a float here only lost digits.
+     *
+     * The method stays because already generated data object classes call it from their setters.
+     */
     public function preSetData(mixed $container, mixed $data, array $params = []): mixed
     {
-        if (!is_null($data) && $this->getDecimalPrecision()) {
-            $data = round((float) $data, $this->getDecimalPrecision());
-        }
-
         return $data;
     }
 
