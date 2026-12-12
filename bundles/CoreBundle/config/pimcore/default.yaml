@@ -388,21 +388,27 @@ pimcore:
                     - Symfony\Component\HttpFoundation\HeaderBag
                     - Symfony\Component\HttpFoundation\Session\SessionInterface
                 allowed_classes: []
+                # Functions denied even when they are listed in `functions`. A function that is not
+                # listed in `functions` is denied anyway (the `pimcore_*` functions are not allowed
+                # by their prefix), so this list is what keeps these from being switched on.
                 blocked_functions:
-                    # - pimcore_asset
-                    # - pimcore_asset_by_path
-                    # - pimcore_document
-                    # - pimcore_document_by_path
-                    # - pimcore_document_wrap_hardlink
-                    # - pimcore_object
-                    # - pimcore_object_by_path
-                    # - pimcore_object_classificationstore_group
-                    # - pimcore_object_brick_definition_key
-                    # - pimcore_site
-                    # - pimcore_site_by_root_id
-                    # - pimcore_site_by_domain
-                    # - pimcore_site_current
+                    # id/path lookups that hand back a live model instance
+                    - pimcore_asset
+                    - pimcore_asset_by_path
+                    - pimcore_document
+                    - pimcore_document_by_path
+                    - pimcore_document_wrap_hardlink
+                    - pimcore_object
+                    - pimcore_object_by_path
+                    - pimcore_object_classificationstore_group
+                    - pimcore_object_brick_definition_key
+                    - pimcore_site
+                    - pimcore_site_by_root_id
+                    - pimcore_site_by_domain
+                    - pimcore_site_current
                     - pimcore_user
+                    # filesystem and state oracles, arbitrary file read + delete, dump of arbitrary
+                    # objects, private website settings
                     - pimcore_file_exists
                     - pimcore_asset_version_preview
                     - pimcore_image_version_preview

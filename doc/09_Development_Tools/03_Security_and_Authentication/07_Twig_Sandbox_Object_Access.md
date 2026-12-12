@@ -6,11 +6,12 @@ body), and DataObject `Layout\Text` (Dynamic Text) components - inside a Twig
 restricts which tags, filters and functions a template may use (see
 [Email Framework](../05_Email_Framework/README.md#sandbox-restrictions))
 and, independently, which **PHP objects** a template is allowed to call methods or
-read properties on, and which `pimcore_*` **functions** are callable.
+read properties on, and which **functions** (including the `pimcore_*` ones) are callable.
 
 Both are enforced by `Pimcore\Twig\Sandbox\SecurityPolicy` and are configurable via
 `templating_engine.twig.sandbox_security_policy`. Object access supports both a
-denylist and an allowlist mode, described below; function access is denylist-only.
+denylist and an allowlist mode, described below; function access is allowlist-only (with a denylist
+on top).
 Every built-in denylist described in this document (`blocked_classes`,
 `blocked_functions`, `hard_blocked_methods`, `hard_blocked_method_patterns`) is defined as the *default value* of
 its config option in `bundles/CoreBundle/config/pimcore/default.yaml` - a site's own config for the
@@ -69,8 +70,8 @@ getters closed off no matter how the rest of the policy is configured.
 
 Sandboxed templates only ever need to *read* content. The mutation methods of the
 content-model classes are therefore hard-blocked as well, so a template cannot
-delete, rename or overwrite elements it was handed (or looked up via `pimcore_object`,
-`pimcore_asset`, `pimcore_document`, ...):
+delete, rename or overwrite elements it was handed (or reached through the objects it was
+handed):
 
 - `hard_blocked_methods` blocks `delete`, `save` and `saveVersion` on
   `Pimcore\Model\DataObject\AbstractObject` (which covers concrete objects **and**
@@ -144,69 +145,41 @@ Read access through `get*`, `is*` and `has*` methods (`getId`, `getKey`, `getFil
 
 ## Function access
 
-The `functions` option (see [Email Framework](../05_Email_Framework/README.md#sandbox-restrictions))
-is an explicit allowlist: a function must be listed there to be callable from a
-sandboxed template. Independently, any Twig function whose name starts with
-`pimcore_` is additionally auto-allowed, except for the `blocked_functions` denylist.
-By default, that denylist contains `pimcore_user` (see
-[Hard-blocked methods](#hard-blocked-methods) above for why `User` getters are
-additionally hard-blocked at the object layer regardless), `pimcore_dump`, which
-dumps any value it is given without going through the object checks of the policy
-(so it would also dump objects whose methods and properties a template may not access),
-`pimcore_file_exists`,
-which calls PHP's `is_file()` directly on its argument and would otherwise let a
-sandboxed template use its boolean result as a filesystem-existence oracle for any
-path reachable by the PHP process (GHSA-7m33-xgw9-j3g7), and
-`pimcore_asset_version_preview` / `pimcore_image_version_preview`, which read the
-contents of an arbitrary file (base64-encoded) and then delete it - letting a
-sandboxed template read and destroy any file reachable by the PHP process, e.g.
-`.env` or other configuration holding credentials (GHSA-f5q9-27jc-vxm9), and
-`pimcore_website_config`, which returns the complete website configuration -
-including secrets such as the private reCAPTCHA key - when called without a key,
-and a single configured value (potentially a secret) when called with one
-(GHSA-fq3q-7w2w-8q9f).
+Function access is an allowlist: the `functions` option (see
+[Email Framework](../05_Email_Framework/README.md#sandbox-restrictions)) lists the only
+functions a sandboxed template can call, and it ships with `path` and `asset`. A function that is
+not listed is denied - this includes every `pimcore_*` function: such a function is **not**
+allowed just because its name starts with `pimcore_`.
 
-All other `pimcore_*` functions - including the other id/path lookup functions,
-`pimcore_asset`, `pimcore_asset_by_path`, `pimcore_document`,
-`pimcore_document_by_path`, `pimcore_document_wrap_hardlink`, `pimcore_object`,
-`pimcore_object_by_path`, `pimcore_object_classificationstore_group`,
-`pimcore_object_brick_definition_key`, `pimcore_site`, `pimcore_site_by_root_id`,
-`pimcore_site_by_domain`, `pimcore_site_current` - are auto-allowed by default, so
-existing template rendering is unaffected. Each of these hands back a live model
-instance looked up by an arbitrary id/path, which a sandboxed template can then call
-further getters on to reach data outside its intended scope. **For a high-security
-setup, add these to `blocked_functions`** (they're listed, commented out, in
-`default.yaml` - uncomment or copy them into a site's own config) to restore the
-stricter posture:
+On top of the allowlist, the `blocked_functions` denylist names functions that are denied
+**even when they are listed in `functions`**. By default it contains the functions that are
+dangerous in a template whoever wrote it:
 
-```yaml
-pimcore:
-    templating_engine:
-        twig:
-            sandbox_security_policy:
-                blocked_functions:
-                    - pimcore_asset
-                    - pimcore_asset_by_path
-                    - pimcore_document
-                    - pimcore_document_by_path
-                    - pimcore_document_wrap_hardlink
-                    - pimcore_object
-                    - pimcore_object_by_path
-                    - pimcore_object_classificationstore_group
-                    - pimcore_object_brick_definition_key
-                    - pimcore_site
-                    - pimcore_site_by_root_id
-                    - pimcore_site_by_domain
-                    - pimcore_site_current
-```
+- the id/path lookup functions `pimcore_asset`, `pimcore_asset_by_path`, `pimcore_document`,
+  `pimcore_document_by_path`, `pimcore_document_wrap_hardlink`, `pimcore_object`,
+  `pimcore_object_by_path`, `pimcore_object_classificationstore_group`,
+  `pimcore_object_brick_definition_key`, `pimcore_site`, `pimcore_site_by_root_id`,
+  `pimcore_site_by_domain`, `pimcore_site_current` and `pimcore_user`. Each of them hands back a
+  live model instance looked up by an arbitrary id/path, which a sandboxed template can then call
+  further getters on to reach data outside its intended scope (see
+  [Hard-blocked methods](#hard-blocked-methods) above for the `User` getters that are
+  additionally hard-blocked at the object layer),
+- `pimcore_dump`, which dumps any value it is given without going through the object checks of
+  the policy (so it would also dump objects whose methods and properties a template may not
+  access),
+- `pimcore_file_exists`, which calls PHP's `is_file()` directly on its argument and would
+  otherwise let a sandboxed template use its boolean result as a filesystem-existence oracle for
+  any path reachable by the PHP process,
+- `pimcore_asset_version_preview` / `pimcore_image_version_preview`, which read the contents of
+  an arbitrary file (base64-encoded) and then delete it - letting a sandboxed template read and
+  destroy any file reachable by the PHP process, e.g. `.env` or other configuration holding
+  credentials,
+- `pimcore_website_config`, which returns the complete website configuration - including
+  secrets such as the private reCAPTCHA key - when called without a key, and a single configured
+  value (potentially a secret) when called with one.
 
-### Enabling a function that is blocked by default
-
-A function that is listed explicitly in the `functions` allowlist is allowed **regardless of
-`blocked_functions`** - the allowlist is checked first, the denylist only restricts the
-`pimcore_` auto-allow. So a site can enable one of the functions that are blocked out of the
-box at any time, without having to touch the shipped denylist (which cannot be shortened by
-configuration, see [Notes](#notes)). For example, to use `pimcore_dump` while debugging a template:
+Every other `pimcore_*` function, for example `pimcore_head_title`, is available once a site
+lists it in `functions`:
 
 ```yaml
 pimcore:
@@ -214,18 +187,22 @@ pimcore:
         twig:
             sandbox_security_policy:
                 functions:
-                    - pimcore_dump
+                    - pimcore_head_title
 ```
 
-Clear the container cache afterwards (`bin/console cache:clear`) and remove the entry again
-when you are done.
+A site's own `functions` is merged with the shipped one, so `path` and `asset` stay available.
+Clear the container cache afterwards (`bin/console cache:clear`).
 
-> `pimcore_dump` dumps any value it is given without going through the object checks of the
-> policy, so a sandboxed template can use it to print data that it may not access otherwise
-> (for example the `app` variable with the current request). Enable it only where the templates
-> are written by trusted people, preferably only for a debug session or in a development
-> environment (e.g. in a `when@dev` block of the config), and the same applies to every other
-> function you allow this way.
+> Allow a function only after checking what it can reach: every function in `functions` is
+> available to everyone who can edit an Email document or a Dynamic Text component.
+
+### Functions that are blocked by default cannot be enabled
+
+Listing a function from `blocked_functions` in `functions` does not allow it, and the shipped
+denylist cannot be shortened by configuration (see [Notes](#notes)). To use the data of an
+element in a sandboxed template, pass it in as a template parameter instead (for an email,
+`Mail::setParams()`) and read it through the object checks of the policy, i.e. through
+`blocked_classes` / `allowed_classes` and the hard-blocked methods.
 
 ## Configuration
 
@@ -241,6 +218,7 @@ pimcore:
             sandbox_security_policy:
                 tags: ['set']
                 filters: ['escape', 'trans', 'default']
+                # The only functions a template can call (no pimcore_* function is allowed by default)
                 functions: ['path', 'asset']
                 # Defaults to the built-in class denylist (Dao/Connection/PDO/.../User) -
                 # a site's own config is appended to it. Only consulted while
@@ -261,26 +239,22 @@ pimcore:
                     - Symfony\Component\HttpFoundation\Session\SessionInterface
                 # Non-empty => object allowlist mode. Deactivates the class denylist entirely.
                 allowed_classes: []
-                # Defaults to the built-in pimcore_* function denylist - a site's own
-                # config is appended to it. Only pimcore_user, pimcore_dump, pimcore_file_exists,
-                # pimcore_asset_version_preview, pimcore_image_version_preview and
-                # pimcore_website_config are blocked out of the box; the id/path lookup
-                # functions below are shipped commented out - uncomment them (or add the
-                # equivalent to a site's own config) for a high-security setup.
+                # Defaults to the built-in function denylist - a site's own config is appended
+                # to it. These functions are denied even when they are listed in `functions`.
                 blocked_functions:
-                    # - pimcore_asset
-                    # - pimcore_asset_by_path
-                    # - pimcore_document
-                    # - pimcore_document_by_path
-                    # - pimcore_document_wrap_hardlink
-                    # - pimcore_object
-                    # - pimcore_object_by_path
-                    # - pimcore_object_classificationstore_group
-                    # - pimcore_object_brick_definition_key
-                    # - pimcore_site
-                    # - pimcore_site_by_root_id
-                    # - pimcore_site_by_domain
-                    # - pimcore_site_current
+                    - pimcore_asset
+                    - pimcore_asset_by_path
+                    - pimcore_document
+                    - pimcore_document_by_path
+                    - pimcore_document_wrap_hardlink
+                    - pimcore_object
+                    - pimcore_object_by_path
+                    - pimcore_object_classificationstore_group
+                    - pimcore_object_brick_definition_key
+                    - pimcore_site
+                    - pimcore_site_by_root_id
+                    - pimcore_site_by_domain
+                    - pimcore_site_current
                     - pimcore_user
                     - pimcore_file_exists
                     - pimcore_asset_version_preview
@@ -375,6 +349,10 @@ not substituted for it, so this results in the built-in denylist *plus*
 
 ### Example: extending the function denylist
 
+A function in `blocked_functions` is denied even if a `functions` entry (for example in an
+environment specific config file) lists it, so a function that must never be reachable can be
+pinned there:
+
 ```yaml
 pimcore:
     templating_engine:
@@ -390,8 +368,9 @@ pimcore:
   name; matching uses `instanceof`, so subclasses/implementations are covered
   automatically, and a configured class that doesn't exist (e.g. an optional bundle
   that isn't installed) is skipped silently.
-- `blocked_functions` accepts exact Twig function names (as used in a template,
-  e.g. `pimcore_user`) and is matched by string comparison.
+- `functions` and `blocked_functions` accept exact Twig function names (as used in a template,
+  e.g. `pimcore_head_title`) and are matched by string comparison. A function is callable
+  only if it is in `functions` and not in `blocked_functions`.
 - `hard_blocked_methods` keys are FQCNs, matched the same way as `blocked_classes`;
   each value is a list of method names, matched by string comparison.
 - `hard_blocked_method_patterns` keys are FQCNs, matched the same way as `blocked_classes`;
@@ -401,9 +380,9 @@ pimcore:
   `hard_blocked_method_patterns` are Symfony
   config array nodes, so a site's own value for any of them is merged with (appended
   to) Pimcore's default rather than replacing it - there is no config-only way to
-  remove an entry from the shipped defaults. A function that is blocked by default can
-  still be enabled by listing it in the `functions` allowlist, see
-  [Enabling a function that is blocked by default](#enabling-a-function-that-is-blocked-by-default).
+  remove an entry from the shipped defaults. This includes `blocked_functions`: a function
+  that is blocked by default cannot be enabled by listing it in `functions`, see
+  [Functions that are blocked by default cannot be enabled](#functions-that-are-blocked-by-default-cannot-be-enabled).
 - The object and function mechanisms are independent of each other, and both are
   independent from the `tags` / `filters` allowlists, which still apply as before.
 - Changing these settings requires clearing the Symfony container cache
