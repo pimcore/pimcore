@@ -130,6 +130,38 @@ final class VideoThumbnailProcessorTest extends ModelTestCase
     }
 
     /**
+     * A stored configuration with an invalid colorChannelMixer effect fails when it is applied; the conversion
+     * must then be recorded as error, not as finished.
+     */
+    public function testExecuteRecordsErrorForStoredConfigWithInvalidEffect(): void
+    {
+        $asset = TestHelper::createVideoAsset();
+        $converter = $this->queueConversion($asset, FakeVideoConverter::OUTCOME_SUCCESS, [
+            ['method' => 'colorChannelMixer', 'arguments' => ['effect' => '.5:0,hue=h=90']],
+        ]);
+
+        Processor::execute(self::PROCESS_ID, $asset->getId());
+
+        $this->assertFileDoesNotExist($converter->getDestinationFile());
+        $thumbnail = $this->getThumbnailSetting($asset);
+        $this->assertSame('error', $thumbnail['status']);
+        $this->assertSame([], $thumbnail['formats']);
+    }
+
+    public function testExecuteAppliesValidColorChannelMixerEffect(): void
+    {
+        $asset = TestHelper::createVideoAsset();
+        $this->queueConversion($asset, FakeVideoConverter::OUTCOME_SUCCESS, [
+            ['method' => 'colorChannelMixer', 'arguments' => ['effect' => '.393:.769:.189']],
+        ]);
+
+        Processor::execute(self::PROCESS_ID, $asset->getId());
+
+        $this->assertSame(['colorchannelmixer=.393:.769:.189'], FakeVideoConverter::$lastVideoFilter);
+        $this->assertSame('finished', $this->getThumbnailSetting($asset)['status']);
+    }
+
+    /**
      * The end of the process that called process() is simulated by the clean-up that runs after every
      * request and every handled message; the shutdown function registered next to it cannot be triggered
      * from within a test.
