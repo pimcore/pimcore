@@ -2,19 +2,6 @@
 
 ## Pimcore 2026.4.0
 
-### [Security] Navigation is read-only in the Twig sandbox
-
-- In sandboxed templates (e-mail documents and subjects, grid Twig columns, Dynamic Text, …) the navigation
-  container returned by `pimcore_build_nav()` and its pages can no longer be changed: methods starting with `add`,
-  `set`, `remove`, `clear`, `notify` or `factory` are blocked through the `hard_blocked_method_patterns` default
-  for `Pimcore\Navigation\Container`. Reading and rendering a navigation still works.
-- `Pimcore\Navigation\Page::factory()` now checks that `type` names a `Page` class before it creates the page.
-  Invalid types still throw the same exception as before.
-- `Pimcore\Navigation\Builder::getNavigation()` now includes `rootCallback` in the navigation cache key, so a
-  navigation built with a root callback no longer shares a cache entry with one built without it.
-- `Pimcore\Model\DataObject\Service::getOptionsForSelectField()` throws an `InvalidArgumentException` when it gets a
-  class name that is not a data object class.
-
 ### [DataObjects] Change token and opting out of the hydration row lock
 
 The `objects` table has a new column `changeToken` (`DATETIME(6)`, migration `Version20261109120000`). The database

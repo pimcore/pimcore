@@ -119,7 +119,9 @@ class Builder
             'markActiveTrail' => $markActiveTrail,
         ] = $this->resolveOptions($params);
 
-        $cacheEnabled = $cache !== false;
+        // a root callback can change the container with state the cache key cannot represent (e.g. the object a
+        // closure is bound to), so a navigation built with one is neither read from nor written to the cache
+        $cacheEnabled = $cache !== false && !$rootCallback instanceof Closure;
 
         $this->htmlMenuIdPrefix = $htmlMenuIdPrefix;
 
@@ -147,10 +149,6 @@ class Builder
 
             if ($pageCallback instanceof Closure) {
                 $cacheKeys[] = 'pageCallback_' . closureHash($pageCallback);
-            }
-
-            if ($rootCallback instanceof Closure) {
-                $cacheKeys[] = 'rootCallback_' . closureHash($rootCallback);
             }
 
             if ($maxDepth) {
