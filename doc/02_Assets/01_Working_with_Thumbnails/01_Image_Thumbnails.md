@@ -110,9 +110,9 @@ Configure the generated markup with these options:
 | `pictureAttributes`            | array    | A key-value array of custom attributes to apply to the generated `<picture>` tag                                                   |
 | `imgAttributes`                | array    | A key-value array of custom attributes to apply to the generated `<img>` tag                                                       |
 | `lowQualityPlaceholder`        | bool     | Puts a small SVG/JPEG placeholder image into the `src` (data-uri), the real image path is placed in `data-src` and `data-srcset`.  |
-| `pictureCallback`              | callable | A callable to modify the attributes for the generated `<picture>` tag. One argument passed: the array of attributes.               |
-| `sourceCallback`               | callable | A callable to modify the attributes for any of the generated `<source>` tags. One argument passed: the array of attributes.        |
-| `imgCallback`                  | callable | A callable to modify the attributes for the generated `<img>` tag. One argument passed: the array of attributes.                   |
+| `pictureCallback`              | Closure  | A `Closure` to modify the attributes for the generated `<picture>` tag. One argument passed: the array of attributes. Other callables are ignored. |
+| `sourceCallback`               | Closure  | A `Closure` to modify the attributes for any of the generated `<source>` tags. One argument passed: the array of attributes. Other callables are ignored. |
+| `imgCallback`                  | Closure  | A `Closure` to modify the attributes for the generated `<img>` tag. One argument passed: the array of attributes. Other callables are ignored. |
 | `disableImgTag`                | bool     | Set to `true` to not include the `<img>` fallback tag in the generated `<picture>` tag.                                            |
 | `useDataSrc`                   | bool     | Set to `true` to use `data-src(set)` attributes instead of `src(set)`.                                                             |
 | `useFrontendPath`              | bool     | Set to `true` to use the full URL (including the frontend_prefix).                                                                 |
