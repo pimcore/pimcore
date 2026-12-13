@@ -133,7 +133,9 @@ class Builder
         $cacheKey = null;
         if ($cacheEnabled) {
             // the cache key consists out of the ID and the class name (eg. for hardlinks) of the root document and the optional html prefix
-            $cacheKeys = ['root_id__' . $navigationRootDocument->getId(), $htmlMenuIdPrefix, get_class($navigationRootDocument)];
+            // the version component makes sure entries written before callback-built navigations were excluded
+            // from the cache (and may contain callback-added pages) are never read
+            $cacheKeys = ['v2', 'root_id__' . $navigationRootDocument->getId(), $htmlMenuIdPrefix, get_class($navigationRootDocument)];
 
             if (Site::isSiteRequest()) {
                 $site = Site::getCurrentSite();
