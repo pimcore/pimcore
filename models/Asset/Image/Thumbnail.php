@@ -12,6 +12,7 @@
 
 namespace Pimcore\Model\Asset\Image;
 
+use Closure;
 use Exception;
 use Pimcore;
 use Pimcore\Event\AssetEvents;
@@ -198,7 +199,7 @@ final class Thumbnail implements ThumbnailInterface
         $sourceTagAttributes['type'] = $thumb->getMimeType();
 
         $sourceCallback = $options['sourceCallback'] ?? null;
-        if ($sourceCallback) {
+        if ($sourceCallback instanceof Closure) {
             $sourceTagAttributes = $sourceCallback($sourceTagAttributes);
         }
 
@@ -233,7 +234,7 @@ final class Thumbnail implements ThumbnailInterface
         }
 
         $pictureCallback = $options['pictureCallback'] ?? null;
-        if ($pictureCallback) {
+        if ($pictureCallback instanceof Closure) {
             $pictureTagAttributes = $pictureCallback($pictureTagAttributes);
         }
 
@@ -376,7 +377,7 @@ final class Thumbnail implements ThumbnailInterface
             unset($attributes[$attribute]);
         }
 
-        if ($callback) {
+        if ($callback instanceof Closure) {
             $attributes = $callback($attributes);
         }
 

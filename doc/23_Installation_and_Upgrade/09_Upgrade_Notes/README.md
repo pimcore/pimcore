@@ -2,6 +2,13 @@
 
 ## Pimcore 2026.4.0
 
+### [Assets] Image thumbnail callback options only accept closures
+
+The `imgCallback`, `pictureCallback` and `sourceCallback` options of `Pimcore\Model\Asset\Image\Thumbnail::getHtml()`
+and `getImageTag()` are now only applied when their value is a `Closure`. String callables (e.g. `'my_function'` or
+`'MyClass::method'`) and array callables are ignored. Use a closure or the first-class callable syntax
+(e.g. `my_function(...)`) instead.
+
 ### [DataObjects] Change token and opting out of the hydration row lock
 
 The `objects` table has a new column `changeToken` (`DATETIME(6)`, migration `Version20261109120000`). The database
