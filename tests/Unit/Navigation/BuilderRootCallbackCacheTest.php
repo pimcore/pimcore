@@ -28,6 +28,7 @@ class BuilderRootCallbackCacheTest extends Unit
     protected function tearDown(): void
     {
         Cache::clearTags(['navigation']);
+        Cache::getHandler()->removeClearedTags(['navigation']);
         parent::tearDown();
     }
 
