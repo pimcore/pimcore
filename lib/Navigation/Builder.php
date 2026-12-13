@@ -119,7 +119,9 @@ class Builder
             'markActiveTrail' => $markActiveTrail,
         ] = $this->resolveOptions($params);
 
-        $cacheEnabled = $cache !== false;
+        // a root callback can change the container with state the cache key cannot represent (e.g. the object a
+        // closure is bound to), so a navigation built with one is neither read from nor written to the cache
+        $cacheEnabled = $cache !== false && !$rootCallback instanceof Closure;
 
         $this->htmlMenuIdPrefix = $htmlMenuIdPrefix;
 
@@ -131,7 +133,9 @@ class Builder
         $cacheKey = null;
         if ($cacheEnabled) {
             // the cache key consists out of the ID and the class name (eg. for hardlinks) of the root document and the optional html prefix
-            $cacheKeys = ['root_id__' . $navigationRootDocument->getId(), $htmlMenuIdPrefix, get_class($navigationRootDocument)];
+            // the version component makes sure entries written before callback-built navigations were excluded
+            // from the cache (and may contain callback-added pages) are never read
+            $cacheKeys = ['v2', 'root_id__' . $navigationRootDocument->getId(), $htmlMenuIdPrefix, get_class($navigationRootDocument)];
 
             if (Site::isSiteRequest()) {
                 $site = Site::getCurrentSite();
