@@ -4,9 +4,9 @@
 
 ### [Assets] Image thumbnail callback options only accept closures
 
-The `imgCallback`, `pictureCallback` and `sourceCallback` options of `Pimcore\Model\Asset\Image\Thumbnail::getHtml()`
-and `getImageTag()` are now only applied when their value is a `Closure`. String callables (e.g. `'my_function'` or
-`'MyClass::method'`) and array callables are ignored. Use a closure or the first-class callable syntax
+The `pictureCallback` and `sourceCallback` options of `Pimcore\Model\Asset\Image\Thumbnail::getHtml()` and the
+`imgCallback` option of `getHtml()` and `getImageTag()` are now only applied when their value is a `Closure`. String
+callables (e.g. `'my_function'` or `'MyClass::method'`) and array callables are ignored. Use a closure or the first-class callable syntax
 (e.g. `my_function(...)`) instead.
 
 ### [DataObjects] Change token and opting out of the hydration row lock
