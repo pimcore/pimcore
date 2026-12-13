@@ -16,10 +16,12 @@ namespace Pimcore\Tests\Unit\Navigation;
 
 use Codeception\Test\Unit;
 use Exception;
+use InvalidArgumentException;
 use Pimcore\Model\DataObject\Service;
 use Pimcore\Navigation\Container;
 use Pimcore\Navigation\Page;
 use Pimcore\Navigation\Page\Url;
+use Throwable;
 
 class PageFactoryTest extends Unit
 {
@@ -42,6 +44,7 @@ class PageFactoryTest extends Unit
     public function testContainerAddPageRejectsNonPageTypeBeforeConstruction(): void
     {
         $container = new Container();
+
         try {
             $container->addPage(['type' => PageFactoryForeignClass::class]);
             $this->fail('Exception expected');
@@ -54,6 +57,7 @@ class PageFactoryTest extends Unit
     public function testContainerAddPagesRejectsNonPageTypeBeforeConstruction(): void
     {
         $container = new Container();
+
         try {
             $container->addPages([['type' => PageFactoryForeignClass::class]]);
             $this->fail('Exception expected');
@@ -77,8 +81,8 @@ class PageFactoryTest extends Unit
         try {
             Service::getOptionsForSelectField(PageFactoryForeignClass::class, 'foo');
             $this->fail('Exception expected');
-        } catch (\Throwable $e) {
-            $this->assertInstanceOf(\InvalidArgumentException::class, $e);
+        } catch (Throwable $e) {
+            $this->assertInstanceOf(InvalidArgumentException::class, $e);
         }
 
         $this->assertFalse(PageFactoryForeignClass::$constructed);
