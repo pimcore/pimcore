@@ -938,26 +938,24 @@ class Service extends Model\Element\Service
         }
         $class = $object->getClass();
 
-        if ($class) {
-            if (is_string($definition)) {
-                $definition = $class->getFieldDefinition($definition);
+        if (is_string($definition)) {
+            $definition = $class->getFieldDefinition($definition);
+        }
+
+        if ($definition instanceof ClassDefinition\Data\Select || $definition instanceof ClassDefinition\Data\Multiselect) {
+            $optionsProvider = DataObject\ClassDefinition\Helper\OptionsProviderResolver::resolveProvider(
+                $definition->getOptionsProviderClass(),
+                DataObject\ClassDefinition\Helper\OptionsProviderResolver::MODE_MULTISELECT
+            );
+
+            if (!$definition->useConfiguredOptions() && $optionsProvider instanceof SelectOptionsProviderInterface) {
+                $_options = $optionsProvider->getOptions(['fieldname' => $definition->getName()], $definition);
+            } else {
+                $_options = $definition->getOptions();
             }
 
-            if ($definition instanceof ClassDefinition\Data\Select || $definition instanceof ClassDefinition\Data\Multiselect) {
-                $optionsProvider = DataObject\ClassDefinition\Helper\OptionsProviderResolver::resolveProvider(
-                    $definition->getOptionsProviderClass(),
-                    DataObject\ClassDefinition\Helper\OptionsProviderResolver::MODE_MULTISELECT
-                );
-
-                if (!$definition->useConfiguredOptions() && $optionsProvider instanceof SelectOptionsProviderInterface) {
-                    $_options = $optionsProvider->getOptions(['fieldname' => $definition->getName()], $definition);
-                } else {
-                    $_options = $definition->getOptions();
-                }
-
-                foreach ($_options as $option) {
-                    $options[$option['value']] = $option['key'];
-                }
+            foreach ($_options as $option) {
+                $options[$option['value']] = $option['key'];
             }
         }
 
