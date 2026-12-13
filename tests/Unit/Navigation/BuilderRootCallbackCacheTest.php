@@ -77,4 +77,27 @@ class BuilderRootCallbackCacheTest extends Unit
 
         $this->assertCount(0, $this->navigation($name, null));
     }
+
+    public function testEntryWrittenUnderLegacyKeyIsNotServed(): void
+    {
+        $name = 'rootcb_' . uniqid();
+
+        // the key as built before the fix, without any version component
+        $legacyKey = 'nav_' . md5(serialize(['root_id__9100', null, Document\Page::class, 'custom__' . $name]));
+        $wasEnabled = Cache::isEnabled();
+        Cache::enable();
+
+        $poisoned = new Container();
+        $poisoned->addPage(['uri' => '/legacy', 'label' => 'legacy']);
+        $this->assertTrue(Cache::save($poisoned, $legacyKey, ['output', 'navigation'], null, 999, true), "save returned false, enabled=" . var_export(Cache::isEnabled(), true));
+        $this->assertInstanceOf(Container::class, Cache::load($legacyKey), "seeding the cache must work");
+
+        try {
+            $this->assertCount(0, $this->navigation($name, null));
+        } finally {
+            if (!$wasEnabled) {
+                Cache::disable();
+            }
+        }
+    }
 }
