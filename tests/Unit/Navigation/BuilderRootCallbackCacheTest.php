@@ -90,8 +90,8 @@ class BuilderRootCallbackCacheTest extends Unit
 
         $poisoned = new Container();
         $poisoned->addPage(['uri' => '/legacy', 'label' => 'legacy']);
-        $this->assertTrue(Cache::save($poisoned, $legacyKey, ['output', 'navigation'], null, 999, true), "save returned false, enabled=" . var_export(Cache::isEnabled(), true));
-        $this->assertInstanceOf(Container::class, Cache::load($legacyKey), "seeding the cache must work");
+        $this->assertTrue(Cache::save($poisoned, $legacyKey, ['output', 'navigation'], null, 999, true), 'save returned false, enabled=' . var_export(Cache::isEnabled(), true));
+        $this->assertInstanceOf(Container::class, Cache::load($legacyKey), 'seeding the cache must work');
 
         try {
             $this->assertCount(0, $this->navigation($name, null));
