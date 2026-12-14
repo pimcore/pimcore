@@ -51,6 +51,11 @@ made that choice deliberately before reporting it.
 - Re-raising a break that the PR already labels, documents in the upgrade
   notes, and targets at the right branch. Review whether that documentation is
   complete and correct instead.
+- Re-reviewing the merits of a forward-port, back-port or cherry-pick of an
+  already merged commit. Review it for port fidelity: that it carries the
+  same change, that any conflict resolution preserved the behaviour, and that
+  it targets the right branch. A defect in the change itself belongs on the
+  line where it was merged, named there rather than against the port.
 - Speculation without a path. Where a concern cannot be traced to a caller,
   input, or configuration in this repository, state it as a verification gap
   in the summary.
@@ -75,6 +80,13 @@ made that choice deliberately before reporting it.
   omitted argument to be detected, `trigger_deprecation()` to be called, and
   the flip to be deferred. A security or bug fix is no exception; it belongs
   at the call sites rather than in a flipped shared default.
+- Treat a narrowed parameter type, return shape or accepted value as the same
+  kind of break, whether it is narrowed in the signature or by a runtime
+  check that silently ignores what it used to accept. Name the inputs that
+  stop working and what a caller passing them sees instead. Expect a
+  deprecation path on a branch that may not carry the break; where a security
+  fix requires it immediately, expect the `BC-BREAK` label and an upgrade
+  note that names the migration, not an upgrade note alone.
 - For persisted or cached data, follow the write, rename, and delete paths.
   Check cleanup and invalidation against what subsequent reads return.
   Verify that PHP validation matches the database contract, including
@@ -140,10 +152,16 @@ made that choice deliberately before reporting it.
 
 - Flag missing documentation or upgrade notes when users or integrators need
   them to understand an observable change.
-- Verify that upgrade notes are in `doc/13_Upgrade_Notes/README.md`, under a
-  `## Pimcore <version>` section that matches the milestone of the PR, and
-  that an entry carries the area and change-type prefixes the neighbouring
-  entries use.
+- Verify that an upgrade note lands in the file the branch under review
+  actually keeps upgrade notes in, under a `## Pimcore <version>` section
+  matching the milestone of the PR, with the area and change-type prefixes
+  the neighbouring entries use. The branch currently carries two such files,
+  `doc/13_Upgrade_Notes/README.md` and
+  `doc/23_Installation_and_Upgrade/09_Upgrade_Notes/README.md`; both receive
+  entries, and `doc/README.md` indexes the first. Establish which one the
+  neighbouring releases of this change use rather than assuming, and flag a
+  note that reaches neither. Do not flag the choice between them on a PR
+  while both are maintained.
 - For database schema changes, check both the migration and `install.sql`
   so upgraded and fresh installations agree.
 
