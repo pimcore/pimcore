@@ -20,6 +20,7 @@ use Pimcore\Model\Asset;
 use Pimcore\Model\Asset\Video\Thumbnail\Config;
 use Pimcore\Model\Asset\Video\Thumbnail\Processor;
 use Pimcore\Model\Tool\TmpStore;
+use Pimcore\Model\Version;
 use Pimcore\Tests\Support\Test\ModelTestCase;
 use Pimcore\Tests\Support\Util\FakeVideoConverter;
 use Pimcore\Tests\Support\Util\TestHelper;
@@ -56,6 +57,8 @@ final class VideoThumbnailProcessorTest extends ModelTestCase
 
     protected function tearDown(): void
     {
+        FakeVideoConverter::$onSave = null;
+
         foreach ($this->tmpFiles as $tmpFile) {
             if (is_file($tmpFile)) {
                 unlink($tmpFile);
@@ -138,6 +141,36 @@ final class VideoThumbnailProcessorTest extends ModelTestCase
 
         $this->assertLessThan(2.0, $duration, 'execute() waited for a lock held by another transcoding');
         $this->assertSame('finished', $this->getThumbnailSetting($asset)['status']);
+    }
+
+    /**
+     * A worker has loaded the asset before its conversion starts. The result of another thumbnail configuration
+     * of the same video that is stored while it converts must survive the worker storing its own result.
+     */
+    public function testExecuteKeepsTheResultOfAnotherThumbnailConfigurationStoredMeanwhile(): void
+    {
+        $asset = TestHelper::createVideoAsset();
+        $this->queueConversion($asset, FakeVideoConverter::OUTCOME_SUCCESS);
+
+        FakeVideoConverter::$onSave = static function () use ($asset): void {
+            $other = Asset\Video::getById($asset->getId(), ['force' => true]);
+            $settings = $other->getCustomSetting('thumbnails');
+            $settings['assettest_video_other'] = ['status' => 'finished', 'formats' => ['mp4' => '/other.mp4']];
+            $other->setCustomSetting('thumbnails', $settings);
+
+            Version::disable();
+            $other->save();
+            Version::enable();
+        };
+
+        Processor::execute(self::PROCESS_ID, $asset->getId());
+
+        $settings = Asset\Video::getById($asset->getId(), ['force' => true])->getCustomSetting('thumbnails');
+        $this->assertSame('finished', $settings[self::CONFIG_NAME]['status']);
+        $this->assertSame(
+            ['status' => 'finished', 'formats' => ['mp4' => '/other.mp4']],
+            $settings['assettest_video_other']
+        );
     }
 
     /**

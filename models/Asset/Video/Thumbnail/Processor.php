@@ -22,6 +22,7 @@ use Pimcore\Model;
 use Pimcore\Model\Tool\TmpStore;
 use Pimcore\Tool\Storage;
 use Pimcore\Video\AdapterInterface;
+use Symfony\Component\Lock\LockFactory;
 
 /**
  * @internal
@@ -299,27 +300,56 @@ class Processor
         }
 
         if ($asset) {
+            self::storeResult($asset->getId(), $instance->getConfig()->getName(), $conversionStatus, $formats);
+        }
+
+        TmpStore::delete($instance->getJobStoreId());
+    }
+
+    /**
+     * Merges the result of one thumbnail configuration into the custom settings of the asset.
+     *
+     * Workers convert different thumbnail configurations of the same video at the same time, and every one of
+     * them has loaded the asset before its conversion started. Saving that stale instance would overwrite the
+     * result another worker has stored meanwhile, so the asset is read again and the update is serialized per
+     * asset. The lock only covers this short update, never a conversion.
+     *
+     * @param array<string, mixed> $formats
+     */
+    private static function storeResult(int $assetId, string $configName, string $status, array $formats): void
+    {
+        $lock = Pimcore::getContainer()->get(LockFactory::class)->createLock('video-thumbnail-result-' . $assetId, 60);
+        $lock->acquire(true);
+
+        try {
+            $asset = Model\Asset::getById($assetId, ['force' => true]);
+            if (!$asset) {
+                return;
+            }
+
             $customSetting = $asset->getCustomSetting('thumbnails');
             $customSetting = is_array($customSetting) ? $customSetting : [];
 
-            if (array_key_exists($instance->getConfig()->getName(), $customSetting)
-                && array_key_exists('formats', $customSetting[$instance->getConfig()->getName()])
-                && is_array($customSetting[$instance->getConfig()->getName()]['formats'])) {
-                $formats = array_merge($customSetting[$instance->getConfig()->getName()]['formats'], $formats);
+            if (isset($customSetting[$configName]['formats']) && is_array($customSetting[$configName]['formats'])) {
+                $formats = array_merge($customSetting[$configName]['formats'], $formats);
             }
 
-            $customSetting[$instance->getConfig()->getName()] = [
-                'status' => $conversionStatus,
+            $customSetting[$configName] = [
+                'status' => $status,
                 'formats' => $formats,
             ];
             $asset->setCustomSetting('thumbnails', $customSetting);
 
             Model\Version::disable();
-            $asset->save();
-            Model\Version::enable();
-        }
 
-        TmpStore::delete($instance->getJobStoreId());
+            try {
+                $asset->save();
+            } finally {
+                Model\Version::enable();
+            }
+        } finally {
+            $lock->release();
+        }
     }
 
     public function save(): bool
