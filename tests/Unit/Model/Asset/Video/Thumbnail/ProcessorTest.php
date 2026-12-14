@@ -27,6 +27,11 @@ use ReflectionProperty;
  */
 class ProcessorTest extends TestCase
 {
+    protected function needsDb(): bool
+    {
+        return true;
+    }
+
     protected function tearDown(): void
     {
         TestHelper::cleanUp();
