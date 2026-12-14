@@ -37,6 +37,7 @@ class ConfigTest extends TestCase
     {
         foreach ([null, 'mobile'] as $media) {
             $config = new Config();
+
             try {
                 $config->addItem('colorChannelMixer', ['effect' => self::BAD], $media);
                 $this->fail('Expected InvalidArgumentException');
