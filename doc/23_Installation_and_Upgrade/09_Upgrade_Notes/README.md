@@ -1,5 +1,36 @@
 # Upgrade Notes
 
+## Pimcore 2027.1.0
+
+### [Assets] Video transcoding has its own Messenger transport
+
+Video thumbnails are no longer transcoded by the `pimcore_core` workers. `Pimcore\Messenger\VideoConvertMessage` is
+routed to the new transport `pimcore_video_convert`, and the global lock `video-transcoding` is removed. Before, a
+`pimcore_core` worker waited for that lock (up to two hours) whenever another video was being transcoded, which stalled
+every other message of the queue, and videos could never be transcoded in parallel.
+
+A worker that only consumes `pimcore_core` no longer transcodes videos: the messages wait in `pimcore_video_convert`
+and the thumbnails of those videos stay in the status `inprogress`. Add the transport to your worker setup, for example:
+
+```bash
+bin/console messenger:consume pimcore_video_convert --time-limit=3600
+```
+
+Messages that were queued in `pimcore_core` before the update are still handled by a `pimcore_core` worker.
+
+Every worker of `pimcore_video_convert` transcodes one video at a time, so the number of workers that consume the
+transport is the number of transcodings that run at once (a single worker keeps the previous behavior). FFmpeg is CPU
+intensive: size and place these workers accordingly, for example on machines with a better CPU or GPU.
+
+To keep the old routing, override it in your project:
+
+```yaml
+framework:
+    messenger:
+        routing:
+            'Pimcore\Messenger\VideoConvertMessage': pimcore_core
+```
+
 ## Pimcore 2026.4.0
 
 ### [Assets] Image thumbnail callback options only accept closures

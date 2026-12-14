@@ -46,6 +46,7 @@ framework:
             pimcore_scheduled_tasks: "%pimcore.messenger.transport_dsn_prefix%pimcore_scheduled_tasks"
             pimcore_image_optimize: "%pimcore.messenger.transport_dsn_prefix%pimcore_image_optimize"
             pimcore_asset_update: "%pimcore.messenger.transport_dsn_prefix%pimcore_asset_update"
+            pimcore_video_convert: "%pimcore.messenger.transport_dsn_prefix%pimcore_video_convert"
             pimcore_cdn_purge:
                 dsn: '%pimcore.messenger.transport_dsn_prefix%pimcore_cdn_purge'
                 retry_strategy:
@@ -61,7 +62,7 @@ framework:
             #Pre-generated image thumbnails (pimcore.assets.image.thumbnails.pre_generate) use pimcore_core by default, a dedicated transport lets you scale that work on its own
             #pimcore_image_thumbnail_generate: "%pimcore.messenger.transport_dsn_prefix%pimcore_image_thumbnail_generate"
         routing:
-            'Pimcore\Messenger\VideoConvertMessage': pimcore_core
+            'Pimcore\Messenger\VideoConvertMessage': pimcore_video_convert
             'Pimcore\Messenger\CleanupThumbnailsMessage': pimcore_core
             'Pimcore\Messenger\SanityCheckMessage': pimcore_core
             'Pimcore\Messenger\AssetUpdateTasksMessage': pimcore_asset_update

@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace Pimcore\Tests\Support\Util;
 
+use Closure;
 use Exception;
 use Pimcore\Video\Adapter\Ffmpeg;
 
@@ -48,8 +49,17 @@ class FakeVideoConverter extends Ffmpeg
      */
     public static array $lastVideoFilter = [];
 
+    /**
+     * Runs during save(), like another worker would while FFmpeg is busy; not part of the serialized job.
+     */
+    public static ?Closure $onSave = null;
+
     public function save(): bool
     {
+        if (self::$onSave !== null) {
+            (self::$onSave)();
+        }
+
         self::$lastArguments = $this->getArguments();
         self::$lastVideoFilter = $this->videoFilter;
 

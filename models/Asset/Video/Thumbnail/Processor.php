@@ -196,25 +196,41 @@ class Processor
 
     public static function execute(string $processId, ?int $assetId = null): void
     {
+        // Only a delivery of the same job has to wait: the destination path, the job in the TmpStore and the status
+        // belong to one job, and Messenger can deliver a message twice (e.g. after a lost acknowledgement or when the
+        // conversion takes longer than the redeliver timeout of the transport). Other jobs are not affected, how many
+        // videos are converted at the same time is decided by the number of workers of `pimcore_video_convert`.
+        $lock = Pimcore::getContainer()->get(LockFactory::class)->createLock('video-conversion-job-' . $processId, 7200);
+        $lock->acquire(true);
+
+        try {
+            self::executeJob($processId, $assetId);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private static function executeJob(string $processId, ?int $assetId): void
+    {
         $instance = new self();
         $instance->setProcessId($processId);
 
         $instanceItem = TmpStore::get($instance->getJobStoreId($processId));
 
         if (!$instanceItem) {
+            // finished by another delivery of the same message, or expired
             Logger::error('Video conversion job with processId "' . $processId . '" not found in TmpStore.');
-            if ($assetId) {
-                $asset = Model\Asset::getById($assetId);
-                $customSetting = $asset->getCustomSetting('thumbnails');
-                $customSetting = is_array($customSetting) ? $customSetting : [];
-                if (array_key_exists($instance->getConfig()->getName(), $customSetting)) {
-                    $customSetting[$instance->getConfig()->getName()]['status'] = 'error';
-                    $asset->setCustomSetting('thumbnails', $customSetting);
 
-                    Model\Version::disable();
-                    $asset->save();
-                    Model\Version::enable();
-                }
+            if ($assetId) {
+                self::updateThumbnailSettings($assetId, static function (array $settings) use ($processId): array {
+                    foreach ($settings as $name => $setting) {
+                        if (($setting['status'] ?? null) === 'inprogress' && ($setting['processId'] ?? null) === $processId) {
+                            $settings[$name]['status'] = 'error';
+                        }
+                    }
+
+                    return $settings;
+                });
             }
 
             return;
@@ -227,10 +243,6 @@ class Processor
 
         $formats = [];
         $conversionStatus = 'finished';
-
-        // check if there is already a transcoding process running, wait if so ...
-        $lock = Pimcore::getContainer()->get(LockFactory::class)->createLock('video-transcoding', 7200);
-        $lock->acquire(true);
 
         $asset = Model\Asset::getById($instance->getAssetId());
         $workerSourceFile = $asset->getLocalFile();
@@ -300,30 +312,66 @@ class Processor
             }
         }
 
-        $lock->release();
-
         if ($asset) {
-            $customSetting = $asset->getCustomSetting('thumbnails');
-            $customSetting = is_array($customSetting) ? $customSetting : [];
-
-            if (array_key_exists($instance->getConfig()->getName(), $customSetting)
-                && array_key_exists('formats', $customSetting[$instance->getConfig()->getName()])
-                && is_array($customSetting[$instance->getConfig()->getName()]['formats'])) {
-                $formats = array_merge($customSetting[$instance->getConfig()->getName()]['formats'], $formats);
-            }
-
-            $customSetting[$instance->getConfig()->getName()] = [
-                'status' => $conversionStatus,
-                'formats' => $formats,
-            ];
-            $asset->setCustomSetting('thumbnails', $customSetting);
-
-            Model\Version::disable();
-            $asset->save();
-            Model\Version::enable();
+            self::storeResult($asset->getId(), $instance->getConfig()->getName(), $conversionStatus, $formats);
         }
 
         TmpStore::delete($instance->getJobStoreId());
+    }
+
+    /**
+     * @param array<string, mixed> $formats
+     */
+    private static function storeResult(int $assetId, string $configName, string $status, array $formats): void
+    {
+        self::updateThumbnailSettings($assetId, static function (array $settings) use ($configName, $status, $formats): array {
+            if (isset($settings[$configName]['formats']) && is_array($settings[$configName]['formats'])) {
+                $formats = array_merge($settings[$configName]['formats'], $formats);
+            }
+
+            $settings[$configName] = [
+                'status' => $status,
+                'formats' => $formats,
+            ];
+
+            return $settings;
+        });
+    }
+
+    /**
+     * Changes the `thumbnails` custom setting of an asset.
+     *
+     * Workers convert different thumbnail configurations of the same video at the same time, and every one of
+     * them has loaded the asset before its conversion started. Saving that stale instance would overwrite the
+     * result another worker has stored meanwhile, so the asset is read again and the update is serialized per
+     * asset. The lock only covers this short update, never a conversion.
+     *
+     * @param callable(array<string, mixed>): array<string, mixed> $update
+     */
+    private static function updateThumbnailSettings(int $assetId, callable $update): void
+    {
+        $lock = Pimcore::getContainer()->get(LockFactory::class)->createLock('video-thumbnail-result-' . $assetId, 60);
+        $lock->acquire(true);
+
+        try {
+            $asset = Model\Asset::getById($assetId, ['force' => true]);
+            if (!$asset) {
+                return;
+            }
+
+            $settings = $asset->getCustomSetting('thumbnails');
+            $asset->setCustomSetting('thumbnails', $update(is_array($settings) ? $settings : []));
+
+            Model\Version::disable();
+
+            try {
+                $asset->save();
+            } finally {
+                Model\Version::enable();
+            }
+        } finally {
+            $lock->release();
+        }
     }
 
     public function save(): bool

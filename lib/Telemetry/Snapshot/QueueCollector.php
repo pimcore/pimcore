@@ -59,6 +59,7 @@ final readonly class QueueCollector implements SnapshotCollectorInterface
         'pimcore_scheduled_tasks',
         'pimcore_image_optimize',
         'pimcore_asset_update',
+        'pimcore_video_convert',
         'pimcore_cdn_purge',
         'pimcore_cdn_purge_failed',
         'failed',
