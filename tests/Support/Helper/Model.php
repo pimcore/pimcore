@@ -504,12 +504,12 @@ class Model extends AbstractDefinitionHelper
             $panel->addChild($calculatedValue);
 
             $calculatedValueExpression = $this->createDataChild('calculatedValue', 'calculatedValueExpression');
-            $calculatedValueExpression->setCalculatorExpression("object.getFirstname() ~ ' some calc'");
+            $calculatedValueExpression->setCalculatorExpression("object['firstname'] ~ ' some calc'");
             $calculatedValueExpression->setCalculatorType(ClassDefinition\Data\CalculatedValue::CALCULATOR_TYPE_EXPRESSION);
             $panel->addChild($calculatedValueExpression);
 
             $calculatedValueDependent = $this->createDataChild('calculatedValue', 'calculatedValueDependent');
-            $calculatedValueDependent->setCalculatorExpression("object.getCalculatedValue() ~ ' dependent'");
+            $calculatedValueDependent->setCalculatorExpression("object['calculatedValue'] ~ ' dependent'");
             $calculatedValueDependent->setCalculatorType(ClassDefinition\Data\CalculatedValue::CALCULATOR_TYPE_EXPRESSION);
             $panel->addChild($calculatedValueDependent);
 

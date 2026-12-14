@@ -40,34 +40,67 @@ The simplest way for defining the calculation is providing an expression. The ex
 see [syntax docs](https://symfony.com/doc/current/components/expression_language/syntax.html) for details concerning 
 possibilities. 
 
-##### Available variables 
-- DataObject itself as `object`.  
+##### Available variables
+- The data object as `object`. 
 - Context information as `data` (details see Context Information for Calculation below).
 
-Both are read-only: an expression can call the getters of the object's fields (also of related elements, object bricks,
-field collections, localized fields and classification stores), the common element getters such as `getId()`,
-`getKey()`, `getFullPath()` or `getParent()`, and the getters of the stored field values (e.g.
-`object.getPrice().getUnit().getAbbreviation()`). Dates are `DateTimeImmutable` copies. Any other method call is rejected
-and the field shows the error message. Use a calculator class or a custom expression function for anything else.
+Both are plain **arrays**, never live objects: Symfony's expression language cannot call a method on an array, so an
+expression cannot reach models, the database or anything with side effects. Read values with array access and a
+constant key; method calls (`object.getPrice()`), property access (`object.price`), dynamic keys
+(`object[data['fieldname']]`) and the use of `object` as a whole are rejected when the expression is parsed, and the
+field shows the error message.
+
+`object['<field>']` is the **normalized value** of the field, in the same format its data type returns when it is
+normalized for storage, read through the regular getter of the field (so inheritance, the current language of
+localized fields and getters overridden in your model class apply as before). Only the fields an expression
+reads are loaded and normalized.
+
+| Data type | Value in an expression |
+|-----------|------------------------|
+| Input, textarea, number, select, checkbox, ... | the scalar value |
+| Date, datetime | a timestamp |
+| Multiselect | a list of values |
+| Many-to-one / many-to-many relation | `{type, id}` / a list of `{type, id}` (the related element itself is not available) |
+| Quantity value | `{value, unitId}` |
+| Link, geopoint, color, structured table, ... | an array with the parts of the value |
+| Localized field | the value of the current language: `object['title']`; all languages: `object['localizedfields']['en']['title']` |
+| Object bricks, field collections, blocks | arrays of the normalized fields of the items |
+| Another calculated value | its result |
+
+Fields of a data type that cannot be normalized are rejected (the field shows the error message), and so is a
+field that does not exist in the class. System fields are always available: `id`, `key`, `fullPath`, `parentId`,
+`published`, `creationDate` and `modificationDate` (timestamps), and `className`.
+
+`data` has the keys `fieldname`, `ownerType`, `ownerName`, `position`, `index` and `calculatorData`.
+
+Use a calculator class or a custom expression function for anything an expression cannot do.
 
 ##### Simple examples
 ```twig
 # print ID of data object
-object.getId()
+object['id']
 
 # print firstname and lastname of data object
-object.getFirstname() ~ ' ' ~ object.getLastname()
+object['firstname'] ~ ' ' ~ object['lastname']
 
 # check if field is empty
-object.getText() != '' ? 'yes' : 'no'
+object['text'] != '' ? 'yes' : 'no'
+
+# value of a quantity value field
+object['price']['value']
+
+# id of a related object, with a fallback for an empty relation
+object['product']['id'] ?? 'none'
 
 # get fieldname of current field
-data.getFieldname()
+data['fieldname']
 
 ```
 
 ##### Adding Expression Functions
-Register new functions for use in Symfony expressions for calculated values.
+Register new functions for use in Symfony expressions for calculated values. A function gets the same plain values
+as the expression, so `$variables['object']` and `$variables['data']` are arrays and every argument is a normalized
+value.
 
 Example string functions provider:
 
@@ -196,7 +229,7 @@ public function compute(Concrete $object, CalculatedValue $context): string
 When using the expression calculator type, the value is also available on the `data` variable:
 
 ```
-data.getCalculatorData()
+data['calculatorData']
 ```
 
 Implement the `getCalculatedValueForEditMode` method in addition to `compute`.

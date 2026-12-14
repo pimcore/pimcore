@@ -1,5 +1,25 @@
 # Upgrade Notes
 
+## Pimcore 2027.1.0
+
+### [DataObjects]
+- [Calculated Value] **BC break:** Expressions of calculated values of type **Expression** are now evaluated against **plain arrays** instead of the live data object: `object` and `data` are arrays, and ExpressionLanguage cannot call a method on an array. This replaces the read-only stand-ins of 2026.4 (GHSA-93jv-p24f-gcpp) for calculated values: no model, DAO, static method or getter with side effects is reachable from an expression any more, instead of filtering what an expression may call. Method calls (`object.getPrice()`), property access (`object.price`), dynamic keys (`object[data['fieldname']]`) and passing `object` as a whole are rejected when the expression is parsed; a calculated field then shows the error message, as for any other syntax error. Review the expression calculators of your class, object brick and field collection definitions before upgrading:
+
+  | Before | Now |
+  |--------|-----|
+  | `object.getFirstname() ~ ' ' ~ object.getLastname()` | `object['firstname'] ~ ' ' ~ object['lastname']` |
+  | `object.getId()`, `object.getKey()`, `object.getFullPath()` | `object['id']`, `object['key']`, `object['fullPath']` (also `parentId`, `published`, `creationDate`, `modificationDate`, `className`) |
+  | `object.getPrice().getValue()` (quantity value) | `object['price']['value']` (the unit is `object['price']['unitId']`) |
+  | `object.getDate().format('Y')` | `object['date']` is a timestamp, use a custom expression function to format it |
+  | `object.getHref().getKey()` (relation) | `object['href']['id']` is the id of the related element (`{type, id}`); read data of related elements in a calculator class or a custom expression function |
+  | `object.getTitle('de')` (localized field) | `object['title']` for the current language, `object['localizedfields']['de']['title']` for an explicit one |
+  | `object.getMybricks().getMyBrick().getPrice()` | `object['mybricks']['myBrick']['price']` |
+  | `data.getFieldname()`, `data.getCalculatorData()` | `data['fieldname']`, `data['calculatorData']` (also `ownerType`, `ownerName`, `position`, `index`) |
+
+  `object['<field>']` is the normalized value of the field (the format its `NormalizerInterface` implementation returns, e.g. relations as `{type, id}`, dates as timestamps), read through the field's regular getter, so inheritance, the current language and overridden getters apply as before. Only the fields an expression reads are loaded. A field of a data type that has no normalizer, and a field that does not exist, is rejected; another calculated value can be read, its result is a plain value.
+- [Calculated Value] **BC break:** Custom expression functions (`pimcore.calculated_value.expression_language_provider`) now receive the arrays too: `$variables['object']` and `$variables['data']` are arrays, and every argument is a normalized value instead of a model object or a data object. Functions that called getters on their arguments have to read the array instead.
+- [Calculated Value] **BC break:** `Pimcore\Helper\SymfonyExpression\CalculatedFieldExpressionLanguage` no longer extends `ReadOnlyExpressionLanguage`: it extends Symfony's `ExpressionLanguage` and only keeps the restriction of `constant()`. Its constructor no longer takes read-only value adapters; `ReadOnlyValueAdapterInterface` services are not used for calculated values. Expressions are evaluated by the new service `Pimcore\Helper\SymfonyExpression\CalculatedValueExpressionEvaluator`. Workflow expressions and `ReadOnlyExpressionLanguage` are not affected.
+
 ## Pimcore 2026.4.0
 
 ### [Assets]
