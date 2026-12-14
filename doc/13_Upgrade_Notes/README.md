@@ -1,5 +1,12 @@
 # Upgrade Notes
 
+## Pimcore 2027.1.0
+
+### [Core]
+- [BC-Break][Kernel] `Pimcore\Kernel` no longer re-exposes the `configureContainer()` and `configureRoutes()` methods of Symfony's `MicroKernelTrait`. They are `private` in the trait, are not part of Symfony's public API and changed their signature between Symfony minor versions; `Pimcore\Kernel` made them `protected` through trait aliases, which are removed now, together with the deprecation notice that announced it (since 2026.1, see [Deprecated Kernel Extension Hooks](#deprecated-kernel-extension-hooks)). A project kernel (usually `App\Kernel`) that calls `parent::configureContainer()` or `parent::configureRoutes()` now fails with `Call to private method Pimcore\Kernel::configureContainer() from scope App\Kernel` when the container is built (or the routes are loaded). A kernel that does not touch these methods is not affected. Replace the calls:
+    - Container configuration: move it to `config/packages/*.yaml` (or `config/packages/<env>/*.yaml`), use a compiler pass, or override the public `Pimcore\Kernel::registerContainerConfiguration(LoaderInterface $loader)` and call `parent::registerContainerConfiguration($loader)` first.
+    - Routes: move them to `config/routes/*.yaml`, or register a routing loader service tagged `routing.loader`.
+
 ## Pimcore 2026.4.0
 
 ### [Assets]
