@@ -22,7 +22,6 @@ use Pimcore\Model;
 use Pimcore\Model\Tool\TmpStore;
 use Pimcore\Tool\Storage;
 use Pimcore\Video\AdapterInterface;
-use Symfony\Component\Lock\LockFactory;
 
 /**
  * @internal
@@ -228,9 +227,8 @@ class Processor
         $formats = [];
         $conversionStatus = 'finished';
 
-        // check if there is already a transcoding process running, wait if so ...
-        $lock = Pimcore::getContainer()->get(LockFactory::class)->createLock('video-transcoding', 7200);
-        $lock->acquire(true);
+        // No global lock: how many videos are transcoded at the same time is decided by the number of workers
+        // that consume the `pimcore_video_convert` transport, not by a lock that stalls every other worker.
 
         $asset = Model\Asset::getById($instance->getAssetId());
         $workerSourceFile = $asset->getLocalFile();
@@ -299,8 +297,6 @@ class Processor
                 }
             }
         }
-
-        $lock->release();
 
         if ($asset) {
             $customSetting = $asset->getCustomSetting('thumbnails');

@@ -25,6 +25,7 @@ use Pimcore\Tests\Support\Util\FakeVideoConverter;
 use Pimcore\Tests\Support\Util\TestHelper;
 use Pimcore\Tool\Storage;
 use Pimcore\Video\Adapter\Ffmpeg;
+use Symfony\Component\Lock\LockFactory;
 
 /**
  * Regression tests for pimcore/platform-version#790.
@@ -111,6 +112,32 @@ final class VideoThumbnailProcessorTest extends ModelTestCase
         $this->assertFileDoesNotExist($converter->getDestinationFile());
         $this->assertFalse(Storage::get('thumbnail')->fileExists($converter->getStorageFile()));
         $this->assertSame([], $this->getThumbnailSetting($asset)['formats']);
+    }
+
+    /**
+     * Transcoding used to take the global lock `video-transcoding` and wait for it, so a worker was stalled
+     * (and no second video could be transcoded) as long as another worker held it. How many videos are
+     * transcoded in parallel is up to the number of workers, so a lock held by someone else must not matter.
+     */
+    public function testExecuteDoesNotWaitForAnotherTranscodingToFinish(): void
+    {
+        $asset = TestHelper::createVideoAsset();
+        $this->queueConversion($asset, FakeVideoConverter::OUTCOME_SUCCESS);
+
+        // expires after 4 seconds, so that an implementation that waits for it is slow instead of hanging
+        $lock = Pimcore::getContainer()->get(LockFactory::class)->createLock('video-transcoding', 4);
+        $this->assertTrue($lock->acquire());
+
+        try {
+            $start = microtime(true);
+            Processor::execute(self::PROCESS_ID, $asset->getId());
+            $duration = microtime(true) - $start;
+        } finally {
+            $lock->release();
+        }
+
+        $this->assertLessThan(2.0, $duration, 'execute() waited for a lock held by another transcoding');
+        $this->assertSame('finished', $this->getThumbnailSetting($asset)['status']);
     }
 
     /**

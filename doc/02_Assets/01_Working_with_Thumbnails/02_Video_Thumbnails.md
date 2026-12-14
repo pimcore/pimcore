@@ -112,6 +112,28 @@ generates:
 </video>
 ```
 
+## Running the Transcoding Workers
+
+Videos are transcoded asynchronously by Symfony Messenger workers. The messages use their own transport,
+`pimcore_video_convert`, so that a long transcoding never delays other messages (cleanup, version deletion,
+preview images, ...) and so that it can run on dedicated machines, for example with a better CPU or GPU.
+Without a worker that consumes it, the thumbnails of new videos stay in the status `inprogress`:
+
+```bash
+bin/console messenger:consume pimcore_video_convert --time-limit=3600
+```
+
+A worker transcodes one video at a time. There is no global lock: start as many workers as you want to
+transcode videos in parallel, and keep in mind that FFmpeg is CPU intensive. To process the videos in the
+`pimcore_core` queue again, route the message to it in your project configuration:
+
+```yaml
+framework:
+    messenger:
+        routing:
+            'Pimcore\Messenger\VideoConvertMessage': pimcore_core
+```
+
 ## Using with the Video Editable
 
 See [Video Editable](../../01_Documents/02_Templates/03_Editables/38_Video.md).
