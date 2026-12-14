@@ -483,6 +483,9 @@ pimcore:
                         - '/^(uasort|uksort|setIteratorClass|exchangeArray)$/iD'
                     Pimcore\Twig\Extension\Templating\Placeholder\AbstractExtension:
                         - '/^(uasort|uksort|setIteratorClass|exchangeArray)$/iD'
+                    # navigation containers and pages (pimcore_build_nav) are read-only in the sandbox
+                    Pimcore\Navigation\Container:
+                        - '/^(add|set|remove|clear|notify|factory|__(construct|set|unset))/i'
 
     gotenberg:
         base_url: 'http://gotenberg:3000'

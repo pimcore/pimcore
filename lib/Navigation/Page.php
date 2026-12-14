@@ -170,13 +170,15 @@ abstract class Page extends Container
                         break;
                 }
 
-                $page = new $type($options);
-                if (!$page instanceof self) {
+                // validate the class before instantiating it, so that no foreign constructor runs
+                if (!is_a($type, self::class, true)) {
                     throw new Exception(sprintf(
                         'Invalid argument: Detected type "%s", which is not an instance of Page',
                         $type
                     ));
                 }
+
+                $page = new $type($options);
 
                 return $page;
             }
