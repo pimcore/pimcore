@@ -243,6 +243,7 @@ abstract class AbstractObject extends Model\Element\AbstractElement
 
         if ($force || !($object = Cache::load($cacheKey))) {
             $object = new Model\DataObject();
+            $previouslyCached = RuntimeCache::isRegistered($cacheKey) ? RuntimeCache::get($cacheKey) : null;
 
             try {
                 $typeInfo = $object->getDao()->getTypeById($id);
@@ -284,6 +285,12 @@ abstract class AbstractObject extends Model\Element\AbstractElement
                 Logger::debug($e->getMessage());
 
                 return null;
+            } catch (Throwable $e) {
+                // the object is registered before it is hydrated, e.g. a lock wait timeout of a locking read must not
+                // leave a half loaded one behind for the next caller
+                RuntimeCache::set($cacheKey, $previouslyCached);
+
+                throw $e;
             }
         } else {
             RuntimeCache::set($cacheKey, $object);
@@ -1086,7 +1093,7 @@ abstract class AbstractObject extends Model\Element\AbstractElement
         }
 
         throw new StaleDataException(sprintf(
-            'Object %d was %s by another process since it was loaded, reload it and apply the changes again',
+            'Object %d was %s by another process since it was loaded, reload it with getById() and [\'force\' => true] and apply the changes again',
             $this->getId(),
             $currentToken === null ? 'deleted' : 'changed'
         ));

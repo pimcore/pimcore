@@ -14,12 +14,14 @@ now the only behavior, for all data object classes:
 - `Pimcore\Model\DataObject\HydrationLock` and the config `pimcore.objects.hydration_lock.disabled_for` are removed.
   Remove the `pimcore.objects.hydration_lock` node from your configuration, the container does not compile with it.
 - The `lock` option of `getById()` and `getByPath()` now defaults to `false`. `['lock' => true]` loads the data row
-  with `FOR UPDATE` and always reads from the database instead of the cache. `['lock' => false]` is still accepted.
+  with `FOR UPDATE` (the `objects` row first, like a save, then the data row) and always reads from the database
+  instead of the cache. `['lock' => false]` is still accepted.
 
 What to do:
 
 - Code that saves data objects concurrently (queue workers, imports, API consumers, event listeners that save other
-  objects) has to catch `StaleDataException`, reload the object, apply the change again and save it.
+  objects) has to catch `StaleDataException`, reload the object with `['force' => true]` (a plain `getById()` can
+  return the outdated instance from the runtime cache), apply the change again and save it.
 - Code that relied on the row lock taken by loading an object, to serialize a read-modify-write cycle inside a
   transaction, has to load the object with `['lock' => true]`.
 

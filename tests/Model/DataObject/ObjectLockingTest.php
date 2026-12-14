@@ -196,6 +196,83 @@ final class ObjectLockingTest extends ModelTestCase
         }
     }
 
+    public function testLockParamLocksTheObjectsRowLikeASave(): void
+    {
+        $object = TestHelper::createEmptyObject();
+        $id = $object->getId();
+
+        $db = Db::get();
+        $other = DriverManager::getConnection($db->getParams());
+        $other->executeStatement('SET SESSION innodb_lock_wait_timeout = 1');
+
+        $db->beginTransaction();
+
+        try {
+            Concrete::getById($id, ['lock' => true]);
+
+            // save() locks the objects row first, so a locking load has to hold it as well, otherwise a concurrent
+            // save and a locking load wait for each other's row
+            $timedOut = false;
+
+            try {
+                $other->fetchOne('SELECT id FROM objects WHERE id = ? FOR UPDATE', [$id]);
+            } catch (LockWaitTimeoutException) {
+                $timedOut = true;
+            }
+
+            $this->assertTrue($timedOut, 'The locking load has to hold the objects row until its transaction ends.');
+        } finally {
+            $db->rollBack();
+            $other->close();
+            RuntimeCache::clear();
+        }
+    }
+
+    public function testFailedLockingLoadKeepsTheCachedObject(): void
+    {
+        $object = TestHelper::createEmptyObject();
+        $id = $object->getId();
+        $cached = Concrete::getById($id, ['force' => true]);
+
+        $blocker = $this->lockStoreRow($object);
+
+        try {
+            try {
+                Concrete::getById($id, ['lock' => true]);
+                $this->fail('The locking load was expected to run into the held row lock.');
+            } catch (LockWaitTimeoutException) {
+                // expected
+            }
+
+            $this->assertSame($cached, RuntimeCache::get('object_' . $id));
+        } finally {
+            $this->release($blocker);
+        }
+    }
+
+    public function testFailedLockingLoadDoesNotLeaveAHalfLoadedObjectBehind(): void
+    {
+        $object = TestHelper::createEmptyObject();
+        $id = $object->getId();
+        RuntimeCache::clear();
+
+        $blocker = $this->lockStoreRow($object);
+
+        try {
+            try {
+                Concrete::getById($id, ['lock' => true]);
+                $this->fail('The locking load was expected to run into the held row lock.');
+            } catch (LockWaitTimeoutException) {
+                // expected
+            }
+
+            $registered = RuntimeCache::isRegistered('object_' . $id) ? RuntimeCache::get('object_' . $id) : null;
+            $this->assertNull($registered, 'A half loaded object must not stay in the runtime cache.');
+        } finally {
+            $this->release($blocker);
+        }
+    }
+
     /**
      * Holds an exclusive lock on the data row of the object from a second connection and makes the lock wait of the
      * default connection fail fast.

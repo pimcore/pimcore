@@ -50,12 +50,18 @@ class Dao extends Model\DataObject\AbstractObject\Dao
     /**
      * Get the data for the object from database for the given id
      *
-     * @param bool $lock whether to lock the data row of the object (FOR UPDATE) while it is loaded
+     * @param bool $lock whether to lock the objects row and the data row of the object (FOR UPDATE) while it is loaded
      *
      * @throws Model\Exception\NotFoundException
      */
     public function getById(int $id, bool $lock = false): void
     {
+        if ($lock) {
+            // same order as save(): the objects row first, then the data row (see getData()). The opposite order
+            // lets a concurrent save and a locking load wait for each other's row.
+            $this->db->fetchOne('SELECT id FROM objects WHERE id = ? FOR UPDATE', [$id]);
+        }
+
         $data = $this->db->fetchAssociative("SELECT objects.*, tree_locks.locked as locked FROM objects
             LEFT JOIN tree_locks ON objects.id = tree_locks.id AND tree_locks.type = 'object'
                 WHERE objects.id = ?", [$id]);

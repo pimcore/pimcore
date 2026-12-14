@@ -339,8 +339,9 @@ Loading a data object does not lock its data row. Concurrent saves are detected 
 data object carries the change token of its `objects` row. The database sets a new value on every `UPDATE` that
 changes the row, and every save renews it. A save compares the token the object was loaded with against the row. If
 another process wrote or deleted the row in the meantime, the save throws a
-`Pimcore\Model\Exception\StaleDataException` instead of overwriting the concurrent change. Reload the object, apply
-the changes again and save it:
+`Pimcore\Model\Exception\StaleDataException` instead of overwriting the concurrent change. Reload the object with
+`['force' => true]` (a plain `getById()` can return the outdated instance from the runtime cache), apply the changes
+again and save it:
 
 ```php
 <?php
@@ -362,8 +363,8 @@ do {
 ```
 
 To serialize a read-modify-write cycle with a pessimistic lock instead, load the object with the `lock` parameter of
-`getById()` or `getByPath()` inside your own transaction. The data row is then loaded with `FOR UPDATE` and held until
-the transaction ends. The object is always read from the database, a cached object would not take the lock:
+`getById()` or `getByPath()` inside your own transaction. The `objects` row and the data row are then loaded with
+`FOR UPDATE` (in the same order as a save) and held until the transaction ends. The object is always read from the database, a cached object would not take the lock:
 
 ```php
 <?php

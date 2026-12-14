@@ -17,7 +17,8 @@ use Exception;
 
 /**
  * Thrown when an element is saved based on data that was changed by another process since it was loaded.
- * Reload the element, apply the changes again and save it.
+ * Reload the element from the database (e.g. `getById($id, ['force' => true])`, a plain `getById()` can return the
+ * outdated instance from the runtime cache), apply the changes again and save it.
  */
 final class StaleDataException extends Exception
 {
