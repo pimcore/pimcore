@@ -40,6 +40,8 @@ final class DataObjectEvents
     const POST_ADD_FAILURE = 'pimcore.dataobject.postAddFailure';
 
     /**
+     * Not dispatched for auto-saves (drafts), see PRE_AUTO_SAVE / POST_AUTO_SAVE / POST_AUTO_SAVE_FAILURE.
+     *
      * Arguments:
      *  - saveVersionOnly | is set if method saveVersion() was called instead of save()
      *
@@ -62,6 +64,8 @@ final class DataObjectEvents
     const PRE_UPDATE_VALIDATION_EXCEPTION = 'pimcore.dataobject.preUpdateValidationException';
 
     /**
+     * Not dispatched for auto-saves (drafts), see PRE_AUTO_SAVE / POST_AUTO_SAVE / POST_AUTO_SAVE_FAILURE.
+     *
      * Arguments:
      *  - saveVersionOnly | is set if method saveVersion() was called instead of save()
      *  - oldPath | the old full path in case the path has changed
@@ -73,6 +77,8 @@ final class DataObjectEvents
     const POST_UPDATE = 'pimcore.dataobject.postUpdate';
 
     /**
+     * Not dispatched for auto-saves (drafts), see PRE_AUTO_SAVE / POST_AUTO_SAVE / POST_AUTO_SAVE_FAILURE.
+     *
      * Arguments:
      *  - saveVersionOnly | is set if method saveVersion() was called instead of save()
      *  - exception | exception object
@@ -82,6 +88,49 @@ final class DataObjectEvents
      * @var string
      */
     const POST_UPDATE_FAILURE = 'pimcore.dataobject.postUpdateFailure';
+
+    /**
+     * Dispatched before an auto-save (draft) version of the object is written, i.e. when saveVersion() is called with
+     * $isAutoSave = true. It replaces PRE_UPDATE for auto-saves: PRE_UPDATE is not dispatched for them any more.
+     *
+     * Arguments:
+     *  - saveVersionOnly | always set, as only a version is saved
+     *  - isAutoSave | always true
+     *
+     * @Event("Pimcore\Event\Model\DataObjectEvent")
+     *
+     * @var string
+     */
+    const PRE_AUTO_SAVE = 'pimcore.dataobject.preAutoSave';
+
+    /**
+     * Dispatched after an auto-save (draft) version of the object was written. It replaces POST_UPDATE for
+     * auto-saves: POST_UPDATE is not dispatched for them any more.
+     *
+     * Arguments:
+     *  - saveVersionOnly | always set, as only a version is saved
+     *  - isAutoSave | always true
+     *
+     * @Event("Pimcore\Event\Model\DataObjectEvent")
+     *
+     * @var string
+     */
+    const POST_AUTO_SAVE = 'pimcore.dataobject.postAutoSave';
+
+    /**
+     * Dispatched when writing an auto-save (draft) version of the object failed. It replaces POST_UPDATE_FAILURE
+     * for auto-saves: POST_UPDATE_FAILURE is not dispatched for them any more.
+     *
+     * Arguments:
+     *  - saveVersionOnly | always set, as only a version is saved
+     *  - isAutoSave | always true
+     *  - exception | exception object
+     *
+     * @Event("Pimcore\Event\Model\DataObjectEvent")
+     *
+     * @var string
+     */
+    const POST_AUTO_SAVE_FAILURE = 'pimcore.dataobject.postAutoSaveFailure';
 
     /**
      * @Event("Pimcore\Event\Model\DataObjectDeleteInfoEvent")

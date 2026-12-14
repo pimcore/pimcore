@@ -468,6 +468,13 @@ class Concrete extends DataObject implements LazyLoadedFieldsInterface
         $eventParameters = array_merge($parameters, $coreParameters);
         $existingVersion = $this->resolveExistingVersionParameter($parameters);
 
+        // an auto-save (draft) dispatches its own events, so listeners of the update events are not triggered by it
+        $preEventName = $isAutoSave ? DataObjectEvents::PRE_AUTO_SAVE : DataObjectEvents::PRE_UPDATE;
+        $postEventName = $isAutoSave ? DataObjectEvents::POST_AUTO_SAVE : DataObjectEvents::POST_UPDATE;
+        $failureEventName = $isAutoSave
+            ? DataObjectEvents::POST_AUTO_SAVE_FAILURE
+            : DataObjectEvents::POST_UPDATE_FAILURE;
+
         try {
             if ($setModificationDate) {
                 $this->setModificationDate(time());
@@ -476,7 +483,7 @@ class Concrete extends DataObject implements LazyLoadedFieldsInterface
             // hook should be also called if "save only new version" is selected
             if ($saveOnlyVersion) {
                 $preUpdateEvent = new DataObjectEvent($this, $eventParameters);
-                Pimcore::getEventDispatcher()->dispatch($preUpdateEvent, DataObjectEvents::PRE_UPDATE);
+                Pimcore::getEventDispatcher()->dispatch($preUpdateEvent, $preEventName);
                 $eventParameters = $preUpdateEvent->getArguments();
             }
 
@@ -501,13 +508,13 @@ class Concrete extends DataObject implements LazyLoadedFieldsInterface
             // hook should be also called if "save only new version" is selected
             if ($saveOnlyVersion) {
                 $postUpdateEvent = new DataObjectEvent($this, array_merge($eventParameters, $coreParameters));
-                Pimcore::getEventDispatcher()->dispatch($postUpdateEvent, DataObjectEvents::POST_UPDATE);
+                Pimcore::getEventDispatcher()->dispatch($postUpdateEvent, $postEventName);
             }
 
             return $version;
         } catch (Exception $e) {
             $postUpdateFailureEvent = new DataObjectEvent($this, array_merge($eventParameters, $coreParameters, ['exception' => $e]));
-            Pimcore::getEventDispatcher()->dispatch($postUpdateFailureEvent, DataObjectEvents::POST_UPDATE_FAILURE);
+            Pimcore::getEventDispatcher()->dispatch($postUpdateFailureEvent, $failureEventName);
 
             throw $e;
         }

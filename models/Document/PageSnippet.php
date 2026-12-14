@@ -181,11 +181,16 @@ abstract class PageSnippet extends Model\Document
         $eventParameters = array_merge($parameters, $coreParameters);
         $existingVersion = $this->resolveExistingVersionParameter($parameters);
 
+        // an auto-save (draft) dispatches its own events, so listeners of the update events are not triggered by it
+        $preEventName = $isAutoSave ? DocumentEvents::PRE_AUTO_SAVE : DocumentEvents::PRE_UPDATE;
+        $postEventName = $isAutoSave ? DocumentEvents::POST_AUTO_SAVE : DocumentEvents::POST_UPDATE;
+        $failureEventName = $isAutoSave ? DocumentEvents::POST_AUTO_SAVE_FAILURE : DocumentEvents::POST_UPDATE_FAILURE;
+
         try {
             // hook should be also called if "save only new version" is selected
             if ($saveOnlyVersion) {
                 $preUpdateEvent = new DocumentEvent($this, $eventParameters);
-                Pimcore::getEventDispatcher()->dispatch($preUpdateEvent, DocumentEvents::PRE_UPDATE);
+                Pimcore::getEventDispatcher()->dispatch($preUpdateEvent, $preEventName);
             }
 
             // set date
@@ -215,7 +220,7 @@ abstract class PageSnippet extends Model\Document
             // hook should be also called if "save only new version" is selected
             if ($saveOnlyVersion) {
                 $postUpdateEvent = new DocumentEvent($this, $eventParameters);
-                Pimcore::getEventDispatcher()->dispatch($postUpdateEvent, DocumentEvents::POST_UPDATE);
+                Pimcore::getEventDispatcher()->dispatch($postUpdateEvent, $postEventName);
             }
 
             return $version;
@@ -223,7 +228,7 @@ abstract class PageSnippet extends Model\Document
             $postUpdateFailureEvent = new DocumentEvent($this, array_merge($eventParameters, [
                 'exception' => $e,
             ]));
-            Pimcore::getEventDispatcher()->dispatch($postUpdateFailureEvent, DocumentEvents::POST_UPDATE_FAILURE);
+            Pimcore::getEventDispatcher()->dispatch($postUpdateFailureEvent, $failureEventName);
 
             throw $e;
         }
