@@ -72,6 +72,7 @@ class FfmpegTest extends TestCase
     public function testInvalidEffectIsRejected(string $effect): void
     {
         $adapter = new Ffmpeg();
+
         try {
             $adapter->colorChannelMixer($effect);
             $this->fail('Expected InvalidArgumentException');
