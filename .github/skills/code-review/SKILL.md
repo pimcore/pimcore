@@ -90,6 +90,10 @@ review it as security-critical: call out missing escaping/validation at the boun
 unsafe input flow explicitly, and recommend a maintainer security check rather than a quick
 LGTM.
 
+Consult `doc/security/threat-model.md` for the trust boundaries, invariants and cited
+controls that apply to the changed paths, and recheck anything you rely on from it against
+the branch under review.
+
 ## Output shape
 
 Lead with the verdict, then the evidence:
