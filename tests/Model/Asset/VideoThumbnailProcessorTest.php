@@ -174,6 +174,64 @@ final class VideoThumbnailProcessorTest extends ModelTestCase
     }
 
     /**
+     * Messenger can deliver a message twice, e.g. when a conversion takes longer than the redeliver timeout of the
+     * transport. The second delivery finds the job gone and must neither fail nor change the finished result.
+     */
+    public function testSecondDeliveryOfAFinishedJobLeavesTheResultUntouched(): void
+    {
+        $asset = TestHelper::createVideoAsset();
+        $this->queueConversion($asset, FakeVideoConverter::OUTCOME_SUCCESS);
+
+        Processor::execute(self::PROCESS_ID, $asset->getId());
+        $first = $this->getThumbnailSetting($asset);
+
+        Processor::execute(self::PROCESS_ID, $asset->getId());
+
+        $this->assertSame('finished', $first['status']);
+        $this->assertSame($first, $this->getThumbnailSetting($asset));
+    }
+
+    public function testThumbnailIsMarkedAsFailedWhenItsJobIsGone(): void
+    {
+        $asset = TestHelper::createVideoAsset();
+        $asset->setCustomSetting('thumbnails', [
+            self::CONFIG_NAME => ['status' => 'inprogress', 'formats' => [], 'processId' => self::PROCESS_ID],
+            'assettest_video_other' => ['status' => 'inprogress', 'formats' => [], 'processId' => 'another-job'],
+        ]);
+        $asset->save();
+
+        Processor::execute(self::PROCESS_ID, $asset->getId());
+
+        $settings = Asset\Video::getById($asset->getId(), ['force' => true])->getCustomSetting('thumbnails');
+        $this->assertSame('error', $settings[self::CONFIG_NAME]['status']);
+        $this->assertSame('inprogress', $settings['assettest_video_other']['status']);
+    }
+
+    /**
+     * The destination path, the job and the status belong to one job, so a delivery waits while another delivery
+     * of the same job is being processed (the lock expires after 4 seconds, instead of hanging).
+     */
+    public function testExecuteWaitsForAnotherDeliveryOfTheSameJob(): void
+    {
+        $asset = TestHelper::createVideoAsset();
+        $this->queueConversion($asset, FakeVideoConverter::OUTCOME_SUCCESS);
+
+        $lock = Pimcore::getContainer()->get(LockFactory::class)->createLock('video-conversion-job-' . self::PROCESS_ID, 4);
+        $this->assertTrue($lock->acquire());
+
+        try {
+            $start = microtime(true);
+            Processor::execute(self::PROCESS_ID, $asset->getId());
+            $duration = microtime(true) - $start;
+        } finally {
+            $lock->release();
+        }
+
+        $this->assertGreaterThan(3.0, $duration, 'execute() did not wait for the delivery that holds the job');
+        $this->assertSame('finished', $this->getThumbnailSetting($asset)['status']);
+    }
+
+    /**
      * Ffmpeg::load() resets the arguments of the converter, so the thumbnail config has to be applied after it.
      */
     public function testExecuteAppliesThumbnailConfigAfterLoadingTheSource(): void
