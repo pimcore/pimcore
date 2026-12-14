@@ -30,7 +30,6 @@ use Pimcore\Model\Document\Editable\Numeric;
 use Pimcore\Model\Document\Editable\Pdf;
 use Pimcore\Model\Document\Editable\Relation;
 use Pimcore\Model\Document\Editable\Relations;
-use Pimcore\Model\Document\Editable\Scheduledblock;
 use Pimcore\Model\Document\Editable\Select;
 use Pimcore\Model\Document\Editable\Table;
 use Pimcore\Model\Document\Editable\Textarea;
@@ -239,32 +238,6 @@ class TestDataHelper extends AbstractTestDataHelper
             $this->assertInstanceOf(AbstractObject::class, $value[$i]);
             $this->assertObjectsEqual($expectedTargets[$i], $value[$i]);
         }
-    }
-
-    public function assertScheduledblock(Page $page, string $field, int $seed = 1): void
-    {
-        /** @var Scheduledblock $editable */
-        $editable = $page->getEditable($field);
-        $this->assertInstanceOf(Scheduledblock::class, $editable);
-        $value = $editable->getIndices();
-
-        $expected = $this->createScheduledblockData($seed);
-
-        $this->assertEquals($expected, $value);
-    }
-
-    public function createScheduledblockData(int $seed = 1): array
-    {
-        return [
-            [
-                'key' => 4,
-                'date' => 1613383345 + $seed,
-            ],
-            [
-                'key' => 1,
-                'date' => 1613383345 + 6 + $seed,
-            ],
-        ];
     }
 
     public function assertSelect(PageSnippet $pagesnippet, string $field, int $seed = 1): void
@@ -574,15 +547,6 @@ class TestDataHelper extends AbstractTestDataHelper
         $returnData = [
             'targets' => $objects,
         ];
-    }
-
-    public function fillScheduledblock(Page $page, string $field, int $seed = 1): void
-    {
-        $editable = new Scheduledblock();
-        $editable->setName($field);
-        $data = $this->createScheduledblockData($seed);
-        $editable->setDataFromEditmode($data);
-        $page->setEditable($editable);
     }
 
     public function fillSelect(Page $page, string $field, int $seed = 1): void

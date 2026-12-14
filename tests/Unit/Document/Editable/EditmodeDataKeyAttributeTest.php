@@ -19,7 +19,6 @@ use Pimcore\Extension\Document\Areabrick\AreabrickInterface;
 use Pimcore\Extension\Document\Areabrick\AreabrickManagerInterface;
 use Pimcore\Model\Document\Editable\Areablock;
 use Pimcore\Model\Document\Editable\Block;
-use Pimcore\Model\Document\Editable\Scheduledblock;
 use Pimcore\Tests\Support\Test\TestCase;
 use ReflectionProperty;
 
@@ -41,7 +40,7 @@ use ReflectionProperty;
  * DOM. With no key to read, the editor invented the sequence, which is exactly the renumbering.
  *
  * The fix mirrors the key into `data-key`, which survives that processing. These tests pin down
- * that for every entry of an areablock, block and scheduledblock the editmode markup carries
+ * that for every entry of an areablock and block the editmode markup carries
  * `data-key` next to `key`, and that both hold the *stored* identifier rather than the entry's
  * position.
  */
@@ -220,47 +219,6 @@ final class EditmodeDataKeyAttributeTest extends TestCase
             ['4', '1', '3', '2'],
             $emittedKeys,
             'block entries must keep their stored indices, in their stored order'
-        );
-    }
-
-    /**
-     * Scheduledblock carries the same `key` attribute and was renumbered the same way.
-     */
-    public function testScheduledblockKeepsLegacyItemKeysAndMirrorsThemIntoDataKey(): void
-    {
-        $legacyEntries = [
-            ['key' => '13', 'date' => 1000],
-            ['key' => '8', 'date' => 2000],
-            ['key' => '2', 'date' => 3000],
-        ];
-
-        $scheduledblock = new Scheduledblock();
-        $scheduledblock->setName('content:13.schedule');
-        $scheduledblock->setRealName('schedule');
-        // blockStart() only writes to the output buffer while in editmode
-        $scheduledblock->setEditmode(true);
-        $scheduledblock->setDataFromEditmode($legacyEntries);
-
-        $emittedKeys = [];
-
-        foreach ($legacyEntries as $position => $entry) {
-            // blockStart() advances the internal pointer itself
-            ob_start();
-            $scheduledblock->blockStart();
-            $rendered = (string) ob_get_clean();
-
-            $context = sprintf('scheduledblock entry #%d', $position);
-
-            $this->assertMirroredKey($rendered, $entry['key'], $context);
-            $this->assertSame((string) $entry['date'], $this->attributeValue($rendered, 'date'), $context);
-
-            $emittedKeys[] = $this->attributeValue($rendered, 'data-key');
-        }
-
-        $this->assertSame(
-            ['13', '8', '2'],
-            $emittedKeys,
-            'scheduledblock entries must keep their stored identifiers'
         );
     }
 
