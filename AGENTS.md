@@ -55,7 +55,11 @@ made that choice deliberately before reporting it.
   already merged commit. Review it for port fidelity: that it carries the
   same change, that any conflict resolution preserved the behaviour, and that
   it targets the right branch. A defect in the change itself belongs on the
-  line where it was merged, named there rather than against the port.
+  line where it was merged, named there rather than against the port. What
+  the target branch changes about it stays in scope: an API, dependency,
+  default or documentation layout that differs here, or a break this line may
+  not carry although the source line could. Report those even when the port
+  is identical, and name the difference that makes it a finding.
 - Speculation without a path. Where a concern cannot be traced to a caller,
   input, or configuration in this repository, state it as a verification gap
   in the summary.
@@ -162,6 +166,13 @@ made that choice deliberately before reporting it.
   neighbouring releases of this change use rather than assuming, and flag a
   note that reaches neither. Do not flag the choice between them on a PR
   while both are maintained.
+- Check that a reader can reach the note from the documentation index.
+  `doc/README.md` links `doc/13_Upgrade_Notes/README.md` only, and
+  `doc/23_Installation_and_Upgrade/` carries no index of its own, so a note
+  filed there is reachable only by knowing the path. Raise it where a reader
+  who misses the note would have to act on it, such as a breaking change, a
+  security fix or a required migration step, and address the gap to the
+  index rather than to the author of the change.
 - For database schema changes, check both the migration and `install.sql`
   so upgraded and fresh installations agree.
 
