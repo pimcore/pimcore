@@ -1,5 +1,10 @@
 # Upgrade Notes
 
+## Pimcore 2027.1.0
+
+### [Document Editor]
+- [BC-Break] The `width` and `height` options of `Pimcore\Extension\Document\Areabrick\EditableDialogBoxConfiguration`, deprecated since Pimcore 12.3, were removed: the `$width` and `$height` properties and the `getWidth()`, `setWidth()`, `getHeight()` and `setHeight()` methods no longer exist, and the two keys are no longer part of the dialog box configuration that is rendered into the editmode. Editable dialog boxes are sized by the Studio UI, so the options had no effect. Remove the `setWidth()` and `setHeight()` calls from your `getEditableDialogBoxConfiguration()` implementations; a call that is left in place fails with an `Error` (undefined method). A class that extends `EditableDialogBoxConfiguration` and uses `$this->width` or `$this->height` must drop that usage as well.
+
 ## Pimcore 2026.4.0
 
 ### [Assets] Image thumbnail callback options only accept closures
