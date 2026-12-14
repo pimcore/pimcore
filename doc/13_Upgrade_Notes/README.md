@@ -1,5 +1,12 @@
 # Upgrade Notes
 
+## Pimcore 2027.1.0
+
+### [Documents]
+- [Block][BC-Break] In editmode, the hidden "add entry" template of a block is rendered in one extra pass with the placeholder index `1000000`. In that pass, `_block.getCurrentIndex()` and the iterator value (the loop variable of `pimcore_iterate_block()`) now both return `1000000`. Before, `_block.getCurrentIndex()` returned `0` in a block that already has entries (and `1000000` in an empty one), and the loop variable returned `1000001`. This lets Studio replace the placeholder in editable names that are built from the block index, e.g. `pimcore_areablock("details" ~ _block.getCurrentIndex())`, so the content of a newly added entry is saved under the name that is rendered after the next reload. Not affected: the frontend output (the pass only runs in editmode), stored data and existing documents, the iterator key and `_block.current`, and the indices of stored entries.
+    - A template that uses the index for logic in the preview of a newly added entry (before the next reload) sees the new value, e.g. `_block.getCurrentIndex() == 0` for first-entry styling, `i % 2` for zebra classes, or an array lookup by index. Check such templates, or use `_block.current` (the position of the entry) for position-dependent output.
+    - Editable names that are computed from the index (e.g. `"details" ~ (i * 2)`) are still not recognized, and the classic admin does not replace the placeholder in names built from the index at all. For both cases keep using `reload(true)` on the block.
+
 ## Pimcore 2026.4.0
 
 ### [Assets]

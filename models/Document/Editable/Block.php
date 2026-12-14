@@ -30,6 +30,12 @@ class Block extends Model\Document\Editable implements BlockInterface
     const ATTRIBUTE_IGNORE_EDITMODE_INDICES = '_block_ignore_extra_editmode_indices';
 
     /**
+     * Index of the hidden "add entry" template that is rendered in editmode in one extra pass. The editor replaces
+     * it with the index of the real entry once it is added.
+     */
+    private const PLACEHOLDER_INDEX = 1000000;
+
+    /**
      * Contains an array of indices, which represent the order of the elements in the block
      *
      * @internal
@@ -44,6 +50,12 @@ class Block extends Model\Document\Editable implements BlockInterface
      *
      */
     protected int $current = 0;
+
+    /**
+     * True while the "add entry" template is rendered in editmode (see getIterator()).
+     * Private on purpose: it is transient state and must not be part of the serialized editable.
+     */
+    private bool $renderingPlaceholder = false;
 
     public function getType(): string
     {
@@ -108,7 +120,7 @@ class Block extends Model\Document\Editable implements BlockInterface
             // yeah, I know the following is f******* crazy :D
             $this->current = 0;
             $indicesBackup = $this->indices;
-            $this->indices[0] = 1000000;
+            $this->indices[0] = self::PLACEHOLDER_INDEX;
             $this->getBlockState()->pushBlock(BlockName::createFromEditable($this));
             $this->blockConstruct();
             $blockStartHtml = $this->blockStart(true, true);
@@ -117,7 +129,16 @@ class Block extends Model\Document\Editable implements BlockInterface
             $editableDefCollector = $this->getEditableDefinitionCollector();
             $editableDefCollector->stashPush();
 
-            yield $this->getCurrentIndex() + 1;
+            // Templates build editable names from the index, e.g. "details" ~ _block.getCurrentIndex() or
+            // "details" ~ i. Both spellings have to see the placeholder index, otherwise the editor cannot
+            // replace it in names built that way (see getCurrentIndex()).
+            $this->renderingPlaceholder = true;
+
+            try {
+                yield self::PLACEHOLDER_INDEX;
+            } finally {
+                $this->renderingPlaceholder = false;
+            }
 
             $blockEndHtml = $this->blockEnd(true);
             $this->blockDestruct();
@@ -339,6 +360,12 @@ EOT;
 
     public function getCurrentIndex(): int
     {
+        if ($this->renderingPlaceholder) {
+            // the compiled pimcoreblock tag positions the placeholder pass behind the stored entries, where
+            // no index exists yet - which used to make this 0 (or the placeholder index in an empty block)
+            return self::PLACEHOLDER_INDEX;
+        }
+
         return (int) ($this->indices[$this->getCurrent()] ?? 0);
     }
 
