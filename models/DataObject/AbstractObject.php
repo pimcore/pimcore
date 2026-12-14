@@ -141,9 +141,19 @@ abstract class AbstractObject extends Model\Element\AbstractElement
      */
     protected ?string $__changeToken = null;
 
+    /**
+     * True while save() runs for this instance, from the moment its change token was checked against the locked objects
+     * row. That transaction holds the row lock until it ends, so every token change in between was written by the
+     * running save itself and saving the same instance again from within it (e.g. in a version listener) is not
+     * a concurrent change. Never serialized.
+     *
+     * @internal
+     */
+    protected bool $__saveInProgress = false;
+
     protected function getBlockedVars(): array
     {
-        $blockedVars = ['versions', 'class', 'scheduledTasks', 'omitMandatoryCheck'];
+        $blockedVars = ['versions', 'class', 'scheduledTasks', 'omitMandatoryCheck', '__saveInProgress'];
 
         if ($this->isInDumpState()) {
             // this is if we want to make a full dump of the object (eg. for a new version), including children for recyclebin
@@ -531,6 +541,7 @@ abstract class AbstractObject extends Model\Element\AbstractElement
         $hideUnpublishedBackup = false;
         /** @var AbstractObject|null $parent */
         $parent = null;
+        $isNestedSave = $this->__saveInProgress;
 
         try {
             $this->retryableTransaction(
@@ -568,8 +579,12 @@ abstract class AbstractObject extends Model\Element\AbstractElement
                     &$updatedChildren,
                     &$differentOldPath,
                     &$hideUnpublishedBackup,
-                    &$parent
+                    &$parent,
+                    $isNestedSave
                 ) {
+                    // a retried transaction starts over, its row lock is gone until it is taken again below
+                    $this->__saveInProgress = $isNestedSave;
+
                     $hideUnpublishedBackup = self::getHideUnpublished();
                     self::setHideUnpublished(false);
 
@@ -599,6 +614,7 @@ abstract class AbstractObject extends Model\Element\AbstractElement
 
                         // the row is locked by now, so the token cannot change until this transaction ends
                         $this->assertBasedOnCurrentData();
+                        $this->__saveInProgress = true;
 
                         // relations are saved as a delta against the raw relation data, which might be outdated (read
                         // before a concurrent save, or copied from another object by cloning). Reset it before update()
@@ -694,6 +710,8 @@ abstract class AbstractObject extends Model\Element\AbstractElement
             self::setDisableDirtyDetection($isDirtyDetectionDisabled);
 
             throw $e;
+        } finally {
+            $this->__saveInProgress = $isNestedSave;
         }
 
         return $this;
@@ -1058,7 +1076,7 @@ abstract class AbstractObject extends Model\Element\AbstractElement
      */
     private function assertBasedOnCurrentData(): void
     {
-        if ($this->__changeToken === null) {
+        if ($this->__changeToken === null || $this->__saveInProgress) {
             return;
         }
 

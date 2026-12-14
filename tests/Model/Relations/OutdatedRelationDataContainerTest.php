@@ -137,8 +137,7 @@ class OutdatedRelationDataContainerTest extends ModelTestCase
             $data = $event->getVersion()->getData();
             if (!$saved && $data instanceof LazyLoading && $data->getId() === $object->getId()) {
                 $saved = true;
-                // the copy held by the version still carries the token from before the running save
-                LazyLoading::getById($object->getId(), ['force' => true])->save();
+                $data->save();
             }
         });
 

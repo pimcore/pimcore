@@ -13,7 +13,10 @@ declare(strict_types=1);
 
 namespace Pimcore\Tests\Model\DataObject;
 
+use Pimcore;
 use Pimcore\Db;
+use Pimcore\Event\Model\VersionEvent;
+use Pimcore\Event\VersionEvents;
 use Pimcore\Model\DataObject;
 use Pimcore\Model\DataObject\Unittest;
 use Pimcore\Model\Exception\StaleDataException;
@@ -115,6 +118,41 @@ final class ChangeTokenTest extends ModelTestCase
         }
 
         $this->assertSame('c', $this->load($object->getId())->getInput());
+    }
+
+    public function testSameInstanceCanBeSavedFromWithinItsOwnSave(): void
+    {
+        $object = TestHelper::createEmptyObject();
+        $id = $object->getId();
+        $object->setInput('outer');
+
+        $nestedSaves = 0;
+        $listener = function (VersionEvent $event) use ($object, &$nestedSaves): void {
+            $data = $event->getVersion()->getData();
+            if ($nestedSaves === 0 && $data instanceof Unittest && $data->getId() === $object->getId()) {
+                $nestedSaves++;
+                // the running save already moved the token of the row, this is not a concurrent change
+                $data->save();
+            }
+        };
+        Pimcore::getEventDispatcher()->addListener(VersionEvents::POST_SAVE, $listener);
+
+        try {
+            $object->save();
+        } finally {
+            Pimcore::getEventDispatcher()->removeListener(VersionEvents::POST_SAVE, $listener);
+        }
+
+        $this->assertSame(1, $nestedSaves);
+        $this->assertSame($this->dbToken($id), $object->__getChangeToken());
+
+        // the guard is gone after the save: the instance is checked again, a separately loaded copy is still rejected
+        $stale = $this->load($id);
+        $object->setInput('after');
+        $object->save();
+        $stale->setInput('stale');
+        $this->expectException(StaleDataException::class);
+        $stale->save();
     }
 
     public function testDirectSqlWriteInvalidatesLoadedCopy(): void
