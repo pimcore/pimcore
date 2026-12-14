@@ -203,6 +203,10 @@ abstract class AbstractObject extends Model\Element\AbstractElement
     /**
      * Static helper to get an object by the passed ID
      *
+     * Objects are loaded without a row lock. Pass `lock => true` to load the data row of a data object with
+     * `FOR UPDATE`, e.g. to serialize a read-modify-write cycle inside your own transaction. A cached object would not
+     * take the lock, so `lock => true` always reads from the database, like `force => true`.
+     *
      * @param array{force?: bool, lock?: bool, ...} $params
      *
      * @throws InvalidArgumentException when the lock option is not boolean
@@ -218,15 +222,16 @@ abstract class AbstractObject extends Model\Element\AbstractElement
         $lock = self::getLockParam($params);
         unset($params['lock']);
         $params = Model\Element\Service::prepareGetByIdParams($params);
+        $force = $params['force'] || $lock;
 
-        if (!$params['force'] && RuntimeCache::isRegistered($cacheKey)) {
+        if (!$force && RuntimeCache::isRegistered($cacheKey)) {
             $object = RuntimeCache::get($cacheKey);
             if ($object && static::typeMatch($object)) {
                 return $object;
             }
         }
 
-        if ($params['force'] || !($object = Cache::load($cacheKey))) {
+        if ($force || !($object = Cache::load($cacheKey))) {
             $object = new Model\DataObject();
 
             try {
@@ -243,10 +248,11 @@ abstract class AbstractObject extends Model\Element\AbstractElement
                     $object = self::getModelFactory()->build($className);
                     RuntimeCache::set($cacheKey, $object);
 
-                    if ($lock) {
-                        $object->getDao()->getById($id);
+                    $dao = $object->getDao();
+                    if ($lock && $dao instanceof Concrete\Dao) {
+                        $dao->getById($id, true);
                     } else {
-                        HydrationLock::withoutLock(fn () => $object->getDao()->getById($id));
+                        $dao->getById($id);
                     }
 
                     if ($object->getModificationDate() !== null) {
@@ -286,6 +292,8 @@ abstract class AbstractObject extends Model\Element\AbstractElement
     }
 
     /**
+     * See getById() for the `lock` option.
+     *
      * @param array{force?: bool, lock?: bool, ...} $params
      *
      * @throws InvalidArgumentException when the lock option is not boolean
@@ -1043,8 +1051,8 @@ abstract class AbstractObject extends Model\Element\AbstractElement
 
     /**
      * Compares the change token this object was loaded with against the locked objects row. A mismatch means another
-     * process wrote or deleted the row in the meantime: classes with a disabled hydration lock throw, all others keep
-     * the previous behavior (the concurrent change is overwritten, a deleted row is recreated) and log a warning.
+     * process wrote or deleted the row in the meantime, so saving would overwrite the concurrent change or recreate
+     * the deleted row.
      *
      * @throws StaleDataException
      */
@@ -1059,31 +1067,22 @@ abstract class AbstractObject extends Model\Element\AbstractElement
             return;
         }
 
-        $deleted = $currentToken === null;
-        if (HydrationLock::isDisabledFor($this)) {
-            throw new StaleDataException(sprintf(
-                'Object %d was %s by another process since it was loaded, reload it and apply the changes again',
-                $this->getId(),
-                $deleted ? 'deleted' : 'changed'
-            ));
-        }
-
-        Logger::warning(
-            'Saving object {id} based on outdated data: a concurrent {change} is overwritten. Disable the hydration '
-            . 'lock for its class (Pimcore\\Model\\DataObject\\HydrationLock) to get a StaleDataException instead.',
-            ['id' => $this->getId(), 'change' => $deleted ? 'deletion' : 'change']
-        );
+        throw new StaleDataException(sprintf(
+            'Object %d was %s by another process since it was loaded, reload it and apply the changes again',
+            $this->getId(),
+            $currentToken === null ? 'deleted' : 'changed'
+        ));
     }
 
     /**
-     * Extracts and validates the 'lock' option from the given params.
+     * Extracts and validates the 'lock' option from the given params, false (no row lock) if it is not given.
      *
      * @param array<string, mixed> $params
      */
     private static function getLockParam(array $params): bool
     {
         if (!array_key_exists('lock', $params)) {
-            return true;
+            return false;
         }
 
         if (!is_bool($params['lock'])) {

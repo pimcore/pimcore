@@ -110,6 +110,9 @@ class OutdatedRelationDataContainerTest extends ModelTestCase
 
         $outdated = LazyLoading::getById($object->getId(), ['force' => true]);
         $this->setRelations($outdated, [$x]);
+        // an instance without change token is not checked for staleness (e.g. one restored from a version), so its
+        // relation rows are the ones that can still be outdated when it is saved
+        $outdated->__setChangeToken(null);
 
         $current = LazyLoading::getById($object->getId(), ['force' => true]);
         $this->setRelations($current, [$x, $y]);
@@ -134,7 +137,8 @@ class OutdatedRelationDataContainerTest extends ModelTestCase
             $data = $event->getVersion()->getData();
             if (!$saved && $data instanceof LazyLoading && $data->getId() === $object->getId()) {
                 $saved = true;
-                $data->save();
+                // the copy held by the version still carries the token from before the running save
+                LazyLoading::getById($object->getId(), ['force' => true])->save();
             }
         });
 

@@ -50,10 +50,11 @@ class Dao extends Model\DataObject\AbstractObject\Dao
     /**
      * Get the data for the object from database for the given id
      *
+     * @param bool $lock whether to lock the data row of the object (FOR UPDATE) while it is loaded
      *
      * @throws Model\Exception\NotFoundException
      */
-    public function getById(int $id): void
+    public function getById(int $id, bool $lock = false): void
     {
         $data = $this->db->fetchAssociative("SELECT objects.*, tree_locks.locked as locked FROM objects
             LEFT JOIN tree_locks ON objects.id = tree_locks.id AND tree_locks.type = 'object'
@@ -63,7 +64,7 @@ class Dao extends Model\DataObject\AbstractObject\Dao
             $data['published'] = (bool)$data['published'];
             $this->assignChangeToken($data);
             $this->assignVariablesToModel($data);
-            $this->getData();
+            $this->getData($lock);
         } else {
             throw new Model\Exception\NotFoundException('Object with the ID ' . $id . " doesn't exists");
         }
@@ -127,11 +128,13 @@ class Dao extends Model\DataObject\AbstractObject\Dao
 
     /**
      * Get all data-elements for all fields that are not lazy-loaded.
+     *
+     * @param bool $lock whether to lock the data row of the object (FOR UPDATE) while it is loaded
      */
-    public function getData(): void
+    public function getData(bool $lock = false): void
     {
         $sql = 'SELECT * FROM object_store_' . $this->model->getClassId() . ' WHERE oo_id = ?';
-        if (!DataObject\HydrationLock::isLockSkippedFor($this->model)) {
+        if ($lock) {
             $sql .= ' FOR UPDATE';
         }
 

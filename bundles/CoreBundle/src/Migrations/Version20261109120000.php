@@ -22,7 +22,7 @@ use Pimcore\Cache\RuntimeCache;
  * Adds the change token of a data object: the database sets a new value on every UPDATE that changes the objects row
  * (including plain SQL writes such as moving the children of a renamed folder), and every save renews it explicitly.
  * A save compares it against the token the object was loaded with to detect outdated data,
- * see \Pimcore\Model\DataObject\HydrationLock.
+ * see \Pimcore\Model\DataObject\AbstractObject::save().
  *
  * Existing rows get the time of the migration. Objects cached before the migration carry no token and are not checked.
  * The listing views of the classes never include the column, so rolling back does not invalidate them.

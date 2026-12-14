@@ -13,12 +13,8 @@ declare(strict_types=1);
 
 namespace Pimcore\Tests\Model\DataObject;
 
-use Monolog\Handler\TestHandler;
-use Monolog\Logger;
-use Pimcore;
 use Pimcore\Db;
 use Pimcore\Model\DataObject;
-use Pimcore\Model\DataObject\HydrationLock;
 use Pimcore\Model\DataObject\Unittest;
 use Pimcore\Model\Exception\StaleDataException;
 use Pimcore\Model\Version;
@@ -33,16 +29,9 @@ use Pimcore\Tool;
  */
 final class ChangeTokenTest extends ModelTestCase
 {
-    private ?TestHandler $logHandler = null;
-
     protected function tearDown(): void
     {
-        HydrationLock::reset();
         Version::enable();
-        if ($this->logHandler !== null) {
-            $this->getPimcoreLogger()->popHandler();
-            $this->logHandler = null;
-        }
         parent::tearDown();
     }
 
@@ -75,9 +64,8 @@ final class ChangeTokenTest extends ModelTestCase
         $this->assertSame($this->dbToken($object->getId()), $object->__getChangeToken());
     }
 
-    public function testStaleSaveThrowsForOptedInClass(): void
+    public function testStaleSaveThrows(): void
     {
-        HydrationLock::disable(Unittest::class);
         $id = TestHelper::createEmptyObject()->getId();
         $stale = $this->load($id);
         $current = $this->load($id);
@@ -88,16 +76,15 @@ final class ChangeTokenTest extends ModelTestCase
 
         try {
             $stale->save();
-            $this->fail('Saving an outdated copy of an opted-in class must throw.');
+            $this->fail('Saving an outdated copy must throw.');
         } catch (StaleDataException) {
         }
 
-        $this->assertSame('current', $this->load($id)->getInput());
+        $this->assertSame('current', $this->load($id)->getInput(), 'The concurrent change must not be overwritten.');
     }
 
-    public function testStaleSaveOnDefaultPathSavesAndWarns(): void
+    public function testStaleSaveCanBeRetriedWithFreshData(): void
     {
-        $log = $this->captureLog();
         $id = TestHelper::createEmptyObject()->getId();
         $stale = $this->load($id);
         $current = $this->load($id);
@@ -105,15 +92,21 @@ final class ChangeTokenTest extends ModelTestCase
         $current->save();
 
         $stale->setInput('stale');
-        $stale->save();
 
-        $this->assertSame('stale', $this->load($id)->getInput(), 'The default path must keep today\'s behavior.');
-        $this->assertTrue($log->hasWarningThatContains('outdated data'));
+        try {
+            $stale->save();
+            $this->fail('Saving an outdated copy must throw.');
+        } catch (StaleDataException) {
+            $retry = $this->load($id);
+            $retry->setInput('retried');
+            $retry->save();
+        }
+
+        $this->assertSame('retried', $this->load($id)->getInput());
     }
 
     public function testSameInstanceCanBeSavedRepeatedly(): void
     {
-        HydrationLock::disable(Unittest::class);
         $object = $this->load(TestHelper::createEmptyObject()->getId());
 
         foreach (['a', 'b', 'c'] as $value) {
@@ -126,7 +119,6 @@ final class ChangeTokenTest extends ModelTestCase
 
     public function testDirectSqlWriteInvalidatesLoadedCopy(): void
     {
-        HydrationLock::disable(Unittest::class);
         $id = TestHelper::createEmptyObject()->getId();
         $stale = $this->load($id);
 
@@ -139,7 +131,6 @@ final class ChangeTokenTest extends ModelTestCase
 
     public function testParentRenameInvalidatesLoadedChild(): void
     {
-        HydrationLock::disable(Unittest::class);
         $parent = TestHelper::createEmptyObject();
         $child = TestHelper::createEmptyObject('', false);
         $child->setParentId($parent->getId());
@@ -169,7 +160,6 @@ final class ChangeTokenTest extends ModelTestCase
 
     public function testObjectWithoutTokenIsNotChecked(): void
     {
-        HydrationLock::disable(Unittest::class);
         $id = TestHelper::createEmptyObject()->getId();
         $withoutToken = $this->load($id);
         $current = $this->load($id);
@@ -186,7 +176,6 @@ final class ChangeTokenTest extends ModelTestCase
 
     public function testVersionDumpDoesNotCarryTheToken(): void
     {
-        HydrationLock::disable(Unittest::class);
         $object = $this->load(TestHelper::createEmptyObject()->getId());
         $object->setInput('v1');
         $object->save();
@@ -209,16 +198,15 @@ final class ChangeTokenTest extends ModelTestCase
         $this->assertSame('v1', $this->load($object->getId())->getInput());
     }
 
-    public function testDeletedRowIsNotRecreatedForOptedInClass(): void
+    public function testDeletedRowIsNotRecreated(): void
     {
-        HydrationLock::disable(Unittest::class);
         $id = TestHelper::createEmptyObject()->getId();
         $stale = $this->load($id);
         $this->load($id)->delete();
 
         try {
             $stale->save();
-            $this->fail('Saving a copy of an object deleted in the meantime must throw for an opted-in class.');
+            $this->fail('Saving a copy of an object deleted in the meantime must throw.');
         } catch (StaleDataException) {
         }
 
@@ -227,7 +215,6 @@ final class ChangeTokenTest extends ModelTestCase
 
     public function testCopyContentsIsNotAStaleSave(): void
     {
-        HydrationLock::disable(Unittest::class);
         $source = $this->load(TestHelper::createEmptyObject()->getId());
         $source->setInput('copied');
         $source->save();
@@ -348,21 +335,5 @@ final class ChangeTokenTest extends ModelTestCase
         unset($row['changeToken']);
 
         return $row;
-    }
-
-    private function captureLog(): TestHandler
-    {
-        $this->logHandler = new TestHandler();
-        $this->getPimcoreLogger()->pushHandler($this->logHandler);
-
-        return $this->logHandler;
-    }
-
-    private function getPimcoreLogger(): Logger
-    {
-        $logger = Pimcore::getContainer()->get('monolog.logger.pimcore');
-        $this->assertInstanceOf(Logger::class, $logger);
-
-        return $logger;
     }
 }

@@ -18,6 +18,7 @@ use Pimcore\Model\DataObject\Data\ObjectMetadata;
 use Pimcore\Model\DataObject\MultipleAssignments;
 use Pimcore\Model\DataObject\RelationTest;
 use Pimcore\Model\DataObject\Service;
+use Pimcore\Model\Exception\StaleDataException;
 use Pimcore\Tests\Support\Test\ModelTestCase;
 use Pimcore\Tests\Support\Util\TestHelper;
 
@@ -89,6 +90,9 @@ class OutdatedRelationDataTest extends ModelTestCase
 
         $outdated = MultipleAssignments::getById($object->getId(), ['force' => true]);
         $outdated->getOnlyOneManyToManyObject();
+        // an instance without change token is not checked for staleness (e.g. one restored from a version), so its
+        // relation rows are the ones that can still be outdated when it is saved
+        $outdated->__setChangeToken(null);
 
         $current = MultipleAssignments::getById($object->getId(), ['force' => true]);
         $current->setOnlyOneManyToManyObject($this->metadata([$x, $y]));
@@ -106,6 +110,7 @@ class OutdatedRelationDataTest extends ModelTestCase
         $object = $this->createObject('untouched', [$x]);
 
         $outdated = MultipleAssignments::getById($object->getId(), ['force' => true]);
+        $outdated->__setChangeToken(null);
 
         $current = MultipleAssignments::getById($object->getId(), ['force' => true]);
         $current->setOnlyOneManyToManyObject($this->metadata([$x, $y]));
@@ -117,6 +122,34 @@ class OutdatedRelationDataTest extends ModelTestCase
 
         $this->assertSame($this->ids([$x, $y]), $this->storedRelationIds($object->getId()));
         // the query table is written from the field value, it has to match the relation rows
+        $this->assertSame(
+            ',' . implode(',', $this->ids([$x, $y])) . ',',
+            $this->storedQueryValue($object->getId())
+        );
+    }
+
+    public function testSavingOutdatedInstanceWithChangeTokenIsRejected(): void
+    {
+        [$x, $y, $z] = $this->relationObjects;
+        $object = $this->createObject('rejected', [$x]);
+
+        $outdated = MultipleAssignments::getById($object->getId(), ['force' => true]);
+
+        $current = MultipleAssignments::getById($object->getId(), ['force' => true]);
+        $current->setOnlyOneManyToManyObject($this->metadata([$x, $y]));
+        $current->save();
+
+        $outdated->setMultipleManyToManyObject($this->metadata([$z], 'multipleManyToManyObject'));
+
+        try {
+            $outdated->save();
+            $this->fail('Saving an outdated instance has to be rejected');
+        } catch (StaleDataException) {
+            // expected
+        }
+
+        // neither the concurrent change nor the relation rows of the other field are touched by the rejected save
+        $this->assertSame($this->ids([$x, $y]), $this->storedRelationIds($object->getId()));
         $this->assertSame(
             ',' . implode(',', $this->ids([$x, $y])) . ',',
             $this->storedQueryValue($object->getId())

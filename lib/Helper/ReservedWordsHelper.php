@@ -51,7 +51,7 @@ class ReservedWordsHelper
      */
     private const PIMCORE_DATA_OBJECT_CLASSES = [
         'abstractobject', 'classdefinition', 'classdefinitioninterface', 'classificationstore',
-        'definitionmodifier', 'fieldcollection', 'hydrationlock', 'importdataserviceinterface',
+        'definitionmodifier', 'fieldcollection', 'importdataserviceinterface',
         'lazyloadedfieldsinterface', 'listing', 'localizedfield', 'objectawarefieldinterface',
         'objectbrick', 'ownerawarefieldinterface', 'pregetvaluehookinterface',
         'pregetvaluehookresult', 'selectoptionsinterface', 'service',
