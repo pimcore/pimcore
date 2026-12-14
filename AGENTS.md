@@ -107,6 +107,19 @@ made that choice deliberately before reporting it.
   Check cleanup and invalidation against what subsequent reads return.
   Verify that PHP validation matches the database contract, including
   character versus byte limits.
+- Where a change introduces or modifies locking, transactions or concurrency
+  control, compare the order in which every affected read and write path
+  acquires locks. Trace at least two concurrent operations against the same
+  resource. Check for deadlocks, lost updates, stale reads and assumptions
+  about transaction isolation.
+- Where an operation modifies shared state, a runtime cache or a registry
+  before it completes, trace what remains observable if it fails partway
+  through. Check that exceptions, timeouts, cancellation and retries restore
+  the previous valid state or remove incomplete entries.
+- Verify recovery instructions against the actual behaviour of the public
+  API, including caching, transaction isolation and retry semantics. A
+  documented recovery path must obtain the fresh state it depends on and
+  allow the caller to complete the operation successfully.
 
 ### Regression tests
 
@@ -125,6 +138,15 @@ made that choice deliberately before reporting it.
   resulting state. Report a concrete setup failure or a test that can pass
   while the bug remains. Check both an allowed and a denied case when the
   change affects both.
+- Where correctness depends on concurrency, cache state or failure recovery,
+  expect regression coverage that exercises the relevant sequence of
+  operations. Include warm and cold caches, partial failures, retries and
+  competing transactions where applicable. Verify the resulting state and
+  what subsequent callers observe.
+- When an existing regression test is modified or removed, establish which
+  previously supported behaviour it protected. Flag changes that make the
+  test pass by avoiding the original scenario unless the underlying
+  behaviour is deliberately changed and documented.
 
 ### PHP and Symfony
 
