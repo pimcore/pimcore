@@ -40,6 +40,10 @@ made that choice deliberately before reporting it.
 - Inspect nearby legacy code for context. Leave unrelated issues and style
   preferences out of the review. State material verification gaps in the
   summary.
+- Keep a confirmed defect and a verification gap apart, and give a gap the
+  same shape as a finding: the dependency that is unverified, the behaviour
+  it decides, and what would settle it. Report one where correctness rests
+  on something outside the review context even when no code defect is found.
 - Skip formatting, line length, import order, unused imports, and routine
   diagnostics covered by CI. Report correctness, security, and compatibility
   issues even when static analysis passes.
@@ -91,6 +95,14 @@ made that choice deliberately before reporting it.
   deprecation path on a branch that may not carry the break; where a security
   fix requires it immediately, expect the `BC-BREAK` label and an upgrade
   note that names the migration, not an upgrade note alone.
+- Where correctness depends on a coordinated change outside this repository,
+  identify the shared contract and check that the PR links to the counterpart
+  change rather than naming a branch. Verify the counterpart where the review
+  context reaches it; otherwise do not assume it and do not judge its merits.
+  Check what deploying either side alone does: name the regression it leaves
+  and the order the two have to land in. Expect a test here that pins the
+  value or format the counterpart consumes, so the contract is reviewable
+  from this repository.
 - For persisted or cached data, follow the write, rename, and delete paths.
   Check cleanup and invalidation against what subsequent reads return.
   Verify that PHP validation matches the database contract, including
@@ -101,6 +113,11 @@ made that choice deliberately before reporting it.
 - For a behavioural fix, look for a regression test that fails on the previous
   implementation and passes with the fix. If coverage is missing, name the
   scenario and the narrowest suitable test layer.
+- Where a changed value crosses a repository, process, serialization or
+  storage boundary, expect the coverage to assert the contract in the form
+  the consumer receives it. An assertion on the intermediate value alone does
+  not hold where a later transformation, rendering or serialization step can
+  still alter it. Name the smallest test that would catch that regression.
 - Check that each new regression test can run in its intended suite and CI
   configuration. Inspect its base class and fixtures. For DB-backed Pimcore
   tests, verify the `needsDb()` opt-in where the base class requires it.
