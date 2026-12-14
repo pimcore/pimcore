@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace Pimcore\Model\Document;
 
+use __PHP_Incomplete_Class;
 use Exception;
 use Pimcore;
 use Pimcore\Document\Editable\EditableUsageResolver;
@@ -717,6 +718,16 @@ abstract class PageSnippet extends Model\Document
                 $this->$newProperty = $this->$oldProperty;
                 $this->$oldProperty = & $this->$newProperty;
             }
+        }
+
+        // A version holds the editables as serialized objects. An editable whose class is not available
+        // anymore (a removed editable, or one of a bundle that is not installed anymore) comes back as
+        // __PHP_Incomplete_Class and would break saving or rendering the document, so it is dropped.
+        if (is_array($this->editables)) {
+            $this->editables = array_filter(
+                $this->editables,
+                static fn (mixed $editable): bool => !$editable instanceof __PHP_Incomplete_Class
+            );
         }
 
         parent::__wakeup();

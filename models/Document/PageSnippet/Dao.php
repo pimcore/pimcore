@@ -13,6 +13,7 @@
 namespace Pimcore\Model\Document\PageSnippet;
 
 use Pimcore;
+use Pimcore\Logger;
 use Pimcore\Model;
 use Pimcore\Model\Document;
 
@@ -46,6 +47,19 @@ abstract class Dao extends Model\Document\Dao
         $loader = Pimcore::getContainer()->get(Document\Editable\Loader\EditableLoader::class);
 
         foreach ($editablesRaw as $editableRaw) {
+            // An editable type that is not available anymore (a removed editable, or one of a bundle
+            // that is not installed anymore) must not make the whole document unloadable.
+            if (!$loader->supports($editableRaw['type'])) {
+                Logger::warning(sprintf(
+                    'Skipping the editable "%s" of document %d: the editable type "%s" is not available.',
+                    $editableRaw['name'],
+                    $this->model->getId(),
+                    $editableRaw['type']
+                ));
+
+                continue;
+            }
+
             /** @var Document\Editable $editable */
             $editable = $loader->build($editableRaw['type']);
             $editable->setName($editableRaw['name']);

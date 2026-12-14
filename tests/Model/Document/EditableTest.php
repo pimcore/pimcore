@@ -211,14 +211,6 @@ class EditableTest extends ModelTestCase
         $this->testDataHelper->assertRelations($this->testPage, 'relations', $this->seed, $returnData);
     }
 
-    public function testScheduledblock(): void
-    {
-        $this->createTestPage('scheduledblock');
-
-        $this->reloadPage();
-        $this->testDataHelper->assertScheduledblock($this->testPage, 'scheduledblock', $this->seed);
-    }
-
     protected function createTestPage(array|string $fields = [], array &$returnData = []): Page|\Pimcore\Model\Document
     {
         $this->testPage = TestHelper::createEmptyDocumentPage();

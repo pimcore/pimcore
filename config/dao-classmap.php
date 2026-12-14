@@ -79,7 +79,6 @@ return [
     'Pimcore\\Model\\Document\\Editable\\Relation' => 'Pimcore\\Model\\Document\\Editable\\Dao',
     'Pimcore\\Model\\Document\\Editable\\Relations' => 'Pimcore\\Model\\Document\\Editable\\Dao',
     'Pimcore\\Model\\Document\\Editable\\Renderlet' => 'Pimcore\\Model\\Document\\Editable\\Dao',
-    'Pimcore\\Model\\Document\\Editable\\Scheduledblock' => 'Pimcore\\Model\\Document\\Editable\\Dao',
     'Pimcore\\Model\\Document\\Editable\\Select' => 'Pimcore\\Model\\Document\\Editable\\Dao',
     'Pimcore\\Model\\Document\\Editable\\Snippet' => 'Pimcore\\Model\\Document\\Editable\\Dao',
     'Pimcore\\Model\\Document\\Editable\\Table' => 'Pimcore\\Model\\Document\\Editable\\Dao',

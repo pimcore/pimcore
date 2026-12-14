@@ -1,5 +1,11 @@
 # Upgrade Notes
 
+## Pimcore 2027.1.0
+
+### [Documents]
+- [BC-Break][Editables] The scheduled block editable (the "time slider" editable), deprecated since Pimcore 2026.4, was removed together with its documentation page: the class `Pimcore\Model\Document\Editable\Scheduledblock` and the Twig function `pimcore_scheduledblock()`. A template that still calls `pimcore_scheduledblock()` can no longer be rendered and has to be changed to a regular block (`pimcore_block()`). The schedule (the date of each entry) has no replacement. The time slider of the document preview (`Pimcore\Http\Request\Resolver\OutputTimestampResolver`, see "Preview Scheduled Content") is a different feature and stays.
+- [Editables] Loading the editables of a document no longer fails when a stored editable has a type that is not available (anymore): the entry is skipped and a warning is written to the log. This applies to the `scheduledblock` entries that existing documents still store, to editables of bundles that were removed, and to versions that contain such an editable. A skipped entry is no longer part of the document, so it is gone after the document was saved the next time. The editables that were rendered inside the entries of a scheduled block stay stored under their names, but nothing renders them anymore: the content has to be created again in a regular block.
+
 ## Pimcore 2026.4.0
 
 ### [Assets]

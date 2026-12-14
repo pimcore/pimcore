@@ -611,7 +611,7 @@ abstract class Editable extends Model\AbstractModel implements Model\Document\Ed
 
         // check if the previous block is the name we're about to build
         // TODO: can this be avoided at the block level?
-        if ($type === 'block' || $type == 'scheduledblock') {
+        if ($type === 'block') {
             $tmpBlocks = $blocks;
             $tmpIndexes = $indexes;
 
