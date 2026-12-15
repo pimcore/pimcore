@@ -95,6 +95,13 @@ made that choice deliberately before reporting it.
   deprecation path on a branch that may not carry the break; where a security
   fix requires it immediately, expect the `BC-BREAK` label and an upgrade
   note that names the migration, not an upgrade note alone.
+- When changing the implementation behind a public service, interface or
+  extension point, check whether existing consumers outside the repository
+  retain the behavioural and security guarantees of the previous
+  implementation, such as validation, sanitization or read-only restrictions
+  it enforced. Migrating all in-repository callers does not establish
+  compatibility for external consumers. Distinguish demonstrated regressions
+  from risks that depend on external usage.
 - Where correctness depends on a coordinated change outside this repository,
   identify the shared contract and check that the PR links to the counterpart
   change rather than naming a branch. Verify the counterpart where the review
