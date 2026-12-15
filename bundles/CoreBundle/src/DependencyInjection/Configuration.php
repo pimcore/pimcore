@@ -2349,6 +2349,10 @@ final class Configuration implements ConfigurationInterface
                                 ->scalarPrototype()->end()
                             ->end()
                             ->arrayNode('functions')
+                                ->info('The only functions that are callable from sandboxed twig templates. A function
+                                that is not listed here is denied - this includes every `pimcore_*` function, which
+                                is not allowed by its prefix. A function that is also listed in `blocked_functions`
+                                is denied as well.')
                                 ->scalarPrototype()->end()
                             ->end()
                             ->arrayNode('blocked_classes')
@@ -2367,10 +2371,10 @@ final class Configuration implements ConfigurationInterface
                                 ->scalarPrototype()->end()
                             ->end()
                             ->arrayNode('blocked_functions')
-                                ->info('`pimcore_*` function names that must not be covered by the blanket
-                                `pimcore_*` prefix auto-allow. Defaults to Pimcore\'s built-in denylist of
-                                functions that look up and return a live model instance by id/path, expose a
-                                filesystem/state oracle (e.g. `pimcore_file_exists`), read and delete an
+                                ->info('Function names that are denied even when they are listed in `functions`.
+                                Defaults to Pimcore\'s built-in denylist of functions that look up and return a live
+                                model instance by id/path (`pimcore_asset`, `pimcore_object`, `pimcore_user`, ...),
+                                expose a filesystem/state oracle (e.g. `pimcore_file_exists`), read and delete an
                                 arbitrary file (`pimcore_asset_version_preview`,
                                 `pimcore_image_version_preview`), dump arbitrary objects (`pimcore_dump`) or
                                 disclose private website settings (`pimcore_website_config`) - a
