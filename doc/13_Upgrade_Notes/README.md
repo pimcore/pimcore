@@ -1,5 +1,10 @@
 # Upgrade Notes
 
+## Pimcore 2027.1.0
+
+### [Core]
+- [Maintenance Mode][BC-Break] `Pimcore\Tool\MaintenanceModeHelper` no longer takes the Doctrine DBAL `Connection` (`__construct(RequestStack $requestStack)`), and its `protected $db` property is removed. The argument was deprecated, the helper never used it, and it forced the database connection to be created whenever the helper was instantiated, which happens early in every console run. The maintenance mode state is read from the cache and the `tmp_store` table as before. The service is autowired, so a project that does not override its definition is not affected, and a second argument that is still passed (`new`, `parent::__construct()` or explicit service arguments) is ignored by PHP. A class that extends `MaintenanceModeHelper` and uses `$this->db` must inject its own `Connection` now. Code that only uses `MaintenanceModeHelperInterface` is not affected.
+
 ## Pimcore 2026.4.0
 
 ### [Assets]
