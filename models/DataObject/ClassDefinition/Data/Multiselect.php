@@ -56,35 +56,35 @@ class Multiselect extends Data implements
      * @internal
      *
      */
-    public ?array $options = null;
+    protected ?array $options = null;
 
     /**
      * @internal
      *
      */
-    public ?int $maxItems = null;
+    protected ?int $maxItems = null;
 
     /**
      * @internal
      *
      */
-    public ?string $renderType = null;
+    protected ?string $renderType = null;
 
     /**
      * @internal
      *
      */
-    public bool $enforceValidation = false;
+    protected bool $enforceValidation = false;
 
     /**
      * @internal
      */
-    public bool $dynamicOptions = false;
+    public protected(set) bool $dynamicOptions = false;
 
     /**
      * @internal
      */
-    public ?array $defaultValue = null;
+    public protected(set) ?array $defaultValue = null;
 
     public function getOptions(): ?array
     {

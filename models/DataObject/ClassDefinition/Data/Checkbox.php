@@ -30,7 +30,7 @@ class Checkbox extends Data implements ResourcePersistenceAwareInterface, QueryR
      * @internal
      *
      */
-    public ?int $defaultValue = null;
+    public protected(set) ?int $defaultValue = null;
 
     public function getDefaultValue(): ?int
     {

@@ -21,7 +21,7 @@ trait DataWidthTrait
     /**
      * @internal
      */
-    public string|int|null $width = null;
+    public protected(set) string|int|null $width = null;
 
     public function getWidth(): int|string|null
     {

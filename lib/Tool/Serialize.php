@@ -13,7 +13,9 @@ declare(strict_types=1);
 
 namespace Pimcore\Tool;
 
+use Closure;
 use Pimcore;
+use Pimcore\Model\DataObject\ClassDefinition;
 use Pimcore\Serializer\Serializer;
 use Throwable;
 
@@ -131,7 +133,15 @@ final class Serialize
 
             foreach ($propCollection as $name => $propValue) {
                 if (!str_starts_with((string) $name, "\0")) {
-                    $clone->$name = self::loopFilterCycles($propValue);
+                    $value = self::loopFilterCycles($propValue);
+                    if ($clone instanceof ClassDefinition\Data) {
+                        // the properties of a data type can only be written in the scope of the data type
+                        Closure::bind(static function (object $object, string $property, mixed $value): void {
+                            $object->$property = $value;
+                        }, null, $clone::class)($clone, (string) $name, $value);
+                    } else {
+                        $clone->$name = $value;
+                    }
                 }
             }
 

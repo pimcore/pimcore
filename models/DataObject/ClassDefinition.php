@@ -314,12 +314,7 @@ final class ClassDefinition extends Model\AbstractModel implements ClassDefiniti
         }
 
         if ($data instanceof DataObject\ClassDefinition\Data\VarExporterInterface) {
-            $blockedVars = $data->resolveBlockedVars();
-            foreach ($blockedVars as $blockedVar) {
-                if (isset($data->{$blockedVar})) {
-                    unset($data->{$blockedVar});
-                }
-            }
+            DataObject\ClassDefinition\Service::unsetProperties($data, $data->resolveBlockedVars());
 
             if (!empty($data->getBlockedVarsForExport())) {
                 $data->setBlockedVarsForExport([]);

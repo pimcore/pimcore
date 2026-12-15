@@ -12,7 +12,6 @@
 
 namespace Pimcore\Model\DataObject\ClassDefinition;
 
-use Closure;
 use Exception;
 use InvalidArgumentException;
 use JsonSerializable;
@@ -1396,7 +1395,12 @@ abstract class Data implements DataObject\ClassDefinition\Data\TypeDeclarationSu
 
     public function jsonSerialize(): mixed
     {
-        $data = Closure::bind(fn ($obj) => get_object_vars($obj), null, null)($this); // only get public properties
+        // the exported state: what can be read from the outside, see Service::isExportedProperty()
+        $data = array_filter(
+            get_object_vars($this),
+            fn (string $name): bool => DataObject\ClassDefinition\Service::isExportedProperty($this, $name),
+            ARRAY_FILTER_USE_KEY
+        );
         $data['fieldtype'] = $this->getFieldType();
         $data['datatype'] = 'data';
         unset($data['blockedVarsForExport']);

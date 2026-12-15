@@ -50,13 +50,13 @@ class Select extends Data implements
      * @internal
      *
      */
-    public ?array $options = null;
+    protected ?array $options = null;
 
     /**
      * @internal
      *
      */
-    public ?string $defaultValue = null;
+    public protected(set) ?string $defaultValue = null;
 
     /**
      * Column length
@@ -64,17 +64,17 @@ class Select extends Data implements
      * @internal
      *
      */
-    public int $columnLength = 190;
+    protected int $columnLength = 190;
 
     /**
      * @internal
      */
-    public bool $dynamicOptions = false;
+    public protected(set) bool $dynamicOptions = false;
 
     /**
      * @internal
      */
-    public bool $enforceValidation = false;
+    protected bool $enforceValidation = false;
 
     public function getColumnLength(): int
     {

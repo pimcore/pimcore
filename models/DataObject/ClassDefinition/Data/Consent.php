@@ -30,7 +30,7 @@ class Consent extends Data implements ResourcePersistenceAwareInterface, QueryRe
      * @internal
      *
      */
-    public int $defaultValue = 0;
+    public protected(set) int $defaultValue = 0;
 
     /**
      * @param null|DataObject\Concrete $object

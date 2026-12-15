@@ -40,7 +40,7 @@ class EncryptedFieldValidationTest extends TestCase
 
         $field = new EncryptedField();
         $field->setName('secret');
-        $field->delegate = $delegate;
+        $field->setDelegate($delegate);
 
         try {
             $field->checkValidity('s3cret-plain');
@@ -70,7 +70,7 @@ class EncryptedFieldValidationTest extends TestCase
 
         $field = new EncryptedField();
         $field->setName('secret');
-        $field->delegate = $delegate;
+        $field->setDelegate($delegate);
 
         try {
             $field->checkValidity('s3cret-plain');
@@ -99,7 +99,7 @@ class EncryptedFieldValidationTest extends TestCase
 
         $field = new EncryptedField();
         $field->setName('secret');
-        $field->delegate = $delegate;
+        $field->setDelegate($delegate);
 
         try {
             $field->checkValidity($plain);
@@ -124,7 +124,7 @@ class EncryptedFieldValidationTest extends TestCase
 
         $field = new EncryptedField();
         $field->setName('secret');
-        $field->delegate = $delegate;
+        $field->setDelegate($delegate);
 
         try {
             $field->checkValidity(123456);
@@ -148,7 +148,7 @@ class EncryptedFieldValidationTest extends TestCase
 
         $field = new EncryptedField();
         $field->setName('secret');
-        $field->delegate = $delegate;
+        $field->setDelegate($delegate);
 
         try {
             $field->checkValidity('ab');
@@ -172,7 +172,7 @@ class EncryptedFieldValidationTest extends TestCase
 
         $field = new EncryptedField();
         $field->setName('secret');
-        $field->delegate = $delegate;
+        $field->setDelegate($delegate);
 
         try {
             $field->checkValidity('4');
@@ -191,7 +191,7 @@ class EncryptedFieldValidationTest extends TestCase
 
         $field = new EncryptedField();
         $field->setName('secret');
-        $field->delegate = $delegate;
+        $field->setDelegate($delegate);
 
         try {
             $field->checkValidity('');

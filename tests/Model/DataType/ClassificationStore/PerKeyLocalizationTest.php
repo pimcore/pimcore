@@ -18,6 +18,7 @@ use Pimcore\Db;
 use Pimcore\Model\DataObject\ClassDefinition\Data;
 use Pimcore\Model\DataObject\ClassDefinition\Data\CalculatedValue;
 use Pimcore\Model\DataObject\ClassDefinition\Data\Classificationstore as ClassificationstoreField;
+use Pimcore\Model\DataObject\ClassDefinition\Service as ClassDefinitionService;
 use Pimcore\Model\DataObject\Classificationstore\DefinitionCache;
 use Pimcore\Model\DataObject\Classificationstore\GroupConfig;
 use Pimcore\Model\DataObject\Classificationstore\KeyConfig;
@@ -356,7 +357,7 @@ class PerKeyLocalizationTest extends AbstractBatchedRelationTest
         $fieldDefinition = $object->getClass()->getFieldDefinition(self::FIELDNAME);
         $storeId = $fieldDefinition->getStoreId();
 
-        unset($fieldDefinition->storeId);
+        ClassDefinitionService::unsetProperties($fieldDefinition, ['storeId']);
 
         try {
             $this->assertNull(
