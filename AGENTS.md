@@ -127,6 +127,13 @@ made that choice deliberately before reporting it.
   API, including caching, transaction isolation and retry semantics. A
   documented recovery path must obtain the fresh state it depends on and
   allow the caller to complete the operation successfully.
+- When a change introduces or modifies user-facing translations, check
+  each affected locale against its own linguistic conventions and existing
+  terminology, including capitalization, grammar, pluralization and
+  interpolation. Do not assume that conventions from the source language
+  apply to every locale. Treat demonstrable language errors as user-facing
+  defects. Group equivalent findings across locales into a single comment
+  where practical.
 
 ### Regression tests
 
