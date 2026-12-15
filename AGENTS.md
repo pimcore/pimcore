@@ -95,6 +95,13 @@ made that choice deliberately before reporting it.
   deprecation path on a branch that may not carry the break; where a security
   fix requires it immediately, expect the `BC-BREAK` label and an upgrade
   note that names the migration, not an upgrade note alone.
+- When changing the implementation behind a public service, interface or
+  extension point, check whether existing consumers outside the repository
+  retain the behavioural and security guarantees of the previous
+  implementation, such as validation, sanitization or read-only restrictions
+  it enforced. Migrating all in-repository callers does not establish
+  compatibility for external consumers. Distinguish demonstrated regressions
+  from risks that depend on external usage.
 - Where correctness depends on a coordinated change outside this repository,
   identify the shared contract and check that the PR links to the counterpart
   change rather than naming a branch. Verify the counterpart where the review
@@ -120,6 +127,13 @@ made that choice deliberately before reporting it.
   API, including caching, transaction isolation and retry semantics. A
   documented recovery path must obtain the fresh state it depends on and
   allow the caller to complete the operation successfully.
+- When a change introduces or modifies user-facing translations, check
+  each affected locale against its own linguistic conventions and existing
+  terminology, including capitalization, grammar, pluralization and
+  interpolation. Do not assume that conventions from the source language
+  apply to every locale. Treat demonstrable language errors as user-facing
+  defects. Group equivalent findings across locales into a single comment
+  where practical.
 
 ### Regression tests
 
