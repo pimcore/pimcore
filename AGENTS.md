@@ -48,6 +48,20 @@ made that choice deliberately before reporting it.
   diagnostics covered by CI. Report correctness, security, and compatibility
   issues even when static analysis passes.
 
+### Review summary
+
+- Include a concise "What changed in this PR" section in the review
+  summary, even when no actionable findings are identified.
+- Derive the summary from the actual diff rather than repeating the
+  PR description. Explain the purpose, the main behavioural changes
+  and the affected components.
+- Highlight changes to public APIs, compatibility, security guarantees,
+  persisted data and external dependencies where relevant.
+- Include a compact table of changed files and their purpose. Group
+  related files, generated files and translations where appropriate.
+- Keep the change summary separate from review findings and
+  verification gaps. Use a collapsible Markdown section where supported.
+
 ### Out of scope
 
 - Restating the PR description, the change summary, or a decision the PR makes
