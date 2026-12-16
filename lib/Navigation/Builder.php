@@ -20,6 +20,7 @@ use Pimcore\Cache as CacheManager;
 use Pimcore\Http\RequestHelper;
 use Pimcore\Logger;
 use Pimcore\Model\Document;
+use Pimcore\Model\Document\Editable\Link\AttributeSanitizer;
 use Pimcore\Model\Site;
 use Pimcore\Navigation\Iterator\PrefixRecursiveFilterIterator;
 use Pimcore\Navigation\Page\Document as DocumentPage;
@@ -118,7 +119,9 @@ class Builder
             'markActiveTrail' => $markActiveTrail,
         ] = $this->resolveOptions($params);
 
-        $cacheEnabled = $cache !== false;
+        // a root callback can change the container with state the cache key cannot represent (e.g. the object a
+        // closure is bound to), so a navigation built with one is neither read from nor written to the cache
+        $cacheEnabled = $cache !== false && !$rootCallback instanceof Closure;
 
         $this->htmlMenuIdPrefix = $htmlMenuIdPrefix;
 
@@ -130,7 +133,9 @@ class Builder
         $cacheKey = null;
         if ($cacheEnabled) {
             // the cache key consists out of the ID and the class name (eg. for hardlinks) of the root document and the optional html prefix
-            $cacheKeys = ['root_id__' . $navigationRootDocument->getId(), $htmlMenuIdPrefix, get_class($navigationRootDocument)];
+            // the version component makes sure entries written before callback-built navigations were excluded
+            // from the cache (and may contain callback-added pages) are never read
+            $cacheKeys = ['v2', 'root_id__' . $navigationRootDocument->getId(), $htmlMenuIdPrefix, get_class($navigationRootDocument)];
 
             if (Site::isSiteRequest()) {
                 $site = Site::getCurrentSite();
@@ -375,7 +380,20 @@ class Builder
                 /** @var DocumentPage $page */
                 $page = new $this->pageClass();
                 if (!$child instanceof Document\Folder) {
-                    $page->setUri($path . $child->getProperty('navigation_parameters') . $child->getProperty('navigation_anchor'));
+                    $uri = $path . $child->getProperty('navigation_parameters') . $child->getProperty('navigation_anchor');
+                    if ($child instanceof Document\Link) {
+                        $sanitizer = AttributeSanitizer::getInstance();
+                        // a rejected or missing target stays empty under the strict policy
+                        $strict = !$sanitizer->isUrlAllowed('javascript:void(0)');
+                        // getHref() returns '' for a direct target the policy rejected
+                        $targetRejected = $child->getLinktype() !== 'internal'
+                            && $path === ''
+                            && $child->getRawHref() !== '';
+                        if ($targetRejected || ($strict && $path === '') || !$sanitizer->isUrlAllowed($uri)) {
+                            $uri = '';
+                        }
+                    }
+                    $page->setUri($uri);
                 }
                 $page->setLabel($child->getProperty('navigation_name'));
                 $page->setActive(false);

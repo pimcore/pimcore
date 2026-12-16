@@ -292,6 +292,7 @@ class Processor
                 $converter->destroy();
             } catch (Exception $e) {
                 Logger::error((string) $e);
+                $conversionStatus = 'error';
             } finally {
                 // the destination file is created with $keep = true, so it has to be cleaned up here in any case
                 if (is_file($converter->getDestinationFile())) {
