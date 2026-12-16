@@ -12,6 +12,12 @@
     Adapters other than `sql` are not affected: an adapter that is not listed in `enabled_adapters` is still enabled. See [Custom Reports](../06_Reporting/01_Custom_Reports.md#enablingdisabling-adapters).
 
 ### [Documents]
+- [Renderlets] One rule for the parameters of a renderlet controller, in the frontend and in the Studio editmode: **everything Pimcore provides is passed as request `attributes`, everything you configure yourself is passed as `query` parameters.** Two deprecations follow from it, both are removed in Pimcore 2027.1:
+  - Reading **custom** configuration keys from `attributes` is deprecated (`$request->attributes->get('myParam')` triggers a deprecation, use `$request->query->get('myParam')`). `id`, `type` and `subtype` are not custom keys and stay attributes, reading them from there does not trigger a deprecation any more. Before, every query key was treated as a custom key, so `$request->attributes->getInt('id')` logged one.
+  - Reading `id`, `type` and `subtype` from `query` is deprecated, use `$request->attributes->getInt('id')`, `$request->attributes->get('type')` and `$request->attributes->get('subtype')`. This deprecation is documentation only, it does not trigger a runtime message.
+  - The query of a renderlet request no longer contains `document`. It is an object and did not survive the query string; the document is available as the `contentDocument` attribute.
+  - The editable config keys `width`, `height`, `title`, `reload`, `className` and `class` are request attributes in the Studio editmode now as well, like in the frontend. The editable config `type` (the allowed element types) is not passed to the controller, the `type` attribute is always the type of the element.
+  - Values read from `query` are always strings, `$request->query->getInt('id')` has to be used instead of an `int` action argument. Attributes keep their PHP types.
 - [BC-Break][Twig] The Twig function `pimcore_block()`, deprecated since Pimcore 11.5, was removed. Rendering a template that still calls it (in any spelling of the name, e.g. `pimcore_Block()`) throws an exception that names the replacement. Use the `pimcoreblock` tag, or the `pimcoremanualblock` tag for the manual mode, instead:
   ```twig
   {# before #}
