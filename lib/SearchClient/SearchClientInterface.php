@@ -18,6 +18,14 @@ use Pimcore\SearchClient\Exception\ClientException;
 interface SearchClientInterface
 {
     /**
+     * Returns the client of the underlying search engine library that this client wraps, for functionality
+     * that is not part of this interface. The class depends on the implementation, e.g.
+     * `OpenSearch\Client` or `Elastic\Elasticsearch\Client`. Implementations should narrow the return type.
+     * Calls made on the returned object bypass the exception mapping of this client.
+     */
+    public function getOriginalClient(): object;
+
+    /**
      * @throws ClientException
      */
     public function create(array $params): array;
