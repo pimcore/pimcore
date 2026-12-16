@@ -47,7 +47,7 @@ and needs these core transports, which one worker can consume together:
 | Transport | Used for |
 |---|---|
 | `pimcore_core` | Video conversion, cleanup of thumbnails, folder preview images, pre-generated thumbnails, page previews, version cleanup, sanity checks |
-| `pimcore_asset_update` | Update tasks of images, videos and documents (meta data, dimensions, page count, preview thumbnail) and the optimization of generated thumbnails |
+| `pimcore_asset_update` | Update tasks of images, videos and documents (meta data, dimensions, page count, preview thumbnail) and the optimization of generated thumbnails (format `SOURCE` or auto, with `image_optimizers` enabled) |
 | `pimcore_maintenance`, `pimcore_scheduled_tasks` | The maintenance tasks and the scheduled tasks |
 
 ```bash
