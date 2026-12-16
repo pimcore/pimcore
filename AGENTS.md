@@ -221,6 +221,13 @@ made that choice deliberately before reporting it.
 
 ### Documentation and migrations
 
+- When a PR updates a documented value repeated across the repository,
+  such as a maintenance branch or supported-version list, check all
+  active references, including `CONTRIBUTING.md`, the PR template and
+  automated workflow checklists. Flag each stale reference by file and
+  line when it gives contradictory instructions for the same action.
+  Exclude historical examples and rules specific to other branches
+  or versions.
 - Flag missing documentation or upgrade notes when users or integrators need
   them to understand an observable change.
 - Verify that an upgrade note lands in the file the branch under review
