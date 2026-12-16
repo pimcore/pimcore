@@ -15,10 +15,13 @@ declare(strict_types=1);
 namespace Pimcore\Tests\Unit\Helper;
 
 use Doctrine\Persistence\ConnectionRegistry;
+use LogicException;
+use Pimcore;
 use Pimcore\Cache\RuntimeCache;
 use Pimcore\Helper\LongRunningHelper;
 use Pimcore\Tests\Support\Test\TestCase;
 use Psr\Log\NullLogger;
+use Symfony\Component\HttpKernel\KernelInterface;
 
 class LongRunningHelperTest extends TestCase
 {
@@ -81,6 +84,27 @@ class LongRunningHelperTest extends TestCase
         $this->helper->cleanUp();
 
         $this->assertTrue(RuntimeCache::isRegistered(self::KEY_KEEP));
+    }
+
+    public function testCleanUpWorksWhileTheGlobalKernelIsShutDown(): void
+    {
+        RuntimeCache::set(self::KEY_REMOVE, 'remove');
+
+        $kernel = Pimcore::getKernel();
+        $this->assertNotNull($kernel);
+
+        $shutDownKernel = $this->createStub(KernelInterface::class);
+        $shutDownKernel->method('getContainer')
+            ->willThrowException(new LogicException('Cannot retrieve the container from a non-booted kernel.'));
+        Pimcore::setKernel($shutDownKernel);
+
+        try {
+            $this->helper->cleanUp();
+        } finally {
+            Pimcore::setKernel($kernel);
+        }
+
+        $this->assertFalse(RuntimeCache::isRegistered(self::KEY_REMOVE));
     }
 
     public function testRemoveProtectedItemsIgnoresUnknownItems(): void

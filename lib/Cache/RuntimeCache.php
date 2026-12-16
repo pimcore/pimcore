@@ -200,7 +200,10 @@ class RuntimeCache extends ArrayObject
             }
         }
 
-        Pimcore::getContainer()->set(self::SERVICE_ID, $newInstance);
+        // the global kernel may already be shut down, e.g. while another kernel shuts down
+        if (Pimcore::hasContainer()) {
+            Pimcore::getContainer()->set(self::SERVICE_ID, $newInstance);
+        }
         self::$instance = $newInstance;
     }
 }
