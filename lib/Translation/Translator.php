@@ -86,12 +86,19 @@ class Translator implements TranslatorInterface, TranslatorBagInterface, LocaleA
 
         $this->lazyInitialize($domain, $locale);
 
+        // indexed parameters are applied with vsprintf() below: Symfony would replace their keys,
+        // i.e. every digit of the message, with strtr(). ICU messages use them as {0}, {1}...
+        $translatorParameters = $parameters;
+        if (isset($parameters[0]) && !$this->isIntlMessage($id, $domain, $locale)) {
+            $translatorParameters = [];
+        }
+
         $originalId = $id;
-        $term = $this->translator->trans($id, $parameters, $domain, $locale);
+        $term = $this->translator->trans($id, $translatorParameters, $domain, $locale);
 
         // only check for empty translation on original ID - we don't want to create empty
         // translations for normalized IDs when case insensitive
-        $term = $this->checkForEmptyTranslation($originalId, $term, $parameters, $domain, $locale);
+        $term = $this->checkForEmptyTranslation($originalId, $term, $translatorParameters, $domain, $locale);
 
         // check for an indexed array, that used the ZF1 vsprintf() notation for parameters
         if (isset($parameters[0])) {
@@ -329,6 +336,17 @@ class Translator implements TranslatorInterface, TranslatorBagInterface, LocaleA
         }
 
         return !empty($translated) ? $translated : $id;
+    }
+
+    private function isIntlMessage(string $id, string $domain, string $locale): bool
+    {
+        // same catalogue lookup as Symfony's Translator::trans()
+        $catalogue = $this->getCatalogue($locale);
+        while (!$catalogue->defines($id, $domain) && $catalogue->getFallbackCatalogue()) {
+            $catalogue = $catalogue->getFallbackCatalogue();
+        }
+
+        return $catalogue->defines($id, $domain . MessageCatalogueInterface::INTL_DOMAIN_SUFFIX);
     }
 
     /**
