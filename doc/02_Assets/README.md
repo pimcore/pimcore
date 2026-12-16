@@ -42,22 +42,26 @@ access examples and predefined system metadata fields.
 
 The asset processing runs in the
 [Symfony Messenger queue](https://github.com/pimcore/platform-version/blob/2026.x/doc/03_Getting_Started/01_Installation/03_Advanced_Installation_Topics/01_Symfony_Messenger.md)
-and needs these core transports, which one worker can consume together:
+and needs these core transports, which a single worker can consume together:
 
 | Transport | Used for |
 |---|---|
 | `pimcore_core` | Video conversion, cleanup of thumbnails, folder preview images, pre-generated thumbnails, page previews, version cleanup, sanity checks |
-| `pimcore_asset_update` | Update tasks of images, videos and documents (meta data, dimensions, page count, preview thumbnail) and the optimization of generated thumbnails (format `SOURCE` or auto, with `image_optimizers` enabled) |
+| `pimcore_asset_update` | Update tasks of images, videos and documents (meta data, dimensions, page count, preview thumbnail) |
 | `pimcore_maintenance`, `pimcore_scheduled_tasks` | The maintenance tasks and the scheduled tasks |
+| `pimcore_image_optimize` | Optimization of generated thumbnails with the format `SOURCE` or an auto format, while `image_optimizers` is enabled (the default) |
 
 ```bash
-bin/console messenger:consume pimcore_core pimcore_asset_update pimcore_maintenance pimcore_scheduled_tasks \
+bin/console messenger:consume pimcore_core pimcore_asset_update pimcore_maintenance pimcore_scheduled_tasks pimcore_image_optimize \
     --memory-limit=250M --time-limit=3600
 ```
 
-Split the transports over several workers only when you need to scale them separately. The
-`pimcore_image_optimize` transport is deprecated: nothing is routed to it anymore, a worker for it is only
-needed to drain messages that were queued by an older version.
+A worker handles one message of the first listed transport that has messages and then starts over, so the
+order of the transports is their priority. Keep `pimcore_image_optimize` last: a message is queued for every
+distinct thumbnail file that is generated, and the public thumbnail URLs can request many of them, so a backlog
+there must not hold up the update tasks of new assets. For the same reason the transports are separate; give
+`pimcore_image_optimize` a worker of its own (`bin/console messenger:consume pimcore_image_optimize`) when you
+need to scale it independently.
 
 ### Backfilling Metadata
 

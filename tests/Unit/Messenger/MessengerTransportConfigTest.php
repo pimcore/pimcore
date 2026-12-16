@@ -18,7 +18,6 @@ use Pimcore\Messenger\OptimizeImageMessage;
 use Pimcore\Tests\Support\Test\TestCase;
 use Symfony\Component\Yaml\Yaml;
 use function array_keys;
-use function array_search;
 use function dirname;
 
 /**
@@ -28,7 +27,7 @@ use function dirname;
  */
 class MessengerTransportConfigTest extends TestCase
 {
-    private const LEGACY_IMAGE_OPTIMIZE_TRANSPORT = 'pimcore_image_optimize';
+    private const IMAGE_OPTIMIZE_TRANSPORT = 'pimcore_image_optimize';
 
     private const ASSET_UPDATE_TRANSPORT = 'pimcore_asset_update';
 
@@ -57,28 +56,16 @@ class MessengerTransportConfigTest extends TestCase
     }
 
     /**
-     * One worker for `pimcore_asset_update` processes the update tasks and the thumbnail optimization.
+     * The number of optimization messages is driven by public thumbnail requests (one per distinct thumbnail
+     * file), so they must not share a queue with the update tasks of new assets: a backlog of optimizations
+     * would hold those up. A single worker can still consume both, the transport order is its priority.
      */
-    public function testImageOptimizationSharesTheAssetUpdateTransport(): void
+    public function testImageOptimizationStaysOffTheAssetUpdateTransport(): void
     {
         $routing = $this->messengerConfig()['routing'];
 
         $this->assertSame(self::ASSET_UPDATE_TRANSPORT, $routing[AssetUpdateTasksMessage::class]);
-        $this->assertSame(self::ASSET_UPDATE_TRANSPORT, $routing[OptimizeImageMessage::class]);
-    }
-
-    /**
-     * Messages that were queued on the former transport before an upgrade have to stay consumable, and
-     * a worker command that still names it must not fail with an unknown receiver.
-     */
-    public function testFormerImageOptimizeTransportStaysDeclaredButUnrouted(): void
-    {
-        $config = $this->messengerConfig();
-
-        $this->assertArrayHasKey(self::LEGACY_IMAGE_OPTIMIZE_TRANSPORT, $config['transports']);
-        $this->assertFalse(
-            array_search(self::LEGACY_IMAGE_OPTIMIZE_TRANSPORT, $config['routing'], true),
-            'nothing may be routed to the deprecated transport anymore',
-        );
+        $this->assertSame(self::IMAGE_OPTIMIZE_TRANSPORT, $routing[OptimizeImageMessage::class]);
+        $this->assertNotSame($routing[AssetUpdateTasksMessage::class], $routing[OptimizeImageMessage::class]);
     }
 }
