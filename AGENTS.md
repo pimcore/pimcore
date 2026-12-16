@@ -149,6 +149,14 @@ made that choice deliberately before reporting it.
   defects. Group equivalent findings across locales into a single comment
   where practical.
 
+- Where a count, quota or item limit gates an action, check behaviour
+  below, at and above the limit, including existing data after a limit
+  reduction. A strict equality guard (`=== max`) can re-enable additions
+  once the count exceeds the maximum. Expect `>=` or equivalent logic
+  for active limits. Preserve unlimited settings and the ability to
+  reduce excess values. Compare with previous behaviour before calling
+  it a regression.
+
 ### Regression tests
 
 - For a behavioural fix, look for a regression test that fails on the previous
@@ -242,6 +250,14 @@ made that choice deliberately before reporting it.
   index rather than to the author of the change.
 - For database schema changes, check both the migration and `install.sql`
   so upgraded and fresh installations agree.
+
+- When a PR updates a documented value repeated across the repository,
+  such as a maintenance branch or supported-version list, check all
+  active references, including `CONTRIBUTING.md`, the PR template and
+  automated workflow checklists. Flag each stale reference by file and
+  line when it gives contradictory instructions for the same action.
+  Exclude historical examples and rules specific to other branches
+  or versions.
 
 ### Security-sensitive changes
 
