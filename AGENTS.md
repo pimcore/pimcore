@@ -84,6 +84,13 @@ made that choice deliberately before reporting it.
 
 ### Behaviour and compatibility
 
+- Where a count, quota or item limit gates an action, check behaviour
+  below, at and above the limit, including existing data after a limit
+  reduction. A strict equality guard (`=== max`) can re-enable additions
+  once the count exceeds the maximum. Expect `>=` or equivalent logic
+  for active limits. Preserve unlimited settings and the ability to
+  reduce excess values. Compare with previous behaviour before calling
+  it a regression.
 - Check whether the original failure can still occur through another caller,
   input, or execution path. For shared behaviour, inspect affected callers
   and extension points.
