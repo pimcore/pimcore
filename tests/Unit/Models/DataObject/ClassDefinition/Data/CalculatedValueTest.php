@@ -115,7 +115,7 @@ class CalculatedValueTest extends TestCase
     {
         $fd = new CalculatedValueDefinition();
         $fd->setCalculatorType(CalculatedValueDefinition::CALCULATOR_TYPE_EXPRESSION);
-        $fd->setCalculatorExpression('data.getCalculatorData()');
+        $fd->setCalculatorExpression("data['calculatorData']");
         $fd->setCalculatorData('expression-arg');
 
         $data = $this->createContext($fd);

@@ -529,7 +529,12 @@ services:
         public: true
         arguments:
             - !tagged_iterator pimcore.calculated_value.expression_language_provider
-            - !tagged_iterator pimcore.expression.read_only_value_adapter
+
+    # evaluates calculated value expressions on normalized arrays instead of live data objects
+    Pimcore\Helper\SymfonyExpression\CalculatedValueExpressionEvaluator:
+        public: true
+        arguments:
+            $expressionLanguage: '@pimcore.calculated_value.expression_language'
 
     Pimcore\Helper\SymfonyExpression\ReadOnlyExpressionLanguage:
         public: true

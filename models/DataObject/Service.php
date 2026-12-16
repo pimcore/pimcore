@@ -22,6 +22,7 @@ use Pimcore;
 use Pimcore\Db;
 use Pimcore\Event\DataObjectEvents;
 use Pimcore\Event\Model\DataObjectEvent;
+use Pimcore\Helper\SymfonyExpression\CalculatedValueExpressionEvaluator;
 use Pimcore\Logger;
 use Pimcore\Model;
 use Pimcore\Model\DataObject;
@@ -1673,16 +1674,9 @@ class Service extends Model\Element\Service
     private static function evaluateExpression(Model\DataObject\ClassDefinition\Data\CalculatedValue $fd, Concrete $object, ?DataObject\Data\CalculatedValue $data): mixed
     {
         // TODO refactor in a future PR to allow these to be injected
-        $container = Pimcore::getContainer();
-        $expressionLanguage = $container->get('pimcore.calculated_value.expression_language');
+        $evaluator = Pimcore::getContainer()->get(CalculatedValueExpressionEvaluator::class);
 
-        return $expressionLanguage->evaluate(
-            $fd->getCalculatorExpression(),
-            [
-                'object' => $object,
-                'data' => $data,
-            ]
-        );
+        return $evaluator->evaluate((string) $fd->getCalculatorExpression(), $object, $data);
     }
 
     /**

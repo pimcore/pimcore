@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace Pimcore\Tests\Model\DataObject;
 
+use Pimcore\Helper\SymfonyExpression\CalculatedFieldExpressionLanguage;
+use Pimcore\Helper\SymfonyExpression\CalculatedValueExpressionEvaluator;
 use Pimcore\Helper\SymfonyExpression\ReadOnlyExpressionLanguage;
 use Pimcore\Helper\SymfonyExpression\ReadOnlyWorkflowExpressionLanguage;
 use Pimcore\Tests\Support\Helper\Pimcore as PimcoreHelper;
@@ -62,6 +64,20 @@ class ReadOnlyExpressionLanguageWiringTest extends ModelTestCase
 
         $this->expectException(SyntaxError::class);
         $expressionLanguage->evaluate('object.delete()', ['object' => $subject]);
+    }
+
+    public function testCalculatedValuesAreEvaluatedOnArrays(): void
+    {
+        $evaluator = $this->grabService(CalculatedValueExpressionEvaluator::class);
+        $this->assertInstanceOf(CalculatedValueExpressionEvaluator::class, $evaluator);
+
+        // calculated values do not use read-only stand-ins any more: they never get an object
+        $expressionLanguage = $this->grabService('pimcore.calculated_value.expression_language');
+        $this->assertInstanceOf(CalculatedFieldExpressionLanguage::class, $expressionLanguage);
+        $this->assertNotInstanceOf(ReadOnlyExpressionLanguage::class, $expressionLanguage);
+
+        $subject = TestHelper::createEmptyObject();
+        $this->assertSame($subject->getKey(), $evaluator->evaluate('object["key"]', $subject));
     }
 
     private function grabService(string $serviceId): object
