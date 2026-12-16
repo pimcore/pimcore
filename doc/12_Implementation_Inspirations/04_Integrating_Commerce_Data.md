@@ -36,7 +36,7 @@ class MyProductTeaser extends AbstractAreabrick
 **MyProductTeaser Template**
 ```twig
 <div class="row">
-    {% for i in pimcore_block('teaserblock').iterator %}
+    {% pimcoreblock 'teaserblock' %}
         {{ pimcore_renderlet('productteaser', {
             controller: 'shop',
             action: 'productCell',
@@ -45,7 +45,7 @@ class MyProductTeaser extends AbstractAreabrick
             title: 'Drag a product here',
             editmode: editmode
         }) }}
-    {% endfor %}
+    {% endpimcoreblock %}
 </div>
 ```
 
