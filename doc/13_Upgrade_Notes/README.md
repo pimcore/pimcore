@@ -1,5 +1,10 @@
 # Upgrade Notes
 
+## Pimcore 2027.1.0
+
+### [DataObjects]
+- [Locking] Data objects are loaded without a row lock by default and saving an outdated object always throws `Pimcore\Model\Exception\StaleDataException`. `Pimcore\Model\DataObject\HydrationLock` and the config node `pimcore.objects.hydration_lock` are removed: remove the node from your configuration, the container does not compile with it. See [Lock-free loading and the change token check are the default](../23_Installation_and_Upgrade/09_Upgrade_Notes/README.md#dataobjects-lock-free-loading-and-the-change-token-check-are-the-default) for the details and how to keep a pessimistic lock with `['lock' => true]`.
+
 ## Pimcore 2026.4.0
 
 ### [Assets]

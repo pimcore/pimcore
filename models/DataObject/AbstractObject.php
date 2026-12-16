@@ -141,9 +141,19 @@ abstract class AbstractObject extends Model\Element\AbstractElement
      */
     protected ?string $__changeToken = null;
 
+    /**
+     * True while save() runs for this instance, from the moment its change token was checked against the locked objects
+     * row. That transaction holds the row lock until it ends, so every token change in between was written by the
+     * running save itself and saving the same instance again from within it (e.g. in a version listener) is not
+     * a concurrent change. Never serialized.
+     *
+     * @internal
+     */
+    protected bool $__saveInProgress = false;
+
     protected function getBlockedVars(): array
     {
-        $blockedVars = ['versions', 'class', 'scheduledTasks', 'omitMandatoryCheck'];
+        $blockedVars = ['versions', 'class', 'scheduledTasks', 'omitMandatoryCheck', '__saveInProgress'];
 
         if ($this->isInDumpState()) {
             // this is if we want to make a full dump of the object (eg. for a new version), including children for recyclebin
@@ -203,6 +213,10 @@ abstract class AbstractObject extends Model\Element\AbstractElement
     /**
      * Static helper to get an object by the passed ID
      *
+     * Objects are loaded without a row lock. Pass `lock => true` to load the data row of a data object with
+     * `FOR UPDATE`, e.g. to serialize a read-modify-write cycle inside your own transaction. A cached object would not
+     * take the lock, so `lock => true` always reads from the database, like `force => true`.
+     *
      * @param array{force?: bool, lock?: bool, ...} $params
      *
      * @throws InvalidArgumentException when the lock option is not boolean
@@ -218,16 +232,18 @@ abstract class AbstractObject extends Model\Element\AbstractElement
         $lock = self::getLockParam($params);
         unset($params['lock']);
         $params = Model\Element\Service::prepareGetByIdParams($params);
+        $force = $params['force'] || $lock;
 
-        if (!$params['force'] && RuntimeCache::isRegistered($cacheKey)) {
+        if (!$force && RuntimeCache::isRegistered($cacheKey)) {
             $object = RuntimeCache::get($cacheKey);
             if ($object && static::typeMatch($object)) {
                 return $object;
             }
         }
 
-        if ($params['force'] || !($object = Cache::load($cacheKey))) {
+        if ($force || !($object = Cache::load($cacheKey))) {
             $object = new Model\DataObject();
+            $previouslyCached = RuntimeCache::isRegistered($cacheKey) ? RuntimeCache::get($cacheKey) : null;
 
             try {
                 $typeInfo = $object->getDao()->getTypeById($id);
@@ -243,10 +259,11 @@ abstract class AbstractObject extends Model\Element\AbstractElement
                     $object = self::getModelFactory()->build($className);
                     RuntimeCache::set($cacheKey, $object);
 
-                    if ($lock) {
-                        $object->getDao()->getById($id);
+                    $dao = $object->getDao();
+                    if ($lock && $dao instanceof Concrete\Dao) {
+                        $dao->getById($id, true);
                     } else {
-                        HydrationLock::withoutLock(fn () => $object->getDao()->getById($id));
+                        $dao->getById($id);
                     }
 
                     if ($object->getModificationDate() !== null) {
@@ -268,6 +285,12 @@ abstract class AbstractObject extends Model\Element\AbstractElement
                 Logger::debug($e->getMessage());
 
                 return null;
+            } catch (Throwable $e) {
+                // the object is registered before it is hydrated, e.g. a lock wait timeout of a locking read must not
+                // leave a half loaded one behind for the next caller
+                RuntimeCache::set($cacheKey, $previouslyCached);
+
+                throw $e;
             }
         } else {
             RuntimeCache::set($cacheKey, $object);
@@ -286,6 +309,8 @@ abstract class AbstractObject extends Model\Element\AbstractElement
     }
 
     /**
+     * See getById() for the `lock` option.
+     *
      * @param array{force?: bool, lock?: bool, ...} $params
      *
      * @throws InvalidArgumentException when the lock option is not boolean
@@ -523,6 +548,7 @@ abstract class AbstractObject extends Model\Element\AbstractElement
         $hideUnpublishedBackup = false;
         /** @var AbstractObject|null $parent */
         $parent = null;
+        $isNestedSave = $this->__saveInProgress;
 
         try {
             $this->retryableTransaction(
@@ -560,8 +586,12 @@ abstract class AbstractObject extends Model\Element\AbstractElement
                     &$updatedChildren,
                     &$differentOldPath,
                     &$hideUnpublishedBackup,
-                    &$parent
+                    &$parent,
+                    $isNestedSave
                 ) {
+                    // a retried transaction starts over, its row lock is gone until it is taken again below
+                    $this->__saveInProgress = $isNestedSave;
+
                     $hideUnpublishedBackup = self::getHideUnpublished();
                     self::setHideUnpublished(false);
 
@@ -591,6 +621,7 @@ abstract class AbstractObject extends Model\Element\AbstractElement
 
                         // the row is locked by now, so the token cannot change until this transaction ends
                         $this->assertBasedOnCurrentData();
+                        $this->__saveInProgress = true;
 
                         // relations are saved as a delta against the raw relation data, which might be outdated (read
                         // before a concurrent save, or copied from another object by cloning). Reset it before update()
@@ -686,6 +717,8 @@ abstract class AbstractObject extends Model\Element\AbstractElement
             self::setDisableDirtyDetection($isDirtyDetectionDisabled);
 
             throw $e;
+        } finally {
+            $this->__saveInProgress = $isNestedSave;
         }
 
         return $this;
@@ -1043,14 +1076,14 @@ abstract class AbstractObject extends Model\Element\AbstractElement
 
     /**
      * Compares the change token this object was loaded with against the locked objects row. A mismatch means another
-     * process wrote or deleted the row in the meantime: classes with a disabled hydration lock throw, all others keep
-     * the previous behavior (the concurrent change is overwritten, a deleted row is recreated) and log a warning.
+     * process wrote or deleted the row in the meantime, so saving would overwrite the concurrent change or recreate
+     * the deleted row.
      *
      * @throws StaleDataException
      */
     private function assertBasedOnCurrentData(): void
     {
-        if ($this->__changeToken === null) {
+        if ($this->__changeToken === null || $this->__saveInProgress) {
             return;
         }
 
@@ -1059,31 +1092,22 @@ abstract class AbstractObject extends Model\Element\AbstractElement
             return;
         }
 
-        $deleted = $currentToken === null;
-        if (HydrationLock::isDisabledFor($this)) {
-            throw new StaleDataException(sprintf(
-                'Object %d was %s by another process since it was loaded, reload it and apply the changes again',
-                $this->getId(),
-                $deleted ? 'deleted' : 'changed'
-            ));
-        }
-
-        Logger::warning(
-            'Saving object {id} based on outdated data: a concurrent {change} is overwritten. Disable the hydration '
-            . 'lock for its class (Pimcore\\Model\\DataObject\\HydrationLock) to get a StaleDataException instead.',
-            ['id' => $this->getId(), 'change' => $deleted ? 'deletion' : 'change']
-        );
+        throw new StaleDataException(sprintf(
+            'Object %d was %s by another process since it was loaded, reload it with getById() and [\'force\' => true] and apply the changes again',
+            $this->getId(),
+            $currentToken === null ? 'deleted' : 'changed'
+        ));
     }
 
     /**
-     * Extracts and validates the 'lock' option from the given params.
+     * Extracts and validates the 'lock' option from the given params, false (no row lock) if it is not given.
      *
      * @param array<string, mixed> $params
      */
     private static function getLockParam(array $params): bool
     {
         if (!array_key_exists('lock', $params)) {
-            return true;
+            return false;
         }
 
         if (!is_bool($params['lock'])) {

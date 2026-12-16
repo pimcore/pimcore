@@ -333,41 +333,21 @@ You can switch globally the behaviour (it will bypass `setUnpublished` setting),
 \Pimcore\Model\DataObject::setHideUnpublished(false);
 ```
 
-### Disable Row Locking on Load
+### Row Locking on Load
 
-By default, loading a data object locks its data row (`FOR UPDATE`). The lock only lasts as long as the surrounding
-transaction, so it does not prevent lost updates on its own, but it can cause deadlocks or lock wait timeouts when
-objects are loaded inside transactions, e.g. in parallel imports.
-
-Every data object carries a change token of its `objects` row. The database sets a new value on every `UPDATE` that
-changes the row, and every save renews it. A save compares the token the object was loaded with against the row:
-
-- Classes with the row lock (the default): a save based on outdated data overwrites the concurrent change, as before,
-  and logs a warning.
-- Classes without the row lock: a save based on outdated data throws a
-  `Pimcore\Model\Exception\StaleDataException`. Reload the object, apply the changes again and save it.
-
-Disable the row lock for a class (and its subclasses) in the configuration:
-
-```yaml
-pimcore:
-    objects:
-        hydration_lock:
-            disabled_for:
-                - Pimcore\Model\DataObject\Product
-                # or Pimcore\Model\DataObject\Concrete for all classes
-```
-
-Or at runtime:
+Loading a data object does not lock its data row. Concurrent saves are detected with a change token instead: every
+data object carries the change token of its `objects` row. The database sets a new value on every `UPDATE` that
+changes the row, and every save renews it. A save compares the token the object was loaded with against the row. If
+another process wrote or deleted the row in the meantime, the save throws a
+`Pimcore\Model\Exception\StaleDataException` instead of overwriting the concurrent change. Reload the object with
+`['force' => true]` (a plain `getById()` can return the outdated instance from the runtime cache), apply the changes
+again and save it:
 
 ```php
 <?php
 
 use Pimcore\Model\DataObject;
-use Pimcore\Model\DataObject\HydrationLock;
 use Pimcore\Model\Exception\StaleDataException;
-
-HydrationLock::disable(DataObject\Product::class); // HydrationLock::disable() without a class: all objects
 
 do {
     $product = DataObject\Product::getById(167, ['force' => true]);
@@ -382,15 +362,21 @@ do {
 } while (!$saved);
 ```
 
-To load a single object without the row lock, use the `lock` parameter of `getById()` or `getByPath()`:
+To serialize a read-modify-write cycle with a pessimistic lock instead, load the object with the `lock` parameter of
+`getById()` or `getByPath()` inside your own transaction. The `objects` row and the data row are then loaded with
+`FOR UPDATE` (in the same order as a save) and held until the transaction ends. The object is always read from the database, a cached object would not take the lock:
 
 ```php
 <?php
 
+use Pimcore\Db;
 use Pimcore\Model\DataObject;
 
-$object = DataObject\Myclassname::getById(167, ['lock' => false]);
-$object = DataObject::getByPath("/path/to/object", ['lock' => false]);
+Db::get()->transactional(function () {
+    $product = DataObject\Product::getById(167, ['lock' => true]);
+    $product->setStock($product->getStock() - 1);
+    $product->save();
+});
 ```
 
 > **Note:** The token only covers the `objects` row. Every save writes that row, but plain SQL that only writes data

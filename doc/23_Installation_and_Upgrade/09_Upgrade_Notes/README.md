@@ -1,5 +1,34 @@
 # Upgrade Notes
 
+## Pimcore 2027.1.0
+
+### [DataObjects] Lock-free loading and the change token check are the default
+
+The behavior introduced as opt-in in 2026.4.0 (see "Change token and opting out of the hydration row lock" below) is
+now the only behavior, for all data object classes:
+
+- Loading a data object (`getById()`, `getByPath()`, listings) no longer locks its data row with `FOR UPDATE`.
+- On save, the change token the object was loaded with is compared against the `objects` row. If another process
+  wrote or deleted the row in the meantime, `Pimcore\Model\Exception\StaleDataException` is thrown. Before, the
+  concurrent change was overwritten (or the deleted row recreated) and only a warning was logged; that warning is gone.
+- `Pimcore\Model\DataObject\HydrationLock` and the config `pimcore.objects.hydration_lock.disabled_for` are removed.
+  Remove the `pimcore.objects.hydration_lock` node from your configuration, the container does not compile with it.
+- The `lock` option of `getById()` and `getByPath()` now defaults to `false`. `['lock' => true]` loads the data row
+  with `FOR UPDATE` (the `objects` row first, like a save, then the data row) and always reads from the database
+  instead of the cache. `['lock' => false]` is still accepted.
+
+What to do:
+
+- Code that saves data objects concurrently (queue workers, imports, API consumers, event listeners that save other
+  objects) has to catch `StaleDataException`, reload the object with `['force' => true]` (a plain `getById()` can
+  return the outdated instance from the runtime cache), apply the change again and save it.
+- Code that relied on the row lock taken by loading an object, to serialize a read-modify-write cycle inside a
+  transaction, has to load the object with `['lock' => true]`.
+
+Objects that were cached before the migration of 2026.4.0, or restored from a version, carry no token and are not
+checked. Plain SQL writes to `object_store_*`, relation, localized field, brick or field collection tables do not
+change the token. See [Working with Objects via PHP API](../../03_Objects/02_Working_with_Objects_via_PHP_API.md#row-locking-on-load).
+
 ## Pimcore 2026.4.0
 
 ### [Assets] Image thumbnail callback options only accept closures
@@ -24,7 +53,7 @@ an object was loaded with is compared against the row:
 
 Objects that were cached before the migration, or restored from a version, carry no token and are not checked.
 Plain SQL writes to `object_store_*`, relation, localized field, brick or field collection tables do not change the
-token. See [Working with Objects via PHP API](../../03_Objects/02_Working_with_Objects_via_PHP_API.md#disable-row-locking-on-load).
+token. See [Working with Objects via PHP API](../../03_Objects/02_Working_with_Objects_via_PHP_API.md#row-locking-on-load).
 
 ### [DataObjects] Structured, translatable validation errors
 
