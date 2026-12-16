@@ -108,6 +108,15 @@ class NotesSubscriber implements EventSubscriberInterface
      */
     private function handleNotesPreWorkflow(Workflow\Notes\NotesAwareInterface $notesAware, ElementInterface $subject): void
     {
+        if ($notesAware->getNotesCommentEnabled()
+            && $notesAware->getNotesCommentRequired()
+            && trim($this->getNotesComment()) === ''
+        ) {
+            throw new ValidationException(
+                $this->translator->trans('workflow_notes_requred_field_message', ['comment'], 'admin')
+            );
+        }
+
         if (($setterFn = $notesAware->getNotesCommentSetterFn()) && ($notes = $this->getNotesComment())) {
             $subject->$setterFn($notes);
         }
