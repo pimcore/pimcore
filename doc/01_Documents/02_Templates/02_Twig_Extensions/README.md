@@ -409,10 +409,6 @@ Pimcore provides the `pimcoreblock` / `endpimcoreblock` tags:
 {% endpimcoreblock %}
 ```
 
-Alternatively, use the `pimcore_iterate_block` function for programmatic iteration:
-
-```twig
-{% for i in pimcore_iterate_block(pimcore_block("myBlock")) %}
-    {{ pimcore_input("subline") }}
-{% endfor %}
-```
+> **IMPORTANT**
+> The `pimcore_block()` function was removed in Pimcore 2027.1. Use the `pimcoreblock` tag, or the
+> `pimcoremanualblock` tag for [manual mode](../03_Editables/06_Block.md#using-manual-mode).
