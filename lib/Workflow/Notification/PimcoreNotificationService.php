@@ -73,7 +73,7 @@ class PimcoreNotificationService extends AbstractNotificationService
                 $noteInfo = $this->getNoteInfo($subject->getId());
                 if ($noteInfo) {
                     $message .= "\n\n";
-                    $message .= $this->translator->trans('workflow_change_email_notification_note', [], 'admin') . "\n";
+                    $message .= $this->translator->trans('workflow_change_email_notification_note', [], 'admin', $language) . "\n";
                     $message .= $noteInfo;
                 }
 
