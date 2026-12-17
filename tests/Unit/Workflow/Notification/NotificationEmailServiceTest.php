@@ -26,8 +26,10 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Exception\RouteNotFoundException;
 use Symfony\Component\Routing\RouterInterface;
 use Symfony\Component\Templating\EngineInterface;
+use Symfony\Component\Translation\IdentityTranslator;
 use Symfony\Component\Workflow\WorkflowInterface;
-use Symfony\Contracts\Translation\TranslatorInterface;
+use Twig\Environment;
+use Twig\Loader\FilesystemLoader;
 
 class NotificationEmailServiceTest extends TestCase
 {
@@ -50,10 +52,10 @@ class NotificationEmailServiceTest extends TestCase
         $router = $this->createStub(RouterInterface::class);
         $router->method('generate')->willReturn('/admin/login/deeplink');
 
-        $this->assertSame(
-            ['https://example.com/admin/login/deeplink?object_42_object'],
-            $this->sendNotification($router)
-        );
+        $bodies = $this->sendNotification($router);
+
+        $this->assertCount(1, $bodies);
+        $this->assertStringContainsString('<a href="https://example.com/admin/login/deeplink?object_42_object"', $bodies[0]);
     }
 
     public function testMailIsSentWithoutDeeplinkWhenTheAdminRouteIsMissing(): void
@@ -61,20 +63,35 @@ class NotificationEmailServiceTest extends TestCase
         $router = $this->createStub(RouterInterface::class);
         $router->method('generate')->willThrowException(new RouteNotFoundException());
 
-        $this->assertSame([''], $this->sendNotification($router));
+        $bodies = $this->sendNotification($router);
+
+        $this->assertCount(1, $bodies);
+        $this->assertStringContainsString('workflow_change_email_notification_text', $bodies[0]);
+        $this->assertStringNotContainsString('<a ', $bodies[0]);
     }
 
     /**
-     * @return string[] the deeplink of every mail sent
+     * @return string[] the HTML body of every mail sent, rendered with the core template
      */
     private function sendNotification(RouterInterface $router): array
     {
-        $service = new class($this->createStub(EngineInterface::class), $router, $this->createStub(TranslatorInterface::class)) extends NotificationEmailService {
-            public array $sentDeeplinks = [];
+        $loader = new FilesystemLoader();
+        $loader->addPath(__DIR__ . '/../../../../bundles/CoreBundle/templates', 'PimcoreCore');
+        $twig = new Environment($loader);
+        $template = $this->createStub(EngineInterface::class);
+        $template->method('render')->willReturnCallback($twig->render(...));
+
+        $service = new class($template, $router, new IdentityTranslator()) extends NotificationEmailService {
+            public array $sentBodies = [];
 
             protected function getNotificationUsersByName(array $users, array $roles, bool $includeAllUsers = false): array
             {
                 return ['en' => [new User()]];
+            }
+
+            protected function getNoteInfo(int $id): string
+            {
+                return '';
             }
 
             protected function sendTemplateMail(
@@ -87,7 +104,7 @@ class NotificationEmailServiceTest extends TestCase
                 string $mailPath,
                 string $deeplink
             ): void {
-                $this->sentDeeplinks[] = $deeplink;
+                $this->sentBodies[] = $this->getHtmlBody($subjectType, $subject, $workflow, $action, $language, $mailPath, $deeplink);
             }
         };
 
@@ -105,6 +122,6 @@ class NotificationEmailServiceTest extends TestCase
             '@PimcoreCore/Workflow/NotificationEmail/notificationEmail.html.twig'
         );
 
-        return $service->sentDeeplinks;
+        return $service->sentBodies;
     }
 }
