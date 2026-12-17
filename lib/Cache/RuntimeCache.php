@@ -190,15 +190,10 @@ class RuntimeCache extends ArrayObject
 
     public static function clear(array $keepItems = []): void
     {
-        $currentInstance = self::$instance;
-        self::$instance = null;
+        // the current instance holds the latest values: the container's one may be stale after a clear without
+        // container, e.g. while another kernel shuts down
+        $oldInstance = self::$instance ?? self::getInstance();
         $newInstance = new self();
-
-        // without a container, getInstance() only knows the temporary instance
-        $oldInstance = $currentInstance;
-        if (!$oldInstance || Pimcore::hasContainer()) {
-            $oldInstance = self::getInstance();
-        }
 
         foreach ($keepItems as $key) {
             if ($oldInstance->offsetExists($key)) {
@@ -206,12 +201,8 @@ class RuntimeCache extends ArrayObject
             }
         }
 
-        // the global kernel may already be shut down, e.g. while another kernel shuts down:
-        // getInstance() then hands the values over to the container's instance once there is one again
         if (Pimcore::hasContainer()) {
             Pimcore::getContainer()->set(self::SERVICE_ID, $newInstance);
-        } else {
-            self::$tempInstance = $newInstance;
         }
         self::$instance = $newInstance;
     }

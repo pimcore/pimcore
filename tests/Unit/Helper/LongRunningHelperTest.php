@@ -92,6 +92,27 @@ class LongRunningHelperTest extends TestCase
         RuntimeCache::set(self::KEY_KEEP, 'before shutdown');
         RuntimeCache::set(self::KEY_REMOVE, 'remove');
 
+        $this->cleanUpWhileTheGlobalKernelIsShutDown();
+
+        $this->assertFalse(RuntimeCache::isRegistered(self::KEY_REMOVE));
+        $this->assertSame('before shutdown', RuntimeCache::get(self::KEY_KEEP));
+
+        // once the kernel is back, the next clean-up keeps a value written meanwhile...
+        RuntimeCache::set(self::KEY_KEEP, 'after shutdown');
+        $this->helper->cleanUp();
+
+        $this->assertSame('after shutdown', RuntimeCache::get(self::KEY_KEEP));
+
+        // ...and does not restore a value removed meanwhile
+        $this->cleanUpWhileTheGlobalKernelIsShutDown();
+        RuntimeCache::getInstance()->offsetUnset(self::KEY_KEEP);
+        $this->helper->cleanUp();
+
+        $this->assertFalse(RuntimeCache::isRegistered(self::KEY_KEEP));
+    }
+
+    private function cleanUpWhileTheGlobalKernelIsShutDown(): void
+    {
         $kernel = Pimcore::getKernel();
         $this->assertNotNull($kernel);
 
@@ -105,15 +126,6 @@ class LongRunningHelperTest extends TestCase
         } finally {
             Pimcore::setKernel($kernel);
         }
-
-        $this->assertFalse(RuntimeCache::isRegistered(self::KEY_REMOVE));
-        $this->assertSame('before shutdown', RuntimeCache::get(self::KEY_KEEP));
-
-        // a value written after the kernel is back survives the next clean-up
-        RuntimeCache::set(self::KEY_KEEP, 'after shutdown');
-        $this->helper->cleanUp();
-
-        $this->assertSame('after shutdown', RuntimeCache::get(self::KEY_KEEP));
     }
 
     public function testRemoveProtectedItemsIgnoresUnknownItems(): void
