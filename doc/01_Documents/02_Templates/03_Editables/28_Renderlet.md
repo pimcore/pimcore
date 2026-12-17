@@ -27,7 +27,7 @@ A typical use-case would be to render product objects within a document.
 | `class`        | string    | A CSS class that is added to the surrounding container of this element in editmode |             |
 
 Optionally you can pass every parameter (with a scalar data type) you like to the renderlet which can be accessed in 
-the configured controller with `$request->query->get('yourKey')`.
+the configured controller with `$request->query->get('yourKey')`. Values in `query` are always strings.
 
 ## Methods
 
@@ -37,16 +37,23 @@ the configured controller with `$request->query->get('yourKey')`.
 
 ## In the configured Controller Action
 
-In the target controller action, you get the following parameters which can be accessed by `$request->query->get('key')`.
+One rule applies to the parameters of the controller: **everything Pimcore provides is passed as request `attributes`, 
+everything you configure yourself is passed as `query` parameters.**
 
-| Name       | Type                   | Description                                                                                      |
-|------------|------------------------|--------------------------------------------------------------------------------------------------|
-| `id`       | integer                | The id of the element assigned to the renderlet                                                  |
-| `type`     | string                 | The type of the element assigned to the renderlet (document,asset,object)                        |
-| `subtype`  | string                 | The subtype of the element assigned to the renderlet (folder, image, link, page, classname, ...) |
+| Parameter                                                     | Where                          | Description                                                                                      |
+|---------------------------------------------------------------|--------------------------------|--------------------------------------------------------------------------------------------------|
+| `id`                                                          | `$request->attributes`         | The id of the element assigned to the renderlet (integer)                                        |
+| `type`                                                        | `$request->attributes`         | The type of the element assigned to the renderlet (document, asset, object)                      |
+| `subtype`                                                     | `$request->attributes`         | The subtype of the element assigned to the renderlet (folder, image, link, page, classname, ...) |
+| `template`, `width`, `height`, `title`, `reload`, `className`, `class` | `$request->attributes` | The configuration of the editable, as far as it was configured                          |
+| `contentDocument`, `_locale`, `_template`                     | `$request->attributes`         | The document the renderlet is placed on, its locale and its template                             |
+| your own parameters                                           | `$request->query`              | Every parameter you configured on top of it, the values are strings                              |
 
-If you have defined any custom parameters on the renderlet configuration you can access them also with 
-`$request->query->get('yourParam')`.
+> The `type` configuration option (the allowed element types) is not passed to the controller. The `type` attribute is 
+> always the type of the assigned element.
+
+> Until Pimcore 2027.1 `id`, `type` and `subtype` are also available in `$request->query`, and your own parameters in 
+> `$request->attributes` (which triggers a deprecation). Both are deprecated and are removed in Pimcore 2027.1.
 
 ## Example
 
@@ -78,8 +85,8 @@ Now editors are able to put elements onto the renderlet in the editmode.
 #[Template('content/my_gallery.html.twig')]
 public function myGalleryAction(Request $request): array
 {
-    if ('asset' === $request->query->get('type')) {
-        $asset = Asset::getById($request->query->getInt('id'));
+    if ('asset' === $request->attributes->get('type')) {
+        $asset = Asset::getById($request->attributes->getInt('id'));
         if ('folder' === $asset->getType()) {
             return [
                 'assets' => $asset->getChildren()
