@@ -88,6 +88,8 @@ class LongRunningHelperTest extends TestCase
 
     public function testCleanUpWorksWhileTheGlobalKernelIsShutDown(): void
     {
+        $this->helper->addPimcoreRuntimeCacheProtectedItems([self::KEY_KEEP]);
+        RuntimeCache::set(self::KEY_KEEP, 'before shutdown');
         RuntimeCache::set(self::KEY_REMOVE, 'remove');
 
         $kernel = Pimcore::getKernel();
@@ -105,6 +107,13 @@ class LongRunningHelperTest extends TestCase
         }
 
         $this->assertFalse(RuntimeCache::isRegistered(self::KEY_REMOVE));
+        $this->assertSame('before shutdown', RuntimeCache::get(self::KEY_KEEP));
+
+        // a value written after the kernel is back survives the next clean-up
+        RuntimeCache::set(self::KEY_KEEP, 'after shutdown');
+        $this->helper->cleanUp();
+
+        $this->assertSame('after shutdown', RuntimeCache::get(self::KEY_KEEP));
     }
 
     public function testRemoveProtectedItemsIgnoresUnknownItems(): void
