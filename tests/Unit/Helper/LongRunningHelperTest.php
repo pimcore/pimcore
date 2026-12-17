@@ -21,7 +21,10 @@ use Pimcore\Cache\RuntimeCache;
 use Pimcore\Helper\LongRunningHelper;
 use Pimcore\Tests\Support\Test\TestCase;
 use Psr\Log\NullLogger;
+use ReflectionProperty;
+use stdClass;
 use Symfony\Component\HttpKernel\KernelInterface;
+use WeakReference;
 
 class LongRunningHelperTest extends TestCase
 {
@@ -111,7 +114,38 @@ class LongRunningHelperTest extends TestCase
         $this->assertFalse(RuntimeCache::isRegistered(self::KEY_KEEP));
     }
 
+    public function testCleanUpWithoutContainerReleasesTheCacheFilledBeforeTheContainer(): void
+    {
+        $instance = new ReflectionProperty(RuntimeCache::class, 'instance');
+        $tempInstance = new ReflectionProperty(RuntimeCache::class, 'tempInstance');
+        $previousInstance = $instance->getValue();
+
+        try {
+            $reference = $this->withShutDownGlobalKernel(function () use ($instance, $tempInstance): WeakReference {
+                $instance->setValue(null, null);
+                $tempInstance->setValue(null, null);
+
+                $object = new stdClass();
+                RuntimeCache::set(self::KEY_REMOVE, $object);
+
+                $this->helper->cleanUp();
+
+                return WeakReference::create($object);
+            });
+            gc_collect_cycles();
+
+            $this->assertNull($reference->get());
+        } finally {
+            $instance->setValue(null, $previousInstance);
+        }
+    }
+
     private function cleanUpWhileTheGlobalKernelIsShutDown(): void
+    {
+        $this->withShutDownGlobalKernel(fn () => $this->helper->cleanUp());
+    }
+
+    private function withShutDownGlobalKernel(callable $callback): mixed
     {
         $kernel = Pimcore::getKernel();
         $this->assertNotNull($kernel);
@@ -122,7 +156,7 @@ class LongRunningHelperTest extends TestCase
         Pimcore::setKernel($shutDownKernel);
 
         try {
-            $this->helper->cleanUp();
+            return $callback();
         } finally {
             Pimcore::setKernel($kernel);
         }
