@@ -278,12 +278,6 @@ made that choice deliberately before reporting it.
 
 ### Security-sensitive changes
 
-- When changing message routing, compare which producers share a backlog
-  before and after the change. Check whether request-driven work can delay
-  critical jobs and whether priority or separate capacity protects them.
-  Distinguish a shared worker consuming separate queues from a merged queue.
-  State deployment assumptions and check that routing tests preserve the
-  intended isolation.
 - Consult the [Pimcore platform threat model](doc/security/threat-model.md)
   for the trust boundaries affected by the diff. Verify the relevant controls
   and assumptions against the branch under review.
