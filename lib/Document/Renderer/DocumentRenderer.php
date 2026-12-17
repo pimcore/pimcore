@@ -86,7 +86,10 @@ class DocumentRenderer implements DocumentRendererInterface
             $attributes['_route'] = $route?->getRouteKey();
         }
 
-        $previousSite = Site::isSiteRequest() ? Site::getCurrentSite() : null;
+        $previousSite = null;
+        if (Site::isSiteRequest()) {
+            $previousSite = Site::getCurrentSite();
+        }
 
         try {
             try {
