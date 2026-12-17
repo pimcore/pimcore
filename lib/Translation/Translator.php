@@ -351,6 +351,10 @@ class Translator implements TranslatorInterface, TranslatorBagInterface, LocaleA
 
     private function isIntlMessage(string $id, string $domain, string $locale): bool
     {
+        if (str_ends_with($domain, MessageCatalogueInterface::INTL_DOMAIN_SUFFIX)) {
+            return true;
+        }
+
         // same catalogue lookup as Symfony's Translator::trans()
         $catalogue = $this->getCatalogue($locale);
         while (!$catalogue->defines($id, $domain) && $catalogue->getFallbackCatalogue()) {
