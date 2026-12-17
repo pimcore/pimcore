@@ -19,6 +19,9 @@ made that choice deliberately before reporting it.
 
 ### Findings
 
+- When the PR description explicitly closes an issue, compare the issue’s
+  requested outcome with the diff. Report a verified mismatch once in the
+  review summary. Leave ordinary mentions and inaccessible issues unscored.
 - Use the PR title, description, and discussion to understand the intended
   behaviour. Verify it against the diff and relevant repository code.
 - Report actionable issues introduced by the PR, including P2 findings with
@@ -84,6 +87,20 @@ made that choice deliberately before reporting it.
 
 ### Behaviour and compatibility
 
+- When a write restriction changes, trace update and patch through each
+  affected nested adapter. For replacement objects, check what happens to
+  existing protected values when submitted unchanged, changed or omitted.
+  Verify that editable siblings still save. Require preservation only where
+  the operation retains the same item and the contract requires it.
+- When public documentation names a key supplied through a constant, resolve
+  its value in the supported dependency versions and check when it is
+  populated. If multiple sources write the same key, trace which value reaches
+  the consumer when both are set and when one is absent. Report a mismatch
+  only for a verified execution path.
+- When an update selects a dependency from optional configuration, check what
+  happens when a caller clears an existing value. Trace any fallback lookup
+  before saving. Flag a failure only if the contract allows clearing the value
+  and the lookup can block the update or change persisted state unexpectedly.
 - Check whether the original failure can still occur through another caller,
   input, or execution path. For shared behaviour, inspect affected callers
   and extension points.
@@ -261,6 +278,12 @@ made that choice deliberately before reporting it.
 
 ### Security-sensitive changes
 
+- When changing message routing, compare which producers share a backlog
+  before and after the change. Check whether request-driven work can delay
+  critical jobs and whether priority or separate capacity protects them.
+  Distinguish a shared worker consuming separate queues from a merged queue.
+  State deployment assumptions and check that routing tests preserve the
+  intended isolation.
 - Consult the [Pimcore platform threat model](doc/security/threat-model.md)
   for the trust boundaries affected by the diff. Verify the relevant controls
   and assumptions against the branch under review.
