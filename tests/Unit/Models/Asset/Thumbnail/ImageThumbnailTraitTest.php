@@ -106,10 +106,6 @@ class ImageThumbnailTraitTest extends ImageThumbnailDimensionTestCase
                 $this->image(400, 300),
                 [['method' => 'cover', 'arguments' => ['width' => 200, 'height' => 200, 'positioning' => 'invalid']]],
             ],
-            'out-of-bounds percentage crop' => [
-                $this->image(400, 300),
-                [['method' => 'cropPercent', 'arguments' => ['width' => 60, 'height' => 50, 'x' => 50, 'y' => 0]]],
-            ],
             'incomplete source dimensions' => [
                 $this->image(400, null),
                 [['method' => 'scaleByWidth', 'arguments' => ['width' => 200]]],
@@ -126,6 +122,21 @@ class ImageThumbnailTraitTest extends ImageThumbnailDimensionTestCase
             self::assertSame(['width' => 73, 'height' => 41], $thumbnail->getDimensions(), $name);
             self::assertSame(1, $thumbnail->readDimensionsCalls, $name);
         }
+    }
+
+    public function testPercentageCropBeyondTheImageEdgeIsClampedAndEstimatedWithoutFileAccess(): void
+    {
+        // 50 % offset plus 60 % size exceeds the image: the crop is limited to the remaining 200 px.
+        $thumbnail = $this->probe(
+            $this->image(400, 300),
+            $this->config([
+                ['method' => 'cropPercent', 'arguments' => ['width' => 60, 'height' => 50, 'x' => 50, 'y' => 0]],
+            ]),
+            ['width' => 73, 'height' => 41]
+        );
+
+        self::assertSame(['width' => 200, 'height' => 150], $thumbnail->getDimensions());
+        self::assertSame(0, $thumbnail->readDimensionsCalls);
     }
 
     public function testFailedFileFallbackIsAttemptedOnlyOncePerDirectDimensionRead(): void
