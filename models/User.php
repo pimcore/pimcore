@@ -1145,7 +1145,7 @@ final class User extends User\UserRole implements UserInterface
      */
     protected function getFallbackImage(): string
     {
-        return PIMCORE_WEB_ROOT . '/bundles/pimcoreadmin/img/avatar.png';
+        return PIMCORE_WEB_ROOT . '/bundles/pimcorecore/img/avatar.png';
     }
 
     public function getDatetimeLocale(): ?string
