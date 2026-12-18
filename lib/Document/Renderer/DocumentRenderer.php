@@ -86,59 +86,68 @@ class DocumentRenderer implements DocumentRendererInterface
             $attributes['_route'] = $route?->getRouteKey();
         }
 
-        try {
-            $request = $this->requestHelper->getCurrentRequest();
-        } catch (Exception $e) {
-
-            $host = null;
-            $url = $document->getFullPath();
-            if ($site = Frontend::getSiteForDocument($document)) {
-                Site::setCurrentSite($site);
-                $host = $site->getMainDomain();
-                $url = preg_replace('@^' . $site->getRootPath() . '/?@', '/', $url);
-            } elseif ($systemMainDomain = Tool::getHostname()) {
-                $host = $systemMainDomain;
-            }
-
-            $request = $this->requestHelper->createRequestWithContext(uri: $url, host: $host);
+        $previousSite = null;
+        if (Site::isSiteRequest()) {
+            $previousSite = Site::getCurrentSite();
         }
-
-        if ($isStaticPageGenerator) {
-            $headers = \Pimcore\Config::getSystemConfiguration('documents')['static_page_generator']['headers'];
-            foreach ($headers as $header) {
-                $request->headers->set($header['name'], $header['value']);
-            }
-        }
-
-        $documentLocale = $document->getProperty('language');
-        $tempLocale = $this->localeService->getLocale();
-        if ($documentLocale) {
-            $this->localeService->setLocale($documentLocale);
-            $request->setLocale($documentLocale);
-        }
-
-        if ($isStaticPageGenerator && $isCli && !$this->requestHelper->hasMainRequest()) {
-            $this->requestHelper->pushRequest($request);
-        }
-
-        $uri = $this->actionRenderer->createDocumentReference($document, $attributes, $query);
-        $response = $this->fragmentRenderer->render($uri, $request, $options);
-
-        $this->localeService->setLocale($tempLocale);
-
-        $this->eventDispatcher->dispatch(
-            new DocumentEvent($document, $attributes),
-            DocumentEvents::RENDERER_POST_RENDER
-        );
 
         try {
-            return $response->getContent();
-        } finally {
-            if ($isStaticPageGenerator && $isCli) {
-                while ($this->requestHelper->hasCurrentRequest()) {
-                    $this->requestHelper->popRequest();
+            try {
+                $request = $this->requestHelper->getCurrentRequest();
+            } catch (Exception $e) {
+
+                $host = null;
+                $url = $document->getFullPath();
+                if ($site = Frontend::getSiteForDocument($document)) {
+                    Site::setCurrentSite($site);
+                    $host = $site->getMainDomain();
+                    $url = preg_replace('@^' . $site->getRootPath() . '/?@', '/', $url);
+                } elseif ($systemMainDomain = Tool::getHostname()) {
+                    $host = $systemMainDomain;
+                }
+
+                $request = $this->requestHelper->createRequestWithContext(uri: $url, host: $host);
+            }
+
+            if ($isStaticPageGenerator) {
+                $headers = \Pimcore\Config::getSystemConfiguration('documents')['static_page_generator']['headers'];
+                foreach ($headers as $header) {
+                    $request->headers->set($header['name'], $header['value']);
                 }
             }
+
+            $documentLocale = $document->getProperty('language');
+            $tempLocale = $this->localeService->getLocale();
+            if ($documentLocale) {
+                $this->localeService->setLocale($documentLocale);
+                $request->setLocale($documentLocale);
+            }
+
+            if ($isStaticPageGenerator && $isCli && !$this->requestHelper->hasMainRequest()) {
+                $this->requestHelper->pushRequest($request);
+            }
+
+            $uri = $this->actionRenderer->createDocumentReference($document, $attributes, $query);
+            $response = $this->fragmentRenderer->render($uri, $request, $options);
+
+            $this->localeService->setLocale($tempLocale);
+
+            $this->eventDispatcher->dispatch(
+                new DocumentEvent($document, $attributes),
+                DocumentEvents::RENDERER_POST_RENDER
+            );
+
+            try {
+                return $response->getContent();
+            } finally {
+                if ($isStaticPageGenerator && $isCli) {
+                    while ($this->requestHelper->hasCurrentRequest()) {
+                        $this->requestHelper->popRequest();
+                    }
+                }
+            }
+        } finally {
+            Site::setCurrentSite($previousSite);
         }
     }
 }
