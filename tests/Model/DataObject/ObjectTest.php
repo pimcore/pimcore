@@ -472,6 +472,35 @@ class ObjectTest extends ModelTestCase
     }
 
     /**
+     * A mandatory quantity value field with a default value but no default unit
+     * resolves to an incomplete default, so it must not waive the mandatory check:
+     * publishing a brand-new object with that field left empty has to fail.
+     */
+    public function testMandatoryQuantityValueDefaultWithoutUnitFailsOnCreate(): void
+    {
+        foreach (['quantityValue' => 5, 'inputQuantityValue' => '5'] as $fieldName => $defaultValue) {
+            $object = TestHelper::createEmptyObject('', false, true);
+            $object->setOmitMandatoryCheck(false);
+
+            // the class definition is shared at runtime, so the field is restored afterwards
+            /** @var DataObject\ClassDefinition\Data\QuantityValue|DataObject\ClassDefinition\Data\InputQuantityValue $fieldDefinition */
+            $fieldDefinition = $object->getClass()->getFieldDefinition($fieldName);
+            $fieldDefinition->setMandatory(true);
+            $fieldDefinition->setDefaultValue($defaultValue);
+
+            try {
+                $object->save();
+                $this->fail('Expected the mandatory check of ' . $fieldName . ' to fail without a default unit');
+            } catch (ValidationException $e) {
+                $this->assertStringContainsString('Empty mandatory field [ ' . $fieldName . ' ]', $e->getMessage());
+            } finally {
+                $fieldDefinition->setMandatory(false);
+                $fieldDefinition->setDefaultValue(null);
+            }
+        }
+    }
+
+    /**
      * Verifies that when an object gets cloned, the fields get copied properly
      */
     public function testCloning(): void
