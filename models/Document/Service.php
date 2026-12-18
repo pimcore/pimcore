@@ -28,7 +28,7 @@ use Pimcore\Model\Document\Editable\LazyLoadingInterface;
 use Pimcore\Model\Element;
 use Pimcore\Model\Element\ElementInterface;
 use Pimcore\Model\Element\ValidationException;
-use Pimcore\Tool;
+use Pimcore\SystemSettingsConfig;
 use Pimcore\Tool\Serialize;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpFoundation\Request;
@@ -569,6 +569,29 @@ class Service extends Model\Element\Service
     }
 
     /**
+     * Returns the base URL Gotenberg's Chromium loads page previews from. It is resolved from the
+     * operator configuration only (documents.preview_url_prefix, then the main domain of the system
+     * settings), never from the current request, whose Host header is client-controlled.
+     * Returns an empty string when neither is configured.
+     *
+     * @internal
+     */
+    public static function getPagePreviewHostUrl(): string
+    {
+        $previewUrlPrefix = Config::getSystemConfiguration('documents')['preview_url_prefix'] ?? '';
+        if (is_string($previewUrlPrefix) && $previewUrlPrefix !== '') {
+            return $previewUrlPrefix;
+        }
+
+        $domain = SystemSettingsConfig::get()['general']['domain'] ?? '';
+        if (is_string($domain) && $domain !== '') {
+            return 'https://' . $domain;
+        }
+
+        return '';
+    }
+
+    /**
      * @throws Exception
      *
      * @internal
@@ -581,10 +604,11 @@ class Service extends Model\Element\Service
             return false;
         }
         if (!$hostUrl) {
-            $hostUrl = Config::getSystemConfiguration('documents')['preview_url_prefix'];
-            if (empty($hostUrl)) {
-                $hostUrl = Tool::getHostUrl(null, $request);
-            }
+            // resolved from the configuration only, never from the host of the current request
+            $hostUrl = self::getPagePreviewHostUrl();
+        }
+        if ($hostUrl === '') {
+            return false;
         }
 
         $url = $hostUrl . $doc->getRealFullPath();

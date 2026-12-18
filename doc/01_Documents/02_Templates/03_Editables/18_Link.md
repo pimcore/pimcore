@@ -131,9 +131,9 @@ Let's see how to make a list of links with [Block](./06_Block.md).
 ```twig
 <h3>{{ "Useful links" | trans }}</h3>
 <ul>
-    {% for i in pimcore_block("linkblock").iterator %}
+    {% pimcoreblock "linkblock" %}
         <li>{{ pimcore_link("myLink", {"class": "special-link-class"}) }}</li>
-    {% endfor %}
+    {% endpimcoreblock %}
 </ul>
 ```
 

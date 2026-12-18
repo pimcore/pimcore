@@ -15,6 +15,7 @@ namespace Pimcore\Twig\Extension;
 
 use Exception;
 use Generator;
+use LogicException;
 use Pimcore\Model\Document\Editable\BlockInterface;
 use Pimcore\Model\Document\Editable\EditableInterface;
 use Pimcore\Model\Document\PageSnippet;
@@ -39,7 +40,7 @@ class DocumentEditableExtension extends AbstractExtension
     public function getFunctions(): array
     {
         return [
-            new TwigFunction('pimcore_*', [$this, 'renderEditable'], [
+            new TwigFunction('pimcore_*', [$this, 'renderEditableFunction'], [
                 'needs_context' => true,
                 'is_safe' => ['html'],
             ]),
@@ -54,7 +55,6 @@ class DocumentEditableExtension extends AbstractExtension
         // @phpstan-ignore-next-line those are just for auto-complete, not nice, but works ;-)
         new TwigFunction('pimcore_area');
         new TwigFunction('pimcore_areablock');
-        new TwigFunction('pimcore_block');
         new TwigFunction('pimcore_checkbox');
         new TwigFunction('pimcore_date');
         new TwigFunction('pimcore_embed');
@@ -74,6 +74,33 @@ class DocumentEditableExtension extends AbstractExtension
         new TwigFunction('pimcore_textarea');
         new TwigFunction('pimcore_video');
         new TwigFunction('pimcore_wysiwyg');
+    }
+
+    /**
+     * Entry point of the wildcard Twig function `pimcore_*`.
+     *
+     * The `pimcore_block()` function was removed, blocks are rendered by the `pimcoreblock` and
+     * `pimcoremanualblock` tags. Those and `pimcore_count_block()` call renderEditable() directly,
+     * so the block editable has to be rejected on this function path only.
+     *
+     * @internal
+     *
+     * @throws Exception
+     */
+    public function renderEditableFunction(
+        array $context,
+        string $type,
+        string $name,
+        array $options = []
+    ): string|EditableInterface {
+        if (strtolower($type) === 'block') {
+            throw new LogicException(
+                'The Twig function "pimcore_block" was removed in Pimcore 2027.1. '
+                . 'Use the "pimcoreblock" tag, or the "pimcoremanualblock" tag for manual mode, instead.'
+            );
+        }
+
+        return $this->renderEditable($context, $type, $name, $options);
     }
 
     /**
