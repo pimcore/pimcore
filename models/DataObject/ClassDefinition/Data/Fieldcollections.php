@@ -402,37 +402,35 @@ class Fieldcollections extends Data implements CustomResourcePersistingInterface
                     ))->setTranslation(ValidationMessageKey::MAX_ITEMS, ['max' => $this->maxItems]);
                 }
 
-                if (!$omitMandatoryCheck) {
-                    if ($collectionDef = DataObject\Fieldcollection\Definition::getByKey($item->getType())) {
-                        foreach ($collectionDef->getFieldDefinitions() as $fd) {
-                            if ($keepsStoredRelations
-                                && $fd instanceof AbstractRelations
-                                && $this->isUnloadedRelation($item, $fd)
-                                && UnloadedRelation::isValid($fd, $item, [], $fd->getMandatory(), false, false)) {
-                                // a lazy loaded relation that was not read in this request cannot have been changed
-                                // by it (a setter marks it as loaded) and is not written either, see
-                                // Concrete::updateObject()
-                                continue;
-                            }
+                if ($collectionDef = DataObject\Fieldcollection\Definition::getByKey($item->getType())) {
+                    foreach ($collectionDef->getFieldDefinitions() as $fd) {
+                        if ($keepsStoredRelations
+                            && $fd instanceof AbstractRelations
+                            && $this->isUnloadedRelation($item, $fd)
+                            && UnloadedRelation::isValid($fd, $item, [], $fd->getMandatory() && !$omitMandatoryCheck, false, false)) {
+                            // a lazy loaded relation that was not read in this request cannot have been changed
+                            // by it (a setter marks it as loaded) and is not written either, see
+                            // Concrete::updateObject()
+                            continue;
+                        }
 
-                            try {
-                                $getter = 'get' . ucfirst($fd->getName());
-                                if (!$fd instanceof CalculatedValue) {
-                                    $fd->checkValidity($item->$getter(), false, $params);
-                                }
-                            } catch (Model\Element\ValidationException $ve) {
-                                $ve->addContext($this->getName() . '-' . $idx);
-                                $validationExceptions[] = $ve;
-                                $violations[] = StructuredValidationException::from($ve)
-                                    ->setField($fd->getName(), $fd->getTitle())
-                                    ->addPathSegment(new ValidationPathSegment(
-                                        field: $this->getName(),
-                                        title: $this->getTitle() !== '' ? $this->getTitle() : null,
-                                        index: $idx,
-                                        type: $item->getType(),
-                                        typeTitle: $collectionDef->getTitle() !== '' ? $collectionDef->getTitle() : null
-                                    ));
+                        try {
+                            $getter = 'get' . ucfirst($fd->getName());
+                            if (!$fd instanceof CalculatedValue) {
+                                $fd->checkValidity($item->$getter(), $omitMandatoryCheck, $params);
                             }
+                        } catch (Model\Element\ValidationException $ve) {
+                            $ve->addContext($this->getName() . '-' . $idx);
+                            $validationExceptions[] = $ve;
+                            $violations[] = StructuredValidationException::from($ve)
+                                ->setField($fd->getName(), $fd->getTitle())
+                                ->addPathSegment(new ValidationPathSegment(
+                                    field: $this->getName(),
+                                    title: $this->getTitle() !== '' ? $this->getTitle() : null,
+                                    index: $idx,
+                                    type: $item->getType(),
+                                    typeTitle: $collectionDef->getTitle() !== '' ? $collectionDef->getTitle() : null
+                                ));
                         }
                     }
                 }
