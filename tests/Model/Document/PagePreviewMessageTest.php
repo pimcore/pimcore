@@ -16,7 +16,9 @@ namespace Pimcore\Tests\Model\Document;
 use Closure;
 use Pimcore;
 use Pimcore\Config;
+use Pimcore\Localization\LocaleServiceInterface;
 use Pimcore\Messenger\GeneratePagePreviewMessage;
+use Pimcore\SystemSettingsConfig;
 use Pimcore\Tests\Support\Test\ModelTestCase;
 use Pimcore\Tests\Support\Util\TestHelper;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
@@ -38,6 +40,9 @@ class PagePreviewMessageTest extends ModelTestCase
 
     /** @var array<string, mixed>|null */
     private ?array $documentsConfig = null;
+
+    /** @var array<string, mixed>|null */
+    private ?array $originalSystemSettings = null;
 
     private RequestStack $requestStack;
 
@@ -74,6 +79,10 @@ class PagePreviewMessageTest extends ModelTestCase
     {
         $this->eventDispatcher->removeListener(SendMessageToTransportsEvent::class, $this->listener);
         $this->requestStack->pop();
+        if (null !== $this->originalSystemSettings) {
+            $this->systemSettingsConfig()->testSave($this->originalSystemSettings);
+            $this->originalSystemSettings = null;
+        }
         Config::setSystemConfiguration($this->documentsConfig, 'documents');
 
         parent::tearDown();
@@ -90,14 +99,27 @@ class PagePreviewMessageTest extends ModelTestCase
         $this->assertSame(self::PREVIEW_URL_PREFIX, $this->dispatched[0]->getHostUrl());
     }
 
-    public function testRequestHostIsUsedWithoutAPreviewUrlPrefix(): void
+    public function testMainDomainIsUsedWithoutAPreviewUrlPrefix(): void
     {
+        $this->configureMainDomain('main.example.test');
         $this->configurePreviews(true, '');
 
         TestHelper::createEmptyDocumentPage();
 
         $this->assertCount(1, $this->dispatched);
-        $this->assertSame(self::REQUEST_HOST_URL, $this->dispatched[0]->getHostUrl());
+        $hostUrl = $this->dispatched[0]->getHostUrl();
+        $this->assertStringContainsString('main.example.test', $hostUrl);
+        $this->assertStringNotContainsString('admin.example.test', $hostUrl);
+    }
+
+    public function testNothingIsQueuedWithoutPrefixAndMainDomain(): void
+    {
+        $this->configureMainDomain('');
+        $this->configurePreviews(true, '');
+
+        TestHelper::createEmptyDocumentPage();
+
+        $this->assertSame([], $this->dispatched);
     }
 
     public function testNothingIsQueuedWhilePreviewsAreDisabled(): void
@@ -107,6 +129,24 @@ class PagePreviewMessageTest extends ModelTestCase
         TestHelper::createEmptyDocumentPage();
 
         $this->assertSame([], $this->dispatched);
+    }
+
+    private function configureMainDomain(string $domain): void
+    {
+        $settings = SystemSettingsConfig::get();
+        unset($settings['writeable']);
+        $this->originalSystemSettings ??= $settings;
+
+        $settings['general']['domain'] = $domain;
+        $this->systemSettingsConfig()->testSave($settings);
+    }
+
+    private function systemSettingsConfig(): SystemSettingsConfig
+    {
+        return new SystemSettingsConfig(
+            Pimcore::getContainer()->get('event_dispatcher'),
+            Pimcore::getContainer()->get(LocaleServiceInterface::class)
+        );
     }
 
     private function configurePreviews(bool $generatePreview, string $previewUrlPrefix): void

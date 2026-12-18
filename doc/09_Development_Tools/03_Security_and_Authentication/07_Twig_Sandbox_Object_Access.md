@@ -110,6 +110,11 @@ delete, rename or overwrite elements it was handed (or looked up via `pimcore_ob
   adapter, which is not a model and so is not covered by the rules above, and
   `Pimcore\Model\DataObject\Data\UrlSlug::getAction()` deletes the slug
   when its field definition no longer exists.
+- Navigation containers and pages (`Pimcore\Navigation\Container` and its subclasses, as returned by
+  `pimcore_build_nav()`) are read-only: every method starting with `add`, `set`, `remove`, `clear`,
+  `notify` or `factory`, and the magic `__construct`, `__set` and `__unset`, is blocked. Reading and
+  rendering a navigation (`getPages()`, `count()`, iteration, `getLabel()`, `pimcore_render_nav()`) still works.
+  To change a navigation, use the `rootCallback` / `pageCallback` options in a non-sandboxed template or in PHP.
 
 Models additionally cannot be used to reach their DAO: `AbstractModel::__call()` forwards every
 method a model does not declare to its DAO, so a template call such as `asset.beginTransaction()`,
@@ -328,6 +333,8 @@ pimcore:
                     Pimcore\Model\DataObject\Data\UrlSlug:
                         - '/^(set|save|delete|create|handle)/i'
                         - '/^getAction$/iD'
+                    Pimcore\Navigation\Container:
+                        - '/^(add|set|remove|clear|notify|factory|__(construct|set|unset))/i'
 ```
 
 ### Example: allowlist mode
