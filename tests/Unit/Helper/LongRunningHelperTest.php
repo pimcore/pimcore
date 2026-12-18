@@ -15,10 +15,16 @@ declare(strict_types=1);
 namespace Pimcore\Tests\Unit\Helper;
 
 use Doctrine\Persistence\ConnectionRegistry;
+use LogicException;
+use Pimcore;
 use Pimcore\Cache\RuntimeCache;
 use Pimcore\Helper\LongRunningHelper;
 use Pimcore\Tests\Support\Test\TestCase;
 use Psr\Log\NullLogger;
+use ReflectionProperty;
+use stdClass;
+use Symfony\Component\HttpKernel\KernelInterface;
+use WeakReference;
 
 class LongRunningHelperTest extends TestCase
 {
@@ -81,6 +87,79 @@ class LongRunningHelperTest extends TestCase
         $this->helper->cleanUp();
 
         $this->assertTrue(RuntimeCache::isRegistered(self::KEY_KEEP));
+    }
+
+    public function testCleanUpWorksWhileTheGlobalKernelIsShutDown(): void
+    {
+        $this->helper->addPimcoreRuntimeCacheProtectedItems([self::KEY_KEEP]);
+        RuntimeCache::set(self::KEY_KEEP, 'before shutdown');
+        RuntimeCache::set(self::KEY_REMOVE, 'remove');
+
+        $this->cleanUpWhileTheGlobalKernelIsShutDown();
+
+        $this->assertFalse(RuntimeCache::isRegistered(self::KEY_REMOVE));
+        $this->assertSame('before shutdown', RuntimeCache::get(self::KEY_KEEP));
+
+        // once the kernel is back, the next clean-up keeps a value written meanwhile...
+        RuntimeCache::set(self::KEY_KEEP, 'after shutdown');
+        $this->helper->cleanUp();
+
+        $this->assertSame('after shutdown', RuntimeCache::get(self::KEY_KEEP));
+
+        // ...and does not restore a value removed meanwhile
+        $this->cleanUpWhileTheGlobalKernelIsShutDown();
+        RuntimeCache::getInstance()->offsetUnset(self::KEY_KEEP);
+        $this->helper->cleanUp();
+
+        $this->assertFalse(RuntimeCache::isRegistered(self::KEY_KEEP));
+    }
+
+    public function testCleanUpWithoutContainerReleasesTheCacheFilledBeforeTheContainer(): void
+    {
+        $instance = new ReflectionProperty(RuntimeCache::class, 'instance');
+        $tempInstance = new ReflectionProperty(RuntimeCache::class, 'tempInstance');
+        $previousInstance = $instance->getValue();
+
+        try {
+            $reference = $this->withShutDownGlobalKernel(function () use ($instance, $tempInstance): WeakReference {
+                $instance->setValue(null, null);
+                $tempInstance->setValue(null, null);
+
+                $object = new stdClass();
+                RuntimeCache::set(self::KEY_REMOVE, $object);
+
+                $this->helper->cleanUp();
+
+                return WeakReference::create($object);
+            });
+            gc_collect_cycles();
+
+            $this->assertNull($reference->get());
+        } finally {
+            $instance->setValue(null, $previousInstance);
+        }
+    }
+
+    private function cleanUpWhileTheGlobalKernelIsShutDown(): void
+    {
+        $this->withShutDownGlobalKernel(fn () => $this->helper->cleanUp());
+    }
+
+    private function withShutDownGlobalKernel(callable $callback): mixed
+    {
+        $kernel = Pimcore::getKernel();
+        $this->assertNotNull($kernel);
+
+        $shutDownKernel = $this->createStub(KernelInterface::class);
+        $shutDownKernel->method('getContainer')
+            ->willThrowException(new LogicException('Cannot retrieve the container from a non-booted kernel.'));
+        Pimcore::setKernel($shutDownKernel);
+
+        try {
+            return $callback();
+        } finally {
+            Pimcore::setKernel($kernel);
+        }
     }
 
     public function testRemoveProtectedItemsIgnoresUnknownItems(): void
