@@ -22,6 +22,7 @@ use Pimcore\Model\DataObject\Data\EncryptedField;
 use Pimcore\Model\DataObject\Fieldcollection;
 use Pimcore\Model\DataObject\Fieldcollection\Data\AbstractData;
 use Pimcore\Model\DataObject\Localizedfield;
+use Pimcore\Model\Element\ValidationException;
 use Pimcore\Tests\Support\Test\TestCase;
 
 class PasswordEditmodeTest extends TestCase
@@ -409,6 +410,77 @@ class PasswordEditmodeTest extends TestCase
         $result = $block->getDataFromEditmode([['oIndex' => 0, 'data' => ['secret' => '******']]], $object, ['language' => 'de']);
 
         $this->assertSame(self::HASH_FOR_ITEM, $result[0]['secret']->getData());
+    }
+
+    private function buildObjectWithStoredSecret(?string $stored): Concrete
+    {
+        $object = new class extends Concrete {
+            private ?string $secret = null;
+
+            public function getSecret(): ?string
+            {
+                return $this->secret;
+            }
+
+            public function setSecret(?string $secret): void
+            {
+                $this->secret = $secret;
+            }
+        };
+        $object->setSecret($stored);
+
+        return $object;
+    }
+
+    public function testGetDiffDataForEditModeDoesNotExposeTheStoredHash(): void
+    {
+        $field = $this->buildField();
+
+        $result = $field->getDiffDataForEditMode(self::HASH, $this->buildObjectWithStoredSecret(self::HASH));
+
+        $this->assertStringNotContainsString(self::HASH, json_encode($result, JSON_THROW_ON_ERROR));
+        $this->assertSame('******', $result[0]['data']);
+        $this->assertTrue($result[0]['disabled']);
+        $this->assertFalse($field->isDiffChangeAllowed($this->buildObjectWithStoredSecret(self::HASH)));
+    }
+
+    public function testGetDiffDataForEditModeHasNoDataForEmptyValue(): void
+    {
+        $result = $this->buildField()->getDiffDataForEditMode(null, $this->buildObjectWithStoredSecret(null));
+
+        $this->assertNull($result[0]['data']);
+        $this->assertTrue($result[0]['disabled']);
+    }
+
+    public function testGetDiffDataFromEditmodeKeepsTargetHashForMaskedPayload(): void
+    {
+        $field = $this->buildField();
+        $target = $this->buildObjectWithStoredSecret(self::HASH_FOR_ITEM);
+
+        $diff = $field->getDiffDataForEditMode(self::HASH, $target);
+        $result = $field->getDiffDataFromEditmode($diff, $target);
+
+        $this->assertSame(self::HASH_FOR_ITEM, $result);
+    }
+
+    public function testGetDiffDataFromEditmodeKeepsTargetHashForEmptyPayload(): void
+    {
+        $field = $this->buildField();
+        $target = $this->buildObjectWithStoredSecret(self::HASH);
+
+        $this->assertSame(self::HASH, $field->getDiffDataFromEditmode([['data' => null]], $target));
+        $this->assertSame(self::HASH, $field->getDiffDataFromEditmode([['data' => '']], $target));
+        $this->assertSame(self::HASH, $field->getDiffDataFromEditmode([], $target));
+    }
+
+    public function testGetDiffDataFromEditmodeRejectsReadyMadeHash(): void
+    {
+        $this->expectException(ValidationException::class);
+
+        $this->buildField()->getDiffDataFromEditmode(
+            [['data' => self::HASH]],
+            $this->buildObjectWithStoredSecret(self::HASH_FOR_ITEM)
+        );
     }
 
     public function testGetDataFromEditmodeKeepsStoredHashOfEncryptedPassword(): void

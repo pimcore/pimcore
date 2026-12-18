@@ -126,7 +126,7 @@ class PagePreviewRendererTest extends ModelTestCase
 
         $this->handle($page->getId());
 
-        $this->assertRenderedUrls(['http://' . self::SYSTEM_DOMAIN . $page->getRealFullPath()]);
+        $this->assertRenderedUrls(['https://' . self::SYSTEM_DOMAIN . $page->getRealFullPath()]);
     }
 
     public function testHandlerRendersNothingWhenNoTrustedOriginIsConfigured(): void
@@ -148,7 +148,7 @@ class PagePreviewRendererTest extends ModelTestCase
         $tester->execute(['--parent' => '1']);
 
         $this->assertSame(0, $tester->getStatusCode());
-        $this->assertRenderedUrls(['http://' . self::SYSTEM_DOMAIN . '/', 'http://' . self::SYSTEM_DOMAIN . $page->getRealFullPath()]);
+        $this->assertRenderedUrls(['https://' . self::SYSTEM_DOMAIN . '/', 'https://' . self::SYSTEM_DOMAIN . $page->getRealFullPath()]);
     }
 
     public function testCommandFailsWhenNoTrustedOriginIsConfigured(): void

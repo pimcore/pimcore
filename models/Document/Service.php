@@ -569,8 +569,31 @@ class Service extends Model\Element\Service
     }
 
     /**
+     * Returns the base URL Gotenberg's Chromium loads page previews from. It is resolved from the
+     * operator configuration only (documents.preview_url_prefix, then the main domain of the system
+     * settings), never from the current request, whose Host header is client-controlled.
+     * Returns an empty string when neither is configured.
+     *
+     * @internal
+     */
+    public static function getPagePreviewHostUrl(): string
+    {
+        $previewUrlPrefix = Config::getSystemConfiguration('documents')['preview_url_prefix'] ?? '';
+        if (is_string($previewUrlPrefix) && $previewUrlPrefix !== '') {
+            return $previewUrlPrefix;
+        }
+
+        $domain = SystemSettingsConfig::get()['general']['domain'] ?? '';
+        if (is_string($domain) && $domain !== '') {
+            return 'https://' . $domain;
+        }
+
+        return '';
+    }
+
+    /**
      * The origin of the preview URL is never taken from a request: an explicit $hostUrl (CLI option) wins,
-     * otherwise it is resolved by resolveTrustedPreviewOrigin().
+     * otherwise it is resolved by getPagePreviewHostUrl().
      *
      * @param Request|null $request Unused. Kept only so that the positions of the other parameters do not
      *                              change for callers; the request host must never select the preview origin.
@@ -587,9 +610,10 @@ class Service extends Model\Element\Service
             return false;
         }
         if (!$hostUrl) {
-            $hostUrl = self::resolveTrustedPreviewOrigin();
+            // resolved from the configuration only, never from the host of the current request
+            $hostUrl = self::getPagePreviewHostUrl();
         }
-        if (!$hostUrl) {
+        if ($hostUrl === '') {
             return false;
         }
 
@@ -639,26 +663,5 @@ class Service extends Model\Element\Service
         }
 
         return false;
-    }
-
-    /**
-     * Resolves the trusted origin used to build the page-preview URL that is dispatched to the
-     * server-side renderer: the configured `documents.preview_url_prefix` takes precedence,
-     * otherwise the system's main domain setting is used. This intentionally never derives the
-     * origin from an inbound request, since an attacker-controlled Host header would otherwise
-     * select the network destination the renderer navigates to.
-     *
-     * @internal
-     */
-    public static function resolveTrustedPreviewOrigin(): ?string
-    {
-        $hostUrl = Config::getSystemConfiguration('documents')['preview_url_prefix'] ?? '';
-        if ($hostUrl !== '') {
-            return $hostUrl;
-        }
-
-        $domain = SystemSettingsConfig::get()['general']['domain'] ?? '';
-
-        return $domain !== '' ? 'http://' . $domain : null;
     }
 }

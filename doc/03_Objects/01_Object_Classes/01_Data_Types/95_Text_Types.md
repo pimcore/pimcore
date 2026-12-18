@@ -35,6 +35,12 @@ Use [password_get_info()](https://www.php.net/manual/en/function.password-get-in
 
 Pimcore uses the `password_hash` algorithm as the default hashing method. No other hashing algorithms are currently supported. 
 
+The stored hash never leaves the server through the editor: editmode and the version compare/diff view show a
+mask (`******`) instead. Submitting the mask keeps the stored password. Editmode only accepts a new plain-text
+password (which is hashed on save and checked against the configured minimum length) and rejects a value that is
+already a password hash. To store a ready-made hash, e.g. in an importer, use the setter of the field in PHP code.
+Passwords cannot be taken over from another version in the compare/merge view.
+
 ## Textarea
 
 ![Textarea Field](../../../img/classes-datatypes-text5.jpg)

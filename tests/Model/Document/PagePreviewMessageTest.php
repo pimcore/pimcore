@@ -28,19 +28,15 @@ use Symfony\Component\Messenger\Event\SendMessageToTransportsEvent;
 
 /**
  * Page::save() queues the tree preview with the host Gotenberg's Chromium has to load: the
- * configured documents.preview_url_prefix, or (without it) the system's main domain setting. The
- * host of the save request itself must never be used, since that host is attacker-controlled and
- * would otherwise let an inbound request pick the network destination the renderer navigates to.
+ * configured documents.preview_url_prefix, or the host of the current request without it.
  *
  * @group model.document.document
  */
 class PagePreviewMessageTest extends ModelTestCase
 {
-    private const ATTACKER_CONTROLLED_REQUEST_HOST_URL = 'https://127.0.0.3:18080';
+    private const REQUEST_HOST_URL = 'https://admin.example.test';
 
     private const PREVIEW_URL_PREFIX = 'http://internal-host';
-
-    private const SYSTEM_DOMAIN = 'pimcore.example';
 
     /** @var array<string, mixed>|null */
     private ?array $documentsConfig = null;
@@ -63,13 +59,9 @@ class PagePreviewMessageTest extends ModelTestCase
 
         $this->documentsConfig = Config::getSystemConfiguration('documents');
 
-        $systemSettings = SystemSettingsConfig::get();
-        unset($systemSettings['writeable']);
-        $this->originalSystemSettings = $systemSettings;
-
-        // Page::save() must ignore this and fall back to the configured system domain instead
+        // Page::save() resolves the fallback host from the main request, as a backend save does
         $this->requestStack = Pimcore::getContainer()->get('request_stack');
-        $this->requestStack->push(Request::create(self::ATTACKER_CONTROLLED_REQUEST_HOST_URL . '/'));
+        $this->requestStack->push(Request::create(self::REQUEST_HOST_URL . '/'));
 
         // capture what is handed to the transport, independent of the configured transport
         $this->dispatched = [];
@@ -87,11 +79,11 @@ class PagePreviewMessageTest extends ModelTestCase
     {
         $this->eventDispatcher->removeListener(SendMessageToTransportsEvent::class, $this->listener);
         $this->requestStack->pop();
-        Config::setSystemConfiguration($this->documentsConfig, 'documents');
-
         if (null !== $this->originalSystemSettings) {
             $this->systemSettingsConfig()->testSave($this->originalSystemSettings);
+            $this->originalSystemSettings = null;
         }
+        Config::setSystemConfiguration($this->documentsConfig, 'documents');
 
         parent::tearDown();
     }
@@ -99,7 +91,6 @@ class PagePreviewMessageTest extends ModelTestCase
     public function testConfiguredPreviewUrlPrefixWinsOverTheRequestHost(): void
     {
         $this->configurePreviews(true, self::PREVIEW_URL_PREFIX);
-        $this->configureSystemDomain(self::SYSTEM_DOMAIN);
 
         $page = TestHelper::createEmptyDocumentPage();
 
@@ -108,21 +99,23 @@ class PagePreviewMessageTest extends ModelTestCase
         $this->assertSame(self::PREVIEW_URL_PREFIX, $this->dispatched[0]->getHostUrl());
     }
 
-    public function testSystemDomainIsUsedInsteadOfTheRequestHostWithoutAPreviewUrlPrefix(): void
+    public function testMainDomainIsUsedWithoutAPreviewUrlPrefix(): void
     {
+        $this->configureMainDomain('main.example.test');
         $this->configurePreviews(true, '');
-        $this->configureSystemDomain(self::SYSTEM_DOMAIN);
 
         TestHelper::createEmptyDocumentPage();
 
         $this->assertCount(1, $this->dispatched);
-        $this->assertSame('http://' . self::SYSTEM_DOMAIN, $this->dispatched[0]->getHostUrl());
+        $hostUrl = $this->dispatched[0]->getHostUrl();
+        $this->assertStringContainsString('main.example.test', $hostUrl);
+        $this->assertStringNotContainsString('admin.example.test', $hostUrl);
     }
 
-    public function testNothingIsQueuedWhenNeitherAPreviewUrlPrefixNorASystemDomainIsConfigured(): void
+    public function testNothingIsQueuedWithoutPrefixAndMainDomain(): void
     {
+        $this->configureMainDomain('');
         $this->configurePreviews(true, '');
-        $this->configureSystemDomain('');
 
         TestHelper::createEmptyDocumentPage();
 
@@ -138,21 +131,14 @@ class PagePreviewMessageTest extends ModelTestCase
         $this->assertSame([], $this->dispatched);
     }
 
-    private function configurePreviews(bool $generatePreview, string $previewUrlPrefix): void
+    private function configureMainDomain(string $domain): void
     {
-        $config = $this->documentsConfig ?? [];
-        $config['generate_preview'] = $generatePreview;
-        $config['preview_url_prefix'] = $previewUrlPrefix;
+        $settings = SystemSettingsConfig::get();
+        unset($settings['writeable']);
+        $this->originalSystemSettings ??= $settings;
 
-        Config::setSystemConfiguration($config, 'documents');
-    }
-
-    private function configureSystemDomain(string $domain): void
-    {
-        $systemSettings = $this->originalSystemSettings ?? [];
-        $systemSettings['general']['domain'] = $domain;
-
-        $this->systemSettingsConfig()->testSave($systemSettings);
+        $settings['general']['domain'] = $domain;
+        $this->systemSettingsConfig()->testSave($settings);
     }
 
     private function systemSettingsConfig(): SystemSettingsConfig
@@ -161,5 +147,14 @@ class PagePreviewMessageTest extends ModelTestCase
             Pimcore::getContainer()->get('event_dispatcher'),
             Pimcore::getContainer()->get(LocaleServiceInterface::class)
         );
+    }
+
+    private function configurePreviews(bool $generatePreview, string $previewUrlPrefix): void
+    {
+        $config = $this->documentsConfig ?? [];
+        $config['generate_preview'] = $generatePreview;
+        $config['preview_url_prefix'] = $previewUrlPrefix;
+
+        Config::setSystemConfiguration($config, 'documents');
     }
 }

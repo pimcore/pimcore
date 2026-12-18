@@ -95,8 +95,7 @@ class GeneratePagePreviews extends AbstractCommand
     {
         $hostUrl = $input->getOption('urlPrefix');
         if (!$hostUrl) {
-            // never falls back to the host of a current request
-            $hostUrl = Document\Service::resolveTrustedPreviewOrigin();
+            $hostUrl = Document\Service::getPagePreviewHostUrl();
         }
 
         if (!$hostUrl) {
