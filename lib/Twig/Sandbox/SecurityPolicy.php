@@ -43,6 +43,9 @@ final class SecurityPolicy implements SecurityPolicyInterface
         'Pimcore\\Model\\AbstractModel' => ['/^(set|save|delete|dump|update|create|unlock|add|remove|clear|clean|correct|trigger|rename|generate|rewrite|enable|disable|batch|import|lock|restore|flush)/i'],
         'Pimcore\\Model\\DataObject\\ClassDefinition\\Data' => ['/^(set|save|delete|dump|update|create|unlock|add|remove|clear|clean|correct|trigger|rename|generate|rewrite|enable|disable|class(saved|deleted)|verify|calculate)/i', '/editmode/i'],
         'Pimcore\\Model\\DataObject\\ClassDefinition\\Layout' => ['/^(set|enrich|render|add|remove|clear|delete|save|dump|update|create|trigger|rename|generate|rewrite|enable|disable|batch|import|lock|restore|flush)/i'],
+        'Pimcore\\Model\\Document\\Editable' => [
+            '/^(frontend|admin|render|renderIndex|content|start|end|loop|block(Start|End|Controls|Construct|Destruct))$/iD',
+        ],
         'Pimcore\\Model\\Asset\\Image' => ['/^(getDimensions|getImageTransformInstance)$/iD'],
         'Pimcore\\Model\\DataObject\\Data\\UrlSlug' => ['/^(set|save|delete|create|handle)/i', '/^getAction$/iD'],
         'ArrayObject' => ['/^(uasort|uksort|setIteratorClass|exchangeArray)$/iD'],

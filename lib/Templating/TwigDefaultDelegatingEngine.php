@@ -103,6 +103,14 @@ class TwigDefaultDelegatingEngine extends BaseDelegatingEngine
     }
 
     /**
+     * Whether a sandboxed render started with getTwigEnvironment(true) is still in progress.
+     */
+    public function isSandboxed(): bool
+    {
+        return $this->sandboxDepth > 0;
+    }
+
+    /**
      * Ends one sandboxed render started with getTwigEnvironment(true). The sandbox stays enabled while an
      * outer sandboxed render is still in progress.
      */

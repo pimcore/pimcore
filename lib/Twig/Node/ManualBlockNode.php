@@ -77,6 +77,15 @@ final class ManualBlockNode extends Node
         \${$hadPrevBlockVar} = array_key_exists('_block', \$context);
         \${$prevBlockVar} = \$context['_block'] ?? null;
         \$context['_block'] = \${$blockVar};
+        if (\$this->env->hasExtension('Twig\Extension\SandboxExtension')
+            && \$this->env->getExtension('Twig\Extension\SandboxExtension')->isSandboxed(\$this->getSourceContext())
+        ) {
+            throw new \Twig\Sandbox\SecurityNotAllowedMethodError(
+                sprintf('Calling method "start" on "%s" is not allowed in templates.', get_class(\${$blockVar})),
+                get_class(\${$blockVar}),
+                'start'
+            );
+        }
 \${$blockVar}->start();
 {$splitChars}
         foreach(\${$blockVar}->getIterator() as \$index) {

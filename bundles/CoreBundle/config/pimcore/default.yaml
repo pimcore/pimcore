@@ -465,6 +465,11 @@ pimcore:
                     # renderLayoutText() start a nested render
                     Pimcore\Model\DataObject\ClassDefinition\Layout:
                         - '/^(set|enrich|render|add|remove|clear|delete|save|dump|update|create|trigger|rename|generate|rewrite|enable|disable|batch|import|lock|restore|flush)/i'
+                    # document editables: their rendering entry points start controller sub-requests
+                    # (renderlets, snippets) and nested renders (areas, blocks); sandboxed templates
+                    # only read an editable's data
+                    Pimcore\Model\Document\Editable:
+                        - '/^(frontend|admin|render|renderIndex|content|start|end|loop|block(Start|End|Controls|Construct|Destruct))$/iD'
                     # getDimensions($path, true) persists dimensions read from a caller-chosen path;
                     # getImageTransformInstance() hands back the global image adapter, which is not
                     # itself a model and so is not covered by the other denylists once returned
