@@ -87,8 +87,6 @@ class ExternalImage extends Data implements ResourcePersistenceAwareInterface, Q
 
     /**
      *
-     * @return Model\DataObject\Data\ExternalImage
-     *
      * @see ResourcePersistenceAwareInterface::getDataFromResource
      *
      */
@@ -137,8 +135,6 @@ class ExternalImage extends Data implements ResourcePersistenceAwareInterface, Q
 
     /**
      *
-     * @return Model\DataObject\Data\ExternalImage
-     *
      * @see Data::getDataFromEditmode
      */
     public function getDataFromEditmode(mixed $data, ?DataObject\Concrete $object = null, array $params = []): DataObject\Data\ExternalImage
@@ -146,9 +142,6 @@ class ExternalImage extends Data implements ResourcePersistenceAwareInterface, Q
         return new Model\DataObject\Data\ExternalImage($data);
     }
 
-    /**
-     * @return Model\DataObject\Data\ExternalImage
-     */
     public function getDataFromGridEditor(?string $data, ?Concrete $object = null, array $params = []): DataObject\Data\ExternalImage
     {
         return $this->getDataFromEditmode($data, $object, $params);

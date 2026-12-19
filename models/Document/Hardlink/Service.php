@@ -50,8 +50,6 @@ class Service
 
     /**
      * @internal
-     *
-     * @return Document\Hardlink\Wrapper\WrapperInterface
      */
     public static function upperCastDocument(Document $doc): Wrapper\WrapperInterface
     {

@@ -149,9 +149,6 @@ final class StoreConfig extends Model\AbstractModel
 
     /**
      * Sets the description.
-     *
-     *
-     * @return Model\DataObject\Classificationstore\StoreConfig
      */
     public function setDescription(string $description): static
     {

@@ -168,9 +168,6 @@ final class CollectionConfig extends Model\AbstractModel
 
     /**
      * Sets the description.
-     *
-     *
-     * @return Model\DataObject\Classificationstore\CollectionConfig
      */
     public function setDescription(string $description): static
     {
