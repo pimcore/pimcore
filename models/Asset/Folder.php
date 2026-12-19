@@ -31,8 +31,6 @@ class Folder extends Model\Asset
 
     /**
      * @internal
-     *
-     * @var Asset\Listing|null
      */
     protected ?Listing $children = null;
 
