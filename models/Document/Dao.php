@@ -386,8 +386,6 @@ class Dao extends Model\Element\Dao
 
     /**
      * Returns the amount of children (not recursively),
-     *
-     * @param Model\User|null $user
      */
     public function getChildAmount(?User $user = null): int
     {

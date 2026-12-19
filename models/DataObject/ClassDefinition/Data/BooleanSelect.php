@@ -293,10 +293,6 @@ class BooleanSelect extends Data implements
         return $this;
     }
 
-    /**
-     * @param null|Model\DataObject\Concrete $object
-     *
-     */
     public function getDataForGrid(?bool $data, ?Concrete $object = null, array $params = []): int
     {
         return $this->getDataForEditmode($data, $object, $params);
@@ -320,10 +316,6 @@ class BooleanSelect extends Data implements
         return self::EMPTY_VALUE_EDITMODE;
     }
 
-    /**
-     * @param DataObject\Concrete|null $object
-     *
-     */
     public function getDataFromGridEditor(mixed $data, ?Concrete $object = null, array $params = []): ?bool
     {
         return $this->getDataFromEditmode($data, $object, $params);

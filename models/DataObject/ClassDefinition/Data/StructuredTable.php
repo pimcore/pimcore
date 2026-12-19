@@ -177,8 +177,6 @@ class StructuredTable extends Data implements ResourcePersistenceAwareInterface,
     }
 
     /**
-     * @param null|DataObject\Concrete $object
-     *
      * @see ResourcePersistenceAwareInterface::getDataFromResource
      *
      */
@@ -261,10 +259,6 @@ class StructuredTable extends Data implements ResourcePersistenceAwareInterface,
         return $table;
     }
 
-    /**
-     * @param DataObject\Concrete|null $object
-     *
-     */
     public function getDataForGrid(?DataObject\Data\StructuredTable $data, ?Concrete $object = null, array $params = []): ?array
     {
         if ($data instanceof DataObject\Data\StructuredTable) {

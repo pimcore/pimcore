@@ -55,8 +55,6 @@ class UrlSlug extends Data implements CustomResourcePersistingInterface, LazyLoa
 
     /**
      * @see Data::getDataForEditmode
-     *
-     * @param null|Model\DataObject\Concrete $object
      */
     public function getDataForEditmode(mixed $data, ?DataObject\Concrete $object = null, array $params = []): array
     {
@@ -110,8 +108,6 @@ class UrlSlug extends Data implements CustomResourcePersistingInterface, LazyLoa
     }
 
     /**
-     * @param Model\DataObject\Concrete|null $object
-     *
      * @return Model\DataObject\Data\UrlSlug[]
      */
     public function getDataFromGridEditor(float $data, ?Concrete $object = null, array $params = []): array
@@ -249,9 +245,6 @@ class UrlSlug extends Data implements CustomResourcePersistingInterface, LazyLoa
         $this->dispatchEvent($event, UrlSlugEvents::POST_SAVE);
     }
 
-    /**
-     * @param Model\DataObject\Concrete|Model\DataObject\Fieldcollection\Data\AbstractData|Model\DataObject\Objectbrick\Data\AbstractData|Model\DataObject\Localizedfield|null $object
-     */
     public function prepareDataForPersistence(mixed $data, Localizedfield|AbstractData|Model\DataObject\Objectbrick\Data\AbstractData|Concrete|null $object = null, array $params = []): ?array
     {
         $return = [];

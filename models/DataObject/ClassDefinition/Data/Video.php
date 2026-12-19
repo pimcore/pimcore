@@ -127,8 +127,6 @@ class Video extends Data implements
     }
 
     /**
-     * @param null|DataObject\Concrete $object
-     *
      * @see ResourcePersistenceAwareInterface::getDataFromResource
      *
      */
@@ -239,19 +237,11 @@ class Video extends Data implements
         return $video;
     }
 
-    /**
-     * @param null|DataObject\Concrete $object
-     *
-     */
     public function getDataFromGridEditor(?array $data, ?Concrete $object = null, array $params = []): ?DataObject\Data\Video
     {
         return $this->getDataFromEditmode($data, $object, $params);
     }
 
-    /**
-     * @param DataObject\Concrete|null $object
-     *
-     */
     public function getDataForGrid(?DataObject\Data\Video $data, ?Concrete $object = null, array $params = []): array
     {
         $id = null;
@@ -367,9 +357,6 @@ class Video extends Data implements
 
     /** Generates a pretty version preview (similar to getVersionPreview) can be either html or
      * a image URL. See the https://github.com/pimcore/object-merger bundle documentation for details
-     *
-     * @param DataObject\Concrete|null $object
-     *
      */
     public function getDiffVersionPreview(?DataObject\Data\Video $data, ?Concrete $object = null, array $params = []): array|string
     {

@@ -36,9 +36,6 @@ class ObjectMetadata extends Model\AbstractModel implements DataObject\OwnerAwar
 
     protected array $data = [];
 
-    /**
-     * @param Concrete|null $object
-     */
     public function __construct(?string $fieldname, array $columns = [], ?DataObject\Concrete $object = null)
     {
         $this->fieldname = $fieldname;

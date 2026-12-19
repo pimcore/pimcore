@@ -152,8 +152,6 @@ class Classificationstore extends Data implements CustomResourcePersistingInterf
     public array $permissionEdit;
 
     /**
-     * @param Concrete|null $object
-     *
      * @throws Exception
      *
      * @see Data::getDataForEditmode
@@ -510,10 +508,6 @@ class Classificationstore extends Data implements CustomResourcePersistingInterf
         return $classificationStore;
     }
 
-    /**
-     * @param DataObject\Concrete|null $object
-     *
-     */
     public function getDataForGrid(mixed $data, ?Concrete $object = null, array $params = []): string
     {
         return 'not supported';
@@ -1379,8 +1373,6 @@ class Classificationstore extends Data implements CustomResourcePersistingInterf
     }
 
     /**
-     * @param DataObject\Concrete|null $object
-     *
      * @internal
      */
     public function recursiveGetActiveGroupsIds(?Concrete $object, array $activeGroups = []): ?array

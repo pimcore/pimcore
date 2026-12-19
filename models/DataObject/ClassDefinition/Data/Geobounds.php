@@ -29,8 +29,6 @@ class Geobounds extends AbstractGeo implements
     NormalizerInterface
 {
     /**
-     * @param null|DataObject\Concrete $object
-     *
      * @see ResourcePersistenceAwareInterface::getDataForResource
      *
      */
@@ -133,10 +131,6 @@ class Geobounds extends AbstractGeo implements
         return null;
     }
 
-    /**
-     * @param DataObject\Concrete|null $object
-     *
-     */
     public function getDataForGrid(?DataObject\Data\Geobounds $data, ?Concrete $object = null, array $params = []): ?array
     {
         return $this->getDataForEditmode($data, $object, $params);

@@ -174,9 +174,6 @@ class Geopolygon extends AbstractGeo implements ResourcePersistenceAwareInterfac
 
     /** Generates a pretty version preview (similar to getVersionPreview) can be either html or
      * a image URL. See the https://github.com/pimcore/object-merger bundle documentation for details
-     *
-     * @param DataObject\Concrete|null $object
-     *
      */
     public function getDiffVersionPreview(?array $data, ?Concrete $object = null, array $params = []): string
     {

@@ -206,8 +206,6 @@ class Areablock extends Model\Document\Editable implements BlockInterface
     }
 
     /**
-     * @param null|Document\Editable\Area\Info $info
-     *
      * @return string|void
      */
     public function content(?Area\Info $info = null, array $templateParams = [], bool $return = false)

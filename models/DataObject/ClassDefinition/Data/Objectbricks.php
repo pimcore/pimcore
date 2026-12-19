@@ -647,10 +647,6 @@ class Objectbricks extends Data implements CustomResourcePersistingInterface, Ty
             ));
     }
 
-    /**
-     * @param DataObject\Concrete|null $object
-     *
-     */
     public function getDataForGrid(?Objectbrick $data, ?Concrete $object = null, array $params = []): string
     {
         return 'NOT SUPPORTED';

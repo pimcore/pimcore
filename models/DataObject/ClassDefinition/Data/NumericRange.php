@@ -271,8 +271,6 @@ class NumericRange extends Data implements
     }
 
     /**
-     * @param null|DataObject\Concrete $object
-     *
      * @see QueryResourcePersistenceAwareInterface::getDataForQueryResource
      */
     public function getDataForQueryResource(mixed $data, ?Concrete $object = null, array $params = []): array

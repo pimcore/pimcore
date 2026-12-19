@@ -130,11 +130,6 @@ class ExternalImage extends Data implements ResourcePersistenceAwareInterface, Q
         return null;
     }
 
-    /**
-     * @param Model\DataObject\Data\ExternalImage|null $data
-     * @param null|DataObject\Concrete $object
-     *
-     */
     public function getDataForGrid(?DataObject\Data\ExternalImage $data, ?Concrete $object = null, array $params = []): ?string
     {
         return $this->getDataForEditmode($data, $object, $params);
@@ -152,8 +147,6 @@ class ExternalImage extends Data implements ResourcePersistenceAwareInterface, Q
     }
 
     /**
-     * @param null|DataObject\Concrete $object
-     *
      * @return Model\DataObject\Data\ExternalImage
      */
     public function getDataFromGridEditor(?string $data, ?Concrete $object = null, array $params = []): DataObject\Data\ExternalImage
@@ -193,9 +186,6 @@ class ExternalImage extends Data implements ResourcePersistenceAwareInterface, Q
 
     /** Generates a pretty version preview (similar to getVersionPreview) can be either html or
      * a image URL. See the https://github.com/pimcore/object-merger bundle documentation for details
-     *
-     * @param DataObject\Concrete|null $object
-     *
      */
     public function getDiffVersionPreview(string $data, ?Concrete $object = null, array $params = []): string
     {

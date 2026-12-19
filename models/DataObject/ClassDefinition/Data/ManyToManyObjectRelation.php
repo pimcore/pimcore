@@ -209,8 +209,6 @@ class ManyToManyObjectRelation extends AbstractRelations implements QueryResourc
     }
 
     /**
-     * @param null|DataObject\Concrete $object
-     *
      * @see Data::getDataFromEditmode
      *
      */
@@ -398,8 +396,6 @@ class ManyToManyObjectRelation extends AbstractRelations implements QueryResourc
      * a image URL. See the https://github.com/pimcore/object-merger bundle documentation for details
      *
      * @param Element\ElementInterface[]|null $data
-     * @param DataObject\Concrete|null $object
-     *
      */
     public function getDiffVersionPreview(?array $data, ?Concrete $object = null, array $params = []): array
     {

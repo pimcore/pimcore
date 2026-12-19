@@ -48,8 +48,6 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
     /**
      * @see ResourcePersistenceAwareInterface::getDataFromResource
      *
-     * @param null|Model\DataObject\Concrete $object
-     *
      */
     public function getDataFromResource(mixed $data, ?Concrete $object = null, array $params = []): ?string
     {
@@ -66,8 +64,6 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
 
     /**
      * @see ResourcePersistenceAwareInterface::getDataForResource
-     *
-     * @param Model\DataObject\Concrete|null $object
      *
      */
     public function getDataForResource(mixed $data, ?DataObject\Concrete $object = null, array $params = []): ?string

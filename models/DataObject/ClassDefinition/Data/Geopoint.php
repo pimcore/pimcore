@@ -50,8 +50,6 @@ class Geopoint extends AbstractGeo implements
     }
 
     /**
-     * @param null|DataObject\Concrete $object
-     *
      * @see ResourcePersistenceAwareInterface::getDataFromResource
      *
      */
@@ -116,10 +114,6 @@ class Geopoint extends AbstractGeo implements
         return null;
     }
 
-    /**
-     * @param null|DataObject\Concrete $object
-     *
-     */
     public function getDataFromGridEditor(?array $data, ?Concrete $object = null, array $params = []): ?DataObject\Data\GeoCoordinates
     {
         return $this->getDataFromEditmode($data, $object, $params);
@@ -187,10 +181,6 @@ class Geopoint extends AbstractGeo implements
         return null;
     }
 
-    /**
-     * @param DataObject\Concrete|null $object
-     *
-     */
     public function getDataForGrid(?DataObject\Data\GeoCoordinates $data, ?Concrete $object = null, array $params = []): ?array
     {
         return $this->getDataForEditmode($data, $object, $params);

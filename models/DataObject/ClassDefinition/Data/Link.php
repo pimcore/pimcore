@@ -148,10 +148,6 @@ class Link extends Data implements ResourcePersistenceAwareInterface, QueryResou
         return $dataArray;
     }
 
-    /**
-     * @param null|DataObject\Concrete $object
-     *
-     */
     public function getDataForGrid(?DataObject\Data\Link $data, ?Concrete $object = null, array $params = []): ?array
     {
         return $this->getDataForEditmode($data, $object, $params);
@@ -178,10 +174,6 @@ class Link extends Data implements ResourcePersistenceAwareInterface, QueryResou
         return $link;
     }
 
-    /**
-     * @param null|DataObject\Concrete $object
-     *
-     */
     public function getDataFromGridEditor(array $data, ?Concrete $object = null, array $params = []): ?DataObject\Data\Link
     {
         return $this->getDataFromEditmode($data, $object, $params);
@@ -315,9 +307,6 @@ class Link extends Data implements ResourcePersistenceAwareInterface, QueryResou
 
     /** Generates a pretty version preview (similar to getVersionPreview) can be either HTML or
      * a image URL. See the https://github.com/pimcore/object-merger bundle documentation for details
-     *
-     * @param DataObject\Concrete|null $object
-     *
      */
     public function getDiffVersionPreview(?DataObject\Data\Link $data, ?Concrete $object = null, array $params = []): ?string
     {

@@ -343,8 +343,6 @@ abstract class AbstractRelations extends Data implements
     abstract protected function loadData(array $data, Localizedfield|AbstractData|DataObject\Objectbrick\Data\AbstractData|Concrete|null $object = null, array $params = []): mixed;
 
     /**
-     * @param array|ElementInterface $data
-     *
      * @internal
      */
     abstract protected function prepareDataForPersistence(array|Element\ElementInterface $data, Localizedfield|AbstractData|DataObject\Objectbrick\Data\AbstractData|Concrete|null $object = null, array $params = []): mixed;

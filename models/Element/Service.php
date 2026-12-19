@@ -1198,8 +1198,6 @@ class Service extends Model\AbstractModel
     /**
      * Changes the query according to the custom view config
      *
-     * @param Model\Asset\Listing|Model\DataObject\Listing|Model\Document\Listing $childrenList
-     *
      * @internal
      */
     public static function addTreeFilterJoins(array $cv, Asset\Listing|DataObject\Listing|Document\Listing $childrenList): void

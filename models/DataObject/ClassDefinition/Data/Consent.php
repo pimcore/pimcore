@@ -33,8 +33,6 @@ class Consent extends Data implements ResourcePersistenceAwareInterface, QueryRe
     public int $defaultValue = 0;
 
     /**
-     * @param null|DataObject\Concrete $object
-     *
      * @see ResourcePersistenceAwareInterface::getDataForResource
      *
      */
@@ -229,19 +227,11 @@ class Consent extends Data implements ResourcePersistenceAwareInterface, QueryRe
         return new DataObject\Data\Consent($consent, $noteId);
     }
 
-    /**
-     * @param DataObject\Concrete|null $object
-     *
-     */
     public function getDataForGrid(?DataObject\Data\Consent $data, ?Concrete $object = null, array $params = []): ?array
     {
         return $this->getDataForEditmode($data, $object, $params);
     }
 
-    /**
-     * @param DataObject\Concrete|null $object
-     *
-     */
     public function getDataFromGridEditor(bool|string $data, ?Concrete $object = null, array $params = []): DataObject\Data\Consent
     {
         return $this->getDataFromEditmode($data, $object, $params);

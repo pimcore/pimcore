@@ -138,10 +138,6 @@ class Date extends Data implements ResourcePersistenceAwareInterface, QueryResou
         return null;
     }
 
-    /**
-     * @param Model\DataObject\Concrete|null $object
-     *
-     */
     public function getDataFromGridEditor(float|string $data, ?Concrete $object = null, array $params = []): ?Carbon
     {
         if ($data && is_float($data)) {
@@ -151,10 +147,6 @@ class Date extends Data implements ResourcePersistenceAwareInterface, QueryResou
         return $this->getDataFromEditmode($data, $object, $params);
     }
 
-    /**
-     * @param DataObject\Concrete|null $object
-     *
-     */
     public function getDataForGrid(?Carbon $data, ?Concrete $object = null, array $params = []): ?int
     {
         if ($data) {

@@ -193,10 +193,6 @@ class Slider extends Data implements ResourcePersistenceAwareInterface, QueryRes
         return $this->getDataFromResource($data, $object, $params);
     }
 
-    /**
-     * @param Model\DataObject\Concrete|null $object
-     *
-     */
     public function getDataFromGridEditor(mixed $data, ?Concrete $object = null, array $params = []): ?float
     {
         return $this->getDataFromEditmode($data, $object, $params);

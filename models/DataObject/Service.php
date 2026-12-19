@@ -1100,7 +1100,6 @@ class Service extends Model\Element\Service
     /**
      * Returns the fields of a datatype container (e.g. block or localized fields)
      *
-     * @param ClassDefinition\Data|Model\DataObject\ClassDefinition\Layout $layout
      * @param ClassDefinition\Data[] $targetList
      *
      * @return ClassDefinition\Data[]
@@ -1546,7 +1545,6 @@ class Service extends Model\Element\Service
     /**
      * Enriches the layout definition before it is returned to the admin interface.
      *
-     * @param Model\DataObject\ClassDefinition\Data|Model\DataObject\ClassDefinition\Layout|null $layout
      * @param array<string, mixed> $context additional contextual data
      *
      * @internal
@@ -1686,8 +1684,6 @@ class Service extends Model\Element\Service
     }
 
     /**
-     * @param Model\DataObject\Data\CalculatedValue|null $data
-     *
      * @internal
      */
     public static function getCalculatedFieldValueForEditMode(Concrete $object, array $params, ?Data\CalculatedValue $data): ?string

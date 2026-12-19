@@ -29,8 +29,6 @@ class Image extends Data implements ResourcePersistenceAwareInterface, QueryReso
     use Data\Extension\RelationFilterConditionParser;
 
     /**
-     * @param null|Model\DataObject\Concrete $object
-     *
      * @see ResourcePersistenceAwareInterface::getDataForResource
      *
      */
@@ -44,8 +42,6 @@ class Image extends Data implements ResourcePersistenceAwareInterface, QueryReso
     }
 
     /**
-     * @param null|Model\DataObject\Concrete $object
-     *
      * @see ResourcePersistenceAwareInterface::getDataFromResource
      */
     public function getDataFromResource(mixed $data, ?DataObject\Concrete $object = null, array $params = []): ?Asset
@@ -58,8 +54,6 @@ class Image extends Data implements ResourcePersistenceAwareInterface, QueryReso
     }
 
     /**
-     * @param null|Model\DataObject\Concrete $object
-     *
      * @see QueryResourcePersistenceAwareInterface::getDataForQueryResource
      */
     public function getDataForQueryResource(mixed $data, ?DataObject\Concrete $object = null, array $params = []): ?int
@@ -91,8 +85,6 @@ class Image extends Data implements ResourcePersistenceAwareInterface, QueryReso
     }
 
     /**
-     * @param null|Model\DataObject\Concrete $object
-     *
      * @see Data::getDataFromEditmode
      */
     public function getDataFromEditmode(mixed $data, ?DataObject\Concrete $object = null, array $params = []): ?Asset\Image
@@ -120,18 +112,12 @@ class Image extends Data implements ResourcePersistenceAwareInterface, QueryReso
         }
     }
 
-    /**
-     * @param null|Model\DataObject\Concrete $object
-     *
-     */
     public function getDataFromGridEditor(?array $data, ?Concrete $object = null, array $params = []): Asset\Image|null
     {
         return $this->getDataFromEditmode($data, $object, $params);
     }
 
     /**
-     * @param null|Model\DataObject\Concrete $object
-     *
      * @see Data::getVersionPreview
      *
      */
@@ -191,9 +177,6 @@ class Image extends Data implements ResourcePersistenceAwareInterface, QueryReso
 
     /** Generates a pretty version preview (similar to getVersionPreview) can be either html or
      * a image URL. See the https://github.com/pimcore/object-merger bundle documentation for details
-     *
-     * @param Model\DataObject\Concrete|null $object
-     *
      */
     public function getDiffVersionPreview(?Asset\Image $data, ?Concrete $object = null, array $params = []): array|string
     {
