@@ -15,6 +15,7 @@ namespace Pimcore\Tests\Unit\Document\Editable;
 
 use PHPUnit\Framework\MockObject\MockObject;
 use Pimcore\Cache\RuntimeCache;
+use Pimcore\Config;
 use Pimcore\Document\Editable\EditableHandler;
 use Pimcore\Document\Editable\Exception\InvalidControllerReferenceException;
 use Pimcore\Extension\Document\Areabrick\AreabrickInterface;
@@ -24,12 +25,15 @@ use Pimcore\Http\RequestHelper;
 use Pimcore\Http\ResponseStack;
 use Pimcore\HttpKernel\BundleLocator\BundleLocatorInterface;
 use Pimcore\HttpKernel\WebPathResolver;
+use Pimcore\Model\Document\Editable\Area\Info;
 use Pimcore\Model\Document\Editable\Areablock;
 use Pimcore\Model\Translation;
+use Pimcore\Templating\TwigDefaultDelegatingEngine;
 use Pimcore\Tests\Support\Test\TestCase;
 use Pimcore\Tool;
 use Pimcore\Tool\Console;
 use Pimcore\Translation\Translator;
+use Pimcore\Twig\Sandbox\SecurityPolicy;
 use ReflectionClassConstant;
 use Symfony\Bridge\Twig\Extension\HttpKernelRuntime;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
@@ -42,6 +46,10 @@ use Symfony\Component\HttpKernel\Fragment\FragmentHandler;
 use Symfony\Component\HttpKernel\Fragment\FragmentRendererInterface;
 use Symfony\Component\Templating\EngineInterface;
 use Symfony\Component\Translation\MessageCatalogue;
+use Twig\Environment;
+use Twig\Extension\SandboxExtension;
+use Twig\Loader\ArrayLoader;
+use Twig\Sandbox\SecurityError;
 
 /**
  * Areabrick names and descriptions are labels of the editing UI. In editmode they used to be
@@ -497,12 +505,53 @@ final class EditableHandlerTest extends TestCase
         return $id;
     }
 
+    public function testRenderActionIsRefusedWhileASandboxedTemplateIsRendered(): void
+    {
+        $fragmentRenderer = $this->createMock(FragmentRendererInterface::class);
+        $fragmentRenderer->expects($this->never())->method('render');
+
+        $handler = $this->createHandler(fragmentRenderer: $fragmentRenderer, templating: $this->sandboxedEngine());
+
+        $this->expectException(SecurityError::class);
+        $handler->renderAction('App\\Controller\\FooController::barAction');
+    }
+
+    public function testAreabrickIsNotRenderedWhileASandboxedTemplateIsRendered(): void
+    {
+        $brickManager = $this->createMock(AreabrickManagerInterface::class);
+        $brickManager->expects($this->never())->method('getBrick');
+
+        $handler = $this->createHandler(templating: $this->sandboxedEngine(), brickManager: $brickManager);
+
+        $info = new Info();
+        $info->setId('teaser');
+
+        $this->expectException(SecurityError::class);
+        $handler->renderAreaFrontend($info);
+    }
+
+    /**
+     * The engine in the state of a sandboxed render in progress (Mail subject/body, Dynamic Text).
+     */
+    private function sandboxedEngine(): TwigDefaultDelegatingEngine
+    {
+        $twig = new Environment(new ArrayLoader([]));
+        $twig->addExtension(new SandboxExtension(new SecurityPolicy(), false));
+
+        $engine = new TwigDefaultDelegatingEngine($twig, new Config());
+        $engine->getTwigEnvironment(true);
+
+        return $engine;
+    }
+
     private function createHandler(
         ?EditmodeResolver $editmodeResolver = null,
         string $description = 'A teaser brick',
         string $name = 'Teaser',
         ?RequestHelper $requestHelper = null,
         ?FragmentRendererInterface $fragmentRenderer = null,
+        ?EngineInterface $templating = null,
+        ?AreabrickManagerInterface $brickManager = null,
     ): EditableHandler {
         $brick = $this->createMock(AreabrickInterface::class);
         $brick->method('getId')->willReturn('teaser');
@@ -511,12 +560,14 @@ final class EditableHandlerTest extends TestCase
         $brick->method('getIcon')->willReturn('/bundles/app/areas/teaser/icon.png');
         $brick->method('needsReload')->willReturn(false);
 
-        $brickManager = $this->createMock(AreabrickManagerInterface::class);
-        $brickManager->method('getBricks')->willReturn([$brick]);
+        if ($brickManager === null) {
+            $brickManager = $this->createMock(AreabrickManagerInterface::class);
+            $brickManager->method('getBricks')->willReturn([$brick]);
+        }
 
         return new EditableHandler(
             $brickManager,
-            $this->createMock(EngineInterface::class),
+            $templating ?? $this->createMock(EngineInterface::class),
             $this->createMock(BundleLocatorInterface::class),
             $this->createMock(WebPathResolver::class),
             $requestHelper ?? $this->createMock(RequestHelper::class),

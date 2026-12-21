@@ -287,8 +287,16 @@ class EditableHandler implements LoggerAwareInterface
         return $translation !== '' ? $translation : null;
     }
 
+    /**
+     * @throws SecurityError when called while a sandboxed template is rendered
+     */
     public function renderAreaFrontend(Info $info, array $templateParams = []): string
     {
+        // an areabrick's action() and template run with the identity of the user who renders the template;
+        // sandboxed template code reaches this through an areablock or area editable (its iterator, loop or
+        // string conversion), not only through the editable methods the sandbox policy blocks
+        $this->assertNotInSandboxedRender('Rendering an areabrick');
+
         $brick = $this->brickManager->getBrick($info->getId());
 
         $request = $this->requestHelper->getCurrentRequest();
@@ -439,9 +447,7 @@ class EditableHandler implements LoggerAwareInterface
     {
         // template code of a sandboxed render must not start a controller sub-request, which would run
         // with the identity of the user who renders the template
-        if ($this->templating instanceof TwigDefaultDelegatingEngine && $this->templating->isSandboxed()) {
-            throw new SecurityError('Rendering a controller is not allowed in a sandboxed template.');
-        }
+        $this->assertNotInSandboxedRender('Rendering a controller');
 
         $this->assertValidControllerReference($controller);
 
@@ -513,5 +519,15 @@ class EditableHandler implements LoggerAwareInterface
         }
 
         return $attributes;
+    }
+
+    /**
+     * @throws SecurityError
+     */
+    private function assertNotInSandboxedRender(string $what): void
+    {
+        if ($this->templating instanceof TwigDefaultDelegatingEngine && $this->templating->isSandboxed()) {
+            throw new SecurityError($what . ' is not allowed in a sandboxed template.');
+        }
     }
 }

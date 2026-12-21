@@ -8,7 +8,6 @@ services:
     Pimcore\Templating\Renderer\ActionRenderer:
         arguments:
             $httpKernelRuntime: "@twig.runtime.httpkernel"
-            # @deprecated since 12.3, will be removed in 13.0.
             $templatingEngine: "@pimcore.templating.engine.delegating"
 
     Pimcore\Templating\Renderer\IncludeRenderer: ~

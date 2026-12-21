@@ -121,8 +121,9 @@ delete, rename or overwrite elements it was handed (or looked up via `pimcore_ob
   (case-insensitive). Rendering an editable can start a nested template render or a controller sub-request, which
   would run with the identity of the user who renders the sandboxed template. Read-only getters such as `getData()`,
   `isEmpty()` or `getCount()` stay callable. Independently of the policy, Pimcore refuses to render a controller or
-  fragment sub-request (`EditableHandler::renderAction()`, `ActionRenderer::render()`) while a sandboxed render is in
-  progress.
+  fragment sub-request (`EditableHandler::renderAction()`, `ActionRenderer::render()`) or an areabrick
+  (`EditableHandler::renderAreaFrontend()`, also reached through `pimcore_iterate_block()` or by printing an
+  areablock) while a sandboxed render is in progress.
 
 Models additionally cannot be used to reach their DAO: `AbstractModel::__call()` forwards every
 method a model does not declare to its DAO, so a template call such as `asset.beginTransaction()`,
