@@ -8,6 +8,7 @@ services:
     Pimcore\Templating\Renderer\ActionRenderer:
         arguments:
             $httpKernelRuntime: "@twig.runtime.httpkernel"
+            $templatingEngine: "@pimcore.templating.engine.delegating"
 
     Pimcore\Templating\Renderer\IncludeRenderer: ~
 
