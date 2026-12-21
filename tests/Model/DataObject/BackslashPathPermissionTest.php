@@ -136,7 +136,7 @@ class BackslashPathPermissionTest extends ModelTestCase
 
         $this->assertTrue($this->fresh($plain->getId())->isAllowed('list', $user));
         $this->assertFalse($this->fresh($bs->getId())->isAllowed('list', $user));
-        $this->assertFalse(PermissionChecker::check($this->fresh($bs->getId()), $user)['list'] ?? false);
+        $this->assertFalse(PermissionChecker::check($this->fresh($bs->getId()), [$user])['list'] ?? false);
     }
 
     public function testLockedDescendantsOfBackslashFolder(): void
