@@ -1,5 +1,11 @@
 # Upgrade Notes
 
+## Pimcore 2026.4.1
+
+### [Assets]
+- [WebDAV][Security] `/asset/webdav` now refuses accounts with two-factor authentication enabled or required with `401 Unauthorized` and a Basic challenge, the same response as for a wrong password. The endpoint authenticates with HTTP Basic, which cannot carry a second factor. Use a separate account without two-factor authentication for WebDAV clients. Service users and users without two-factor authentication are not affected; the admin and Studio logins are unchanged.
+- [WebDAV][Security] Pimcore does not throttle failed WebDAV logins itself, as the `pimcore_webdav` firewall is defined in the project's `config/packages/security.yaml`. It is recommended to add `login_throttling: { max_attempts: 3, interval: '5 minutes' }` to that firewall (requires `symfony/rate-limiter`). See [Accessing Assets via WebDAV](../02_Assets/03_Accessing_Assets_via_WebDAV.md#login-throttling).
+
 ## Pimcore 2026.4.0
 
 ### [Assets]
