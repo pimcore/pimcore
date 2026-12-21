@@ -1,5 +1,10 @@
 # Upgrade Notes
 
+## Pimcore 2026.4.1
+
+### [Core]
+- [Security] In sandboxed templates (e-mail documents and subjects, Dynamic Text, …) document editables can no longer be rendered: `frontend`, `render`, `admin`, `renderIndex`, `content`, `start`, `end`, `loop` and every method starting with `block` are blocked on `Pimcore\Model\Document\Editable` through the `hard_blocked_method_patterns` default (also in allowlist mode). Read-only getters such as `getData()`, `isEmpty()` or `getCount()` still work. In addition, `EditableHandler::renderAction()` and `ActionRenderer::render()` now throw a `Twig\Sandbox\SecurityError` while a sandboxed render is in progress, so template code in a sandbox cannot start a controller or fragment sub-request. Normal (non-sandboxed) page and snippet rendering is unaffected.
+
 ## Pimcore 2026.4.0
 
 ### [Assets]

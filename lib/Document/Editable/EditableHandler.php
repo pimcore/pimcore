@@ -30,6 +30,7 @@ use Pimcore\Model\Document\Editable;
 use Pimcore\Model\Document\Editable\Area\Info;
 use Pimcore\Model\Document\PageSnippet;
 use Pimcore\Model\Translation;
+use Pimcore\Templating\TwigDefaultDelegatingEngine;
 use Pimcore\Tool;
 use Pimcore\Translation\Translator;
 use Psr\Log\LoggerAwareInterface;
@@ -44,6 +45,7 @@ use Symfony\Component\Templating\EngineInterface;
 use Symfony\Component\Translation\TranslatorBagInterface;
 use Symfony\Contracts\Translation\LocaleAwareInterface;
 use Symfony\Contracts\Translation\TranslatorInterface;
+use Twig\Sandbox\SecurityError;
 
 /**
  * @internal
@@ -431,9 +433,16 @@ class EditableHandler implements LoggerAwareInterface
 
     /**
      * @throws InvalidControllerReferenceException
+     * @throws SecurityError when called while a sandboxed template is rendered
      */
     public function renderAction(string $controller, array $attributes = [], array $query = []): string|Response
     {
+        // template code of a sandboxed render must not start a controller sub-request, which would run
+        // with the identity of the user who renders the template
+        if ($this->templating instanceof TwigDefaultDelegatingEngine && $this->templating->isSandboxed()) {
+            throw new SecurityError('Rendering a controller is not allowed in a sandboxed template.');
+        }
+
         $this->assertValidControllerReference($controller);
 
         $document = $attributes['document'] ?? null;

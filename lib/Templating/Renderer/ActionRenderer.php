@@ -15,9 +15,11 @@ namespace Pimcore\Templating\Renderer;
 
 use Pimcore\Http\Request\Resolver\PimcoreContextResolver;
 use Pimcore\Model\Document;
+use Pimcore\Templating\TwigDefaultDelegatingEngine;
 use Symfony\Bridge\Twig\Extension\HttpKernelRuntime;
 use Symfony\Cmf\Bundle\RoutingBundle\Routing\DynamicRouter;
 use Symfony\Component\HttpKernel\Controller\ControllerReference;
+use Twig\Sandbox\SecurityError;
 
 /**
  * @internal
@@ -26,9 +28,14 @@ class ActionRenderer
 {
     protected HttpKernelRuntime $httpKernelRuntime;
 
-    public function __construct(HttpKernelRuntime $httpKernelRuntime)
-    {
+    private ?TwigDefaultDelegatingEngine $templatingEngine;
+
+    public function __construct(
+        HttpKernelRuntime $httpKernelRuntime,
+        ?TwigDefaultDelegatingEngine $templatingEngine = null
+    ) {
         $this->httpKernelRuntime = $httpKernelRuntime;
+        $this->templatingEngine = $templatingEngine;
     }
 
     /**
@@ -37,10 +44,18 @@ class ActionRenderer
      * @param mixed $uri     A URI
      * @param array  $options An array of options
      *
+     * @throws SecurityError when called while a sandboxed template is rendered
+     *
      * @see HttpKernelRuntime::renderFragment()
      */
     public function render(mixed $uri, array $options = []): string
     {
+        // template code of a sandboxed render must not start a sub-request, which would run with the
+        // identity of the user who renders the template
+        if ($this->templatingEngine?->isSandboxed() === true) {
+            throw new SecurityError('Rendering a fragment is not allowed in a sandboxed template.');
+        }
+
         if ($uri instanceof Document\PageSnippet) {
             $uri = $this->createDocumentReference($uri, $options);
         }

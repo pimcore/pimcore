@@ -115,6 +115,14 @@ delete, rename or overwrite elements it was handed (or looked up via `pimcore_ob
   `notify` or `factory`, and the magic `__construct`, `__set` and `__unset`, is blocked. Reading and
   rendering a navigation (`getPages()`, `count()`, iteration, `getLabel()`, `pimcore_render_nav()`) still works.
   To change a navigation, use the `rootCallback` / `pageCallback` options in a non-sandboxed template or in PHP.
+- Document editables (`Pimcore\Model\Document\Editable` and its subclasses, as returned by the
+  editable functions such as `pimcore_input()` or `pimcore_renderlet()`) cannot be rendered: `frontend`, `render`,
+  `admin`, `renderIndex`, `content`, `start`, `end`, `loop` and every method starting with `block` are blocked
+  (case-insensitive). Rendering an editable can start a nested template render or a controller sub-request, which
+  would run with the identity of the user who renders the sandboxed template. Read-only getters such as `getData()`,
+  `isEmpty()` or `getCount()` stay callable. Independently of the policy, Pimcore refuses to render a controller or
+  fragment sub-request (`EditableHandler::renderAction()`, `ActionRenderer::render()`) while a sandboxed render is in
+  progress.
 
 Models additionally cannot be used to reach their DAO: `AbstractModel::__call()` forwards every
 method a model does not declare to its DAO, so a template call such as `asset.beginTransaction()`,

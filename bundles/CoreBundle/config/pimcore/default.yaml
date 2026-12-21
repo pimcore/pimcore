@@ -486,6 +486,12 @@ pimcore:
                     # navigation containers and pages (pimcore_build_nav) are read-only in the sandbox
                     Pimcore\Navigation\Container:
                         - '/^(add|set|remove|clear|notify|factory|__(construct|set|unset))/i'
+                    # editables are read-only in the sandbox: their rendering entry points (frontend,
+                    # render, admin and the areablock/block loop methods) render templates or
+                    # controller fragments in the context of the user who renders the template
+                    Pimcore\Model\Document\Editable:
+                        - '/^(frontend|render|admin|renderIndex|content|start|end|loop)$/iD'
+                        - '/^block/i'
 
     gotenberg:
         base_url: 'http://gotenberg:3000'

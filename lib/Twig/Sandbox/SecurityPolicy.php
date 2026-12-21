@@ -51,6 +51,12 @@ final class SecurityPolicy implements SecurityPolicyInterface
             '/^(uasort|uksort|setIteratorClass|exchangeArray)$/iD',
         ],
         'Pimcore\\Navigation\\Container' => ['/^(add|set|remove|clear|notify|factory|__(construct|set|unset))/i'],
+        // editables are read-only in the sandbox: their rendering entry points render templates or
+        // controller fragments in the context of the user who renders the sandboxed template
+        'Pimcore\\Model\\Document\\Editable' => [
+            '/^(frontend|render|admin|renderIndex|content|start|end|loop)$/iD',
+            '/^block/i',
+        ],
     ];
 
     /**
