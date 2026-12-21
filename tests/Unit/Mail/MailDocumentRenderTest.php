@@ -1,17 +1,15 @@
 <?php
+
 declare(strict_types=1);
 
 /**
- * Pimcore
- *
- * This source file is available under two different licenses:
- * - GNU General Public License version 3 (GPLv3)
- * - Pimcore Commercial License (PCL)
+ * This source file is available under the terms of the
+ * Pimcore Open Core License (POCL)
  * Full copyright and license information is available in
  * LICENSE.md which is distributed with this source code.
  *
- * @copyright  Copyright (c) Pimcore GmbH (http://www.pimcore.org)
- * @license    http://www.pimcore.org/license     GPLv3 and PCL
+ *  @copyright  Copyright (c) Pimcore GmbH (https://www.pimcore.com)
+ *  @license    Pimcore Open Core License (POCL)
  */
 
 namespace Pimcore\Tests\Unit\Mail;
@@ -25,6 +23,25 @@ use Pimcore\Tests\Support\Test\TestCase;
 
 class MailDocumentRenderTest extends TestCase
 {
+    private ?object $originalRenderer = null;
+
+    protected function tearDown(): void
+    {
+        if ($this->originalRenderer !== null) {
+            Pimcore::getContainer()->set(DocumentRendererInterface::class, $this->originalRenderer);
+            $this->originalRenderer = null;
+        }
+
+        parent::tearDown();
+    }
+
+    private function replaceRenderer(DocumentRendererInterface $renderer): void
+    {
+        $container = Pimcore::getContainer();
+        $this->originalRenderer ??= $container->get(DocumentRendererInterface::class);
+        $container->set(DocumentRendererInterface::class, $renderer);
+    }
+
     private function useAutoescapingRenderer(): void
     {
         // behaves like an autoescaping document template printing the "name" param
@@ -36,7 +53,7 @@ class MailDocumentRenderTest extends TestCase
             }
         };
 
-        Pimcore::getContainer()->set(DocumentRendererInterface::class, $renderer);
+        $this->replaceRenderer($renderer);
     }
 
     public function testParamValueShownUnchangedAndNotEvaluated(): void
@@ -63,7 +80,7 @@ class MailDocumentRenderTest extends TestCase
                     . '<p>Dear {{ name }}</p>';
             }
         };
-        Pimcore::getContainer()->set(DocumentRendererInterface::class, $renderer);
+        $this->replaceRenderer($renderer);
 
         $mail = new Mail();
         $mail->setDocument(new Email());

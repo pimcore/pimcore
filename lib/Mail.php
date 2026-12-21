@@ -117,10 +117,13 @@ class Mail extends Email
     private ?string $renderedTextBody = null;
 
     /**
-     * Whether the subject, html and text body are evaluated as Twig templates (with the params) on rendering.
+     * Stands in for `{` in string params while an Email document is rendered; turned back into `{` afterwards.
      */
     private const BRACE_PLACEHOLDER = "\u{E000}pimcore-lbrace\u{E000}";
 
+    /**
+     * Whether the subject, html and text body are evaluated as Twig templates (with the params) on rendering.
+     */
     private bool $twigRenderingEnabled = true;
 
     /**

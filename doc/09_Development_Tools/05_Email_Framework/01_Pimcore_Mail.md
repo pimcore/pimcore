@@ -86,9 +86,11 @@ the params set via `setParams()`/`setParam()`. Therefore:
 
 - Never concatenate untrusted input (e.g. form data) into the subject or the body. Pass it as a param and use a
   placeholder such as `{{ myParam }}` instead.
-- When rendering an Email document, the `{` character in string params (also in nested arrays) is replaced by the
-  HTML entity `&#123;` for the document template, so that printed values cannot form Twig syntax. Values printed
-  through getters of object params are not changed; pass untrusted data as plain string params.
+- When rendering an Email document, the `{` character in string params (also in nested arrays) is replaced by an
+  internal placeholder for the document template, so that printed values cannot form Twig syntax; it is turned back
+  into `{` after the rendered content was evaluated. Template logic that compares or measures such values sees the
+  placeholder. Values printed through getters of object params are not changed; pass untrusted data as plain string
+  params.
 - If the content is already rendered or contains data that must be sent as it is, call `disableTwigRendering()`.
   The subject, html and text are then used exactly as set; CSS embedding, URL normalization and the generated text
   part still apply.
