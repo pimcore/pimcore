@@ -79,6 +79,8 @@ class LogMailMaintenanceTask implements TaskInterface
                     $html = "<pre>$html</pre>";
                     $mail = new \Pimcore\Mail();
                     $mail->setIgnoreDebugMode(true);
+                    // the log entries are data and must be sent as they are
+                    $mail->disableTwigRendering();
                     $mail->html($html);
                     foreach ($receivers as $receiver) {
                         $mail->addTo(new Address($receiver, $receiver));
