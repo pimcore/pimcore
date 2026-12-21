@@ -50,6 +50,7 @@ use Pimcore\Twig\Extension\Templating\HeadTitle;
 use Pimcore\Twig\Extension\Templating\Placeholder\Container;
 use Pimcore\Twig\Extension\Templating\Placeholder\ContainerService;
 use Pimcore\Twig\Sandbox\SecurityPolicy;
+use ReflectionClass;
 use ReflectionClassConstant;
 use stdClass;
 use Symfony\Bridge\Twig\AppVariable;
@@ -1297,5 +1298,74 @@ final class SecurityPolicyTest extends TestCase
         $policy->checkMethodAllowed($container, 'getPages');
         $policy->checkMethodAllowed($container, 'count');
         $this->addToAssertionCount(1);
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function editableRenderMethodProvider(): array
+    {
+        $out = [];
+        foreach ([Editable\Renderlet::class, Editable\Snippet::class, Editable\Input::class] as $class) {
+            foreach (['frontend', 'render', 'admin', 'Frontend', 'RENDER', 'Admin'] as $method) {
+                $out[$class . '::' . $method] = [$class, $method];
+            }
+        }
+        foreach (['renderIndex', 'content', 'start', 'end', 'loop', 'blockStart', 'blockEnd'] as $method) {
+            $out[Editable\Areablock::class . '::' . $method] = [Editable\Areablock::class, $method];
+        }
+
+        return $out;
+    }
+
+    /**
+     * @dataProvider editableRenderMethodProvider
+     */
+    public function testEditableRenderMethodsAreDeniedWithDefaultConfig(string $class, string $method): void
+    {
+        $policy = new SecurityPolicy(
+            hardBlockedMethodPatterns: self::defaultSandboxSecurityPolicyConfig()['hard_blocked_method_patterns'],
+        );
+        $editable = (new ReflectionClass($class))->newInstanceWithoutConstructor();
+
+        $this->expectException(SecurityNotAllowedMethodError::class);
+        $policy->checkMethodAllowed($editable, $method);
+    }
+
+    /**
+     * @dataProvider editableRenderMethodProvider
+     */
+    public function testEditableRenderMethodsAreDeniedInAllowlistMode(string $class, string $method): void
+    {
+        $policy = new SecurityPolicy(
+            allowedClasses: [Editable::class],
+            hardBlockedMethodPatterns: self::defaultSandboxSecurityPolicyConfig()['hard_blocked_method_patterns'],
+        );
+        $editable = (new ReflectionClass($class))->newInstanceWithoutConstructor();
+
+        $this->expectException(SecurityNotAllowedMethodError::class);
+        $policy->checkMethodAllowed($editable, $method);
+    }
+
+    public function testEditableRenderMethodsAreDeniedWithBuiltInDefaults(): void
+    {
+        $policy = new SecurityPolicy();
+        $editable = (new ReflectionClass(Editable\Renderlet::class))->newInstanceWithoutConstructor();
+
+        $this->expectException(SecurityNotAllowedMethodError::class);
+        $policy->checkMethodAllowed($editable, 'frontend');
+    }
+
+    public function testEditableReadOnlyGettersStayAllowed(): void
+    {
+        $policy = new SecurityPolicy(
+            hardBlockedMethodPatterns: self::defaultSandboxSecurityPolicyConfig()['hard_blocked_method_patterns'],
+        );
+        $editable = (new ReflectionClass(Editable\Input::class))->newInstanceWithoutConstructor();
+
+        $policy->checkMethodAllowed($editable, 'getData');
+        $policy->checkMethodAllowed($editable, 'getName');
+        $policy->checkMethodAllowed($editable, 'isEmpty');
+        $this->addToAssertionCount(3);
     }
 }
