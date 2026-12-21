@@ -47,7 +47,8 @@ class Tree extends DAV\Tree
      * LOCK - that don't call any of the permission-gated Folder/File methods themselves can no longer
      * leak asset metadata or place locks without authentication. This is an authentication check
      * only; per-asset authorization of LOCK is done by LockAuthorizationPlugin before the lock is
-     * stored. Inactive users are rejected like anonymous requests.
+     * stored. Inactive users and users with two-factor authentication enabled or required are
+     * rejected like anonymous requests (see Service::isActiveUser()).
      *
      * Operations that never resolve a node (UNLOCK only talks to the lock backend) are guarded by
      * AuthenticationPlugin, which rejects anonymous requests before Sabre dispatches any method.
@@ -66,7 +67,8 @@ class Tree extends DAV\Tree
     }
 
     /**
-     * Moves a file/directory. Inactive or otherwise invalid users are rejected.
+     * Moves a file/directory. Inactive or otherwise invalid users, and users with two-factor
+     * authentication enabled or required, are rejected (see Service::isActiveUser()).
      *
      * Within the same directory this handles three cases:
      *  1. the destination still exists -> overwrite it in place (keeps its id/history);
