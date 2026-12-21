@@ -156,7 +156,7 @@ class Dao extends Model\Element\Dao
     {
         if ($this->hasChildren(DataObject::$types, true)) {
             //get objects to empty their cache
-            $objects = $this->db->fetchFirstColumn('SELECT id FROM objects WHERE `path` like ?', [Helper::escapeLike($oldPath) . '%']);
+            $objects = $this->db->fetchFirstColumn('SELECT id FROM objects WHERE `path` like ?', [$this->escapeLikePrefix($oldPath) . '%']);
 
             $userId = '0';
             if ($user = \Pimcore\Tool\Admin::getCurrentUser()) {
@@ -165,13 +165,13 @@ class Dao extends Model\Element\Dao
 
             //update object child paths
             // we don't update the modification date here, as this can have side-effects when there's an unpublished version for an element
-            $this->db->executeQuery('update objects set `path` = replace(`path`,' . $this->db->quote($oldPath . '/') . ',' . $this->db->quote($this->model->getRealFullPath() . '/') . "), userModification = '" . $userId . "' where `path` like " . $this->db->quote(Helper::escapeLike($oldPath) . '/%') . ';');
+            $this->db->executeQuery('update objects set `path` = replace(`path`,' . $this->db->quote($oldPath . '/') . ',' . $this->db->quote($this->model->getRealFullPath() . '/') . "), userModification = '" . $userId . "' where `path` like " . $this->db->quote($this->escapeLikePrefix($oldPath) . '/%') . ';');
 
             //update object child permission paths
-            $this->db->executeQuery('update users_workspaces_object set cpath = replace(cpath,' . $this->db->quote($oldPath . '/') . ',' . $this->db->quote($this->model->getRealFullPath() . '/') . ') where cpath like ' . $this->db->quote(Helper::escapeLike($oldPath) . '/%') . ';');
+            $this->db->executeQuery('update users_workspaces_object set cpath = replace(cpath,' . $this->db->quote($oldPath . '/') . ',' . $this->db->quote($this->model->getRealFullPath() . '/') . ') where cpath like ' . $this->db->quote($this->escapeLikePrefix($oldPath) . '/%') . ';');
 
             //update object child properties paths
-            $this->db->executeQuery('update properties set cpath = replace(cpath,' . $this->db->quote($oldPath . '/') . ',' . $this->db->quote($this->model->getRealFullPath() . '/') . ') where cpath like ' . $this->db->quote(Helper::escapeLike($oldPath) . '/%') . ';');
+            $this->db->executeQuery('update properties set cpath = replace(cpath,' . $this->db->quote($oldPath . '/') . ',' . $this->db->quote($this->model->getRealFullPath() . '/') . ') where cpath like ' . $this->db->quote($this->escapeLikePrefix($oldPath) . '/%') . ';');
 
             return $objects;
         }
@@ -468,7 +468,7 @@ class Dao extends Model\Element\Dao
     public function isLocked(): bool
     {
         // check for an locked element below this element
-        $belowLocks = $this->db->fetchOne("SELECT tree_locks.id FROM tree_locks INNER JOIN objects ON tree_locks.id = objects.id WHERE objects.path LIKE ? AND tree_locks.type = 'object' AND tree_locks.locked IS NOT NULL AND tree_locks.locked != '' LIMIT 1", [Helper::escapeLike($this->model->getRealFullPath()) . '/%']);
+        $belowLocks = $this->db->fetchOne("SELECT tree_locks.id FROM tree_locks INNER JOIN objects ON tree_locks.id = objects.id WHERE objects.path LIKE ? AND tree_locks.type = 'object' AND tree_locks.locked IS NOT NULL AND tree_locks.locked != '' LIMIT 1", [$this->escapeLikePrefix($this->model->getRealFullPath()) . '/%']);
 
         if ($belowLocks > 0) {
             return true;
@@ -486,7 +486,7 @@ class Dao extends Model\Element\Dao
 
     public function unlockPropagate(): array
     {
-        $lockIds = $this->db->fetchFirstColumn('SELECT id from objects WHERE `path` like ' . $this->db->quote(Helper::escapeLike($this->model->getRealFullPath()) . '/%') . ' OR id = ' . $this->model->getId());
+        $lockIds = $this->db->fetchFirstColumn('SELECT id from objects WHERE `path` like ' . $this->db->quote($this->escapeLikePrefix($this->model->getRealFullPath()) . '/%') . ' OR id = ' . $this->model->getId());
         $this->db->executeStatement("DELETE FROM tree_locks WHERE `type` = 'object' AND id IN (" . implode(',', $lockIds) . ')');
 
         return $lockIds;
@@ -503,7 +503,7 @@ class Dao extends Model\Element\Dao
 
         if ($path && (int) $this->model->getId() > 1) {
             $pathCondition = ' AND path LIKE ?';
-            $params[] = Helper::escapeLike($path) . '/%';
+            $params[] = $this->escapeLikePrefix($path) . '/%';
         }
 
         $classIds = $this->db->fetchFirstColumn(
@@ -574,7 +574,7 @@ class Dao extends Model\Element\Dao
                     $path = '/';
                 }
 
-                $permissionsChildren = $this->db->fetchOne('SELECT list FROM users_workspaces_object WHERE cpath LIKE ? AND userId IN (' . implode(',', $userIds) . ') AND list = 1 LIMIT 1', [Helper::escapeLike($path) . '%']);
+                $permissionsChildren = $this->db->fetchOne('SELECT list FROM users_workspaces_object WHERE cpath LIKE ? AND userId IN (' . implode(',', $userIds) . ') AND list = 1 LIMIT 1', [$this->escapeLikePrefix($path) . '%']);
                 if ($permissionsChildren) {
                     return true;
                 }
@@ -675,7 +675,7 @@ class Dao extends Model\Element\Dao
             }
 
             $cid = $this->model->getId();
-            $sql = 'SELECT ' . $type . ' FROM users_workspaces_object WHERE cid != ' . $cid . ' AND cpath LIKE ' . $this->db->quote(Helper::escapeLike($this->model->getRealFullPath()) . '%') . ' AND userId IN (' . implode(',', $userIds) . ') ORDER BY LENGTH(cpath) DESC';
+            $sql = 'SELECT ' . $type . ' FROM users_workspaces_object WHERE cid != ' . $cid . ' AND cpath LIKE ' . $this->db->quote($this->escapeLikePrefix($this->model->getRealFullPath()) . '%') . ' AND userId IN (' . implode(',', $userIds) . ') ORDER BY LENGTH(cpath) DESC';
             $permissions = $this->db->fetchAllAssociative($sql);
         } catch (\Exception $e) {
             Logger::warn('Unable to get permission ' . $type . ' for object ' . $this->model->getId());
@@ -700,5 +700,16 @@ class Dao extends Model\Element\Dao
         return $data
             && $data['modificationDate'] == $this->model->__getDataVersionTimestamp()
             && $data['versionCount'] == $this->model->getVersionCount();
+    }
+
+    /**
+     * Escapes a value for use as a literal prefix in a LIKE pattern. Unlike Helper::escapeLike(),
+     * this also escapes backslashes, which are valid in data object keys but are the default LIKE
+     * escape character in MySQL/MariaDB. Backslashes are escaped first so the escapes added for
+     * "_"/"%" are not themselves re-escaped.
+     */
+    private function escapeLikePrefix(string $value): string
+    {
+        return Helper::escapeLike(str_replace('\\', '\\\\', $value));
     }
 }

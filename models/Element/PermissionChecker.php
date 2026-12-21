@@ -123,7 +123,7 @@ class PermissionChecker
                                 ',',
                                 $userIds
                             ).') AND list = 1 LIMIT 1',
-                            [Helper::escapeLike($path) .'%']
+                            [Helper::escapeLike(str_replace('\\', '\\\\', $path)) . '%']
                         );
                         if ($permissionsChildren) {
                             $result[$columnName] = $permissionsChildren[$columnName] ? true : false;

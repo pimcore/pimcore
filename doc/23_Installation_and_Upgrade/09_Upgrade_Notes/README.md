@@ -14,6 +14,19 @@ Pimcore does not throttle failed WebDAV logins itself, as the `pimcore_webdav` f
 `config/packages/security.yaml`. It is recommended to add `login_throttling` to that firewall, see
 [Accessing Assets via WebDAV](../../02_Assets/03_Accessing_Assets_via_WebDAV.md#login-throttling).
 
+### [Data Objects] Paths with a backslash in LIKE queries
+
+Data object keys may contain a backslash, which is the default LIKE escape character in MySQL and MariaDB. The LIKE
+patterns over data object paths (updating the paths of descendants after a rename or move, tree locks, workspace
+permission reads in the data object DAO and in `Pimcore\Model\Element\PermissionChecker`) now escape it. Before,
+renaming or moving a folder whose old path contained a backslash left `objects.path`, `users_workspaces_object.cpath`
+and `properties.cpath` of its descendants unchanged, so workspace rules on the descendants could stop applying.
+`Pimcore\Db\Helper::escapeLike()` is unchanged.
+
+The fix does not repair rows that are already stale. If data object folders were renamed or moved from a path
+containing a backslash, compare `objects.path`, `users_workspaces_object.cpath` and `properties.cpath` with the actual
+element paths and correct them (e.g. by re-saving the workspace rules and properties of the affected elements).
+
 ## Pimcore 2026.4.0
 
 ### [Assets] Image thumbnail callback options only accept closures
