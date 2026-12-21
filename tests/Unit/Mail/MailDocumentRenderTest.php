@@ -23,25 +23,6 @@ use Pimcore\Tests\Support\Test\TestCase;
 
 class MailDocumentRenderTest extends TestCase
 {
-    private ?object $originalRenderer = null;
-
-    protected function tearDown(): void
-    {
-        if ($this->originalRenderer !== null) {
-            Pimcore::getContainer()->set(DocumentRendererInterface::class, $this->originalRenderer);
-            $this->originalRenderer = null;
-        }
-
-        parent::tearDown();
-    }
-
-    private function replaceRenderer(DocumentRendererInterface $renderer): void
-    {
-        $container = Pimcore::getContainer();
-        $this->originalRenderer ??= $container->get(DocumentRendererInterface::class);
-        $container->set(DocumentRendererInterface::class, $renderer);
-    }
-
     private function useAutoescapingRenderer(): void
     {
         // behaves like an autoescaping document template printing the "name" param
@@ -53,7 +34,7 @@ class MailDocumentRenderTest extends TestCase
             }
         };
 
-        $this->replaceRenderer($renderer);
+        Pimcore::getContainer()->set(DocumentRendererInterface::class, $renderer);
     }
 
     public function testParamValueShownUnchangedAndNotEvaluated(): void
@@ -80,7 +61,7 @@ class MailDocumentRenderTest extends TestCase
                     . '<p>Dear {{ name }}</p>';
             }
         };
-        $this->replaceRenderer($renderer);
+        Pimcore::getContainer()->set(DocumentRendererInterface::class, $renderer);
 
         $mail = new Mail();
         $mail->setDocument(new Email());
