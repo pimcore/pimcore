@@ -2,6 +2,10 @@
 
 ## Pimcore 2026.4.1
 
+### [Assets]
+- [WebDAV][Security] `/asset/webdav` now refuses accounts with two-factor authentication enabled or required with `401 Unauthorized` and a Basic challenge, the same response as for a wrong password. The endpoint authenticates with HTTP Basic, which cannot carry a second factor. Use a separate account without two-factor authentication for WebDAV clients. Service users and users without two-factor authentication are not affected; the admin and Studio logins are unchanged.
+- [WebDAV][Security] Pimcore does not throttle failed WebDAV logins itself, as the `pimcore_webdav` firewall is defined in the project's `config/packages/security.yaml`. It is recommended to add `login_throttling: { max_attempts: 3, interval: '5 minutes' }` to that firewall (requires `symfony/rate-limiter`). See [Accessing Assets via WebDAV](../02_Assets/03_Accessing_Assets_via_WebDAV.md#login-throttling).
+
 ### [Core]
 - [Security] In sandboxed templates (e-mail documents and subjects, Dynamic Text, …) document editables can no longer be rendered: `frontend`, `render`, `admin`, `renderIndex`, `content`, `start`, `end`, `loop` and every method starting with `block` are blocked on `Pimcore\Model\Document\Editable` through the `hard_blocked_method_patterns` default (also in allowlist mode). Read-only getters such as `getData()`, `isEmpty()` or `getCount()` still work. In addition, `EditableHandler::renderAction()`, `EditableHandler::renderAreaFrontend()` and `ActionRenderer::render()` now throw a `Twig\Sandbox\SecurityError` while a sandboxed render is in progress, so template code in a sandbox cannot start a controller or fragment sub-request or render an areabrick (also not through `pimcore_iterate_block()` or by printing an areablock). Normal (non-sandboxed) page and snippet rendering is unaffected.
 
