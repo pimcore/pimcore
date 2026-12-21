@@ -37,6 +37,14 @@ class Dao extends Model\Dao\AbstractDao
             'index' => $this->model->getIndex(),
             'fieldname' => $this->model->getFieldname(),
         ];
+        $context = [
+            'containerType' => 'fieldcollection',
+            'containerKey' => $this->model->getType(),
+            'fieldname' => $this->model->getFieldname(),
+            'index' => $this->model->getIndex(),
+        ];
+        // the collection rewrites all of its items on every save, only the item knows whether it was stored before
+        $isUpdate = $this->model->isStored();
 
         foreach ($this->model->getDefinition()->getFieldDefinitions() as $fieldName => $fd) {
             $getter = 'get' . ucfirst($fieldName);
@@ -47,15 +55,11 @@ class Dao extends Model\Dao\AbstractDao
                 }
 
                 // for fieldtypes which have their own save algorithm eg. relational data types, ...
-                $index = $this->model->getIndex();
+                // isUpdate is not passed on: it also decides between insert and update there, and the rows of the
+                // collection were just deleted
                 $params = array_merge($params, [
                     'saveRelationalData' => $saveRelationalData,
-                    'context' => [
-                        'containerType' => 'fieldcollection',
-                        'containerKey' => $this->model->getType(),
-                        'fieldname' => $this->model->getFieldname(),
-                        'index' => $index,
-                    ],
+                    'context' => $context,
                 ]);
 
                 if ($fd instanceof Model\DataObject\ClassDefinition\Data\Relations\AbstractRelations
@@ -71,6 +75,9 @@ class Dao extends Model\Dao\AbstractDao
                 $fieldDefinitionParams = [
                     'owner' => $this->model, //\Pimcore\Model\DataObject\Fieldcollection\Data\Dao
                     'fieldname' => $fd->getName(),
+                    // default values apply to an item that was never stored only
+                    'isUpdate' => $isUpdate,
+                    'context' => $context,
                 ];
                 if (is_array($fd->getColumnType())) {
                     $insertDataArray = $fd->getDataForResource($this->model->$getter(), $object, $fieldDefinitionParams);
@@ -87,5 +94,9 @@ class Dao extends Model\Dao\AbstractDao
         }
 
         $this->db->insert($tableName, Helper::quoteDataIdentifiers($this->db, $data));
+
+        // the default values were written into the item as well, so a retry after a failed transaction stores the
+        // same values although the item counts as stored by then
+        $this->model->markStored();
     }
 }

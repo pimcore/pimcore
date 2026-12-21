@@ -18,6 +18,7 @@ use Pimcore\Model\DataObject;
 use Pimcore\Model\DataObject\ClassDefinition;
 use Pimcore\Model\DataObject\Fieldcollection\Definition;
 use Pimcore\Tests\Support\Helper\DataType\CustomValueObjectField;
+use Pimcore\Tests\Support\Util\DefaultValueGenerator\ContextReportingDefaultValueGenerator;
 use Pimcore\Tests\Support\Util\OptionsProvider\DefaultingOptionsProvider;
 
 class Model extends AbstractDefinitionHelper
@@ -1146,6 +1147,85 @@ class Model extends AbstractDefinitionHelper
             $root->addChild($panel);
 
             $class = $this->createClass($name, $root, $filename, false, 'CWM');
+        }
+
+        return $class;
+    }
+
+    /**
+     * Sets up a field collection whose fields have default values and a default value generator
+     *
+     * @throws Exception
+     */
+    public function setupFieldcollection_DefaultValueTest(
+        string $name = 'DefaultValueTest',
+        string $filename = 'fieldcollection_DefaultValueTest_export.json'
+    ): ?Definition {
+        /** @var ClassManager $cm */
+        $cm = $this->getClassManager();
+
+        if (!$definition = $cm->getFieldcollection($name)) {
+            $root = new \Pimcore\Model\DataObject\ClassDefinition\Layout\Panel('root');
+            $panel = (new \Pimcore\Model\DataObject\ClassDefinition\Layout\Panel())->setName('MyLayout');
+
+            $panel->addChild($this->createDataChild('input', 'plainInput'));
+
+            /** @var ClassDefinition\Data\Input $inputWithDefault */
+            $inputWithDefault = $this->createDataChild('input', 'inputWithDefault');
+            $inputWithDefault->setDefaultValue('default');
+            $panel->addChild($inputWithDefault);
+
+            /** @var ClassDefinition\Data\Input $inputWithGenerator */
+            $inputWithGenerator = $this->createDataChild('input', 'inputWithGenerator');
+            $inputWithGenerator->setDefaultValueGenerator(ContextReportingDefaultValueGenerator::class);
+            $panel->addChild($inputWithGenerator);
+
+            /** @var ClassDefinition\Data\Input $mandatoryInputWithDefault */
+            $mandatoryInputWithDefault = $this->createDataChild('input', 'mandatoryInputWithDefault', true);
+            $mandatoryInputWithDefault->setDefaultValue('default');
+            $panel->addChild($mandatoryInputWithDefault);
+
+            /** @var ClassDefinition\Data\Numeric $numericWithZeroDefault */
+            $numericWithZeroDefault = $this->createDataChild('numeric', 'numericWithZeroDefault');
+            $numericWithZeroDefault->setDefaultValue(0);
+            $panel->addChild($numericWithZeroDefault);
+
+            $lFields = new \Pimcore\Model\DataObject\ClassDefinition\Data\Localizedfields();
+            $lFields->setName('localizedfields');
+            /** @var ClassDefinition\Data\Input $localizedInputWithDefault */
+            $localizedInputWithDefault = $this->createDataChild('input', 'linputWithDefault');
+            $localizedInputWithDefault->setDefaultValue('ldefault');
+            $lFields->addChild($localizedInputWithDefault);
+            $panel->addChild($lFields);
+
+            $root->addChild($panel);
+            $definition = $this->createFieldcollection($name, $root, $filename);
+        }
+
+        return $definition;
+    }
+
+    /**
+     * Sets up a class with a field collection of the type DefaultValueTest
+     *
+     * @throws Exception
+     */
+    public function setupPimcoreClass_FieldcollectionDefaultValue(
+        string $name = 'FieldcollectionDefaultValue',
+        string $filename = 'class_FieldcollectionDefaultValue_export.json'
+    ): ?DataObject\ClassDefinitionInterface {
+        /** @var ClassManager $cm */
+        $cm = $this->getClassManager();
+
+        if (!$class = $cm->getClass($name)) {
+            $root = new \Pimcore\Model\DataObject\ClassDefinition\Layout\Panel('root');
+            $panel = (new \Pimcore\Model\DataObject\ClassDefinition\Layout\Panel())->setName('MyLayout');
+            $panel->addChild($this->createDataChild('input'));
+            $panel->addChild($this->createDataChild('fieldcollections', 'items')
+                ->setAllowedTypes(['DefaultValueTest']));
+            $root->addChild($panel);
+
+            $class = $this->createClass($name, $root, $filename, false, 'FCDV');
         }
 
         return $class;

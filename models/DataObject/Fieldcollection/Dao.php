@@ -68,6 +68,7 @@ class Dao extends Model\Dao\AbstractDao
                 $collection->setIndex($result['index']);
                 $collection->setFieldname($result['fieldname']);
                 $collection->setObject($object);
+                $collection->markStored();
 
                 foreach ($fieldDefinitions as $key => $fd) {
                     $params = [

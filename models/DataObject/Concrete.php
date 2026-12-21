@@ -25,6 +25,7 @@ use Pimcore\Model;
 use Pimcore\Model\DataObject;
 use Pimcore\Model\DataObject\ClassDefinition\Data\AdvancedManyToManyObjectRelation;
 use Pimcore\Model\DataObject\ClassDefinition\Data\AdvancedManyToManyRelation;
+use Pimcore\Model\DataObject\ClassDefinition\Data\Fieldcollections;
 use Pimcore\Model\DataObject\ClassDefinition\Data\LazyLoadingSupportInterface;
 use Pimcore\Model\DataObject\ClassDefinition\Data\Link;
 use Pimcore\Model\DataObject\ClassDefinition\Data\ManyToManyObjectRelation;
@@ -192,7 +193,15 @@ class Concrete extends DataObject implements LazyLoadedFieldsInterface
                         if ($fd instanceof Link) {
                             $params['resetInvalidFields'] = true;
                         }
-                        $fd->checkValidity($value, $omitMandatoryCheck, $params);
+                        // the items of a collection created in code get this object only when they are saved,
+                        // the collection needs it to tell whether the default value of an empty field applies
+                        $fd->checkValidity(
+                            $value,
+                            $omitMandatoryCheck,
+                            $fd instanceof Fieldcollections
+                                ? [...$params, 'object' => $this]
+                                : $params
+                        );
                     } catch (Exception $e) {
                         if ($this->getClass()->getAllowInherit() && $fd->supportsInheritance() && $fd->isEmpty($value)) {
                             //try again with parent data when inheritance is activated

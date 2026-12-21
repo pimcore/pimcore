@@ -204,6 +204,12 @@ class Fieldcollections extends Data implements CustomResourcePersistingInterface
                 $collection->setFieldname($this->getName());
                 $collection->setValues($collectionData);
 
+                $storedItem = $this->getStoredItem($object, $oIndex, $collectionKey);
+                if ($storedItem !== null) {
+                    // an item sent with its original index is the stored item, its emptied fields get no default
+                    $collection->markStored($storedItem->isStored());
+                }
+
                 $values[] = $collection;
 
                 $count++;
@@ -213,6 +219,22 @@ class Fieldcollections extends Data implements CustomResourcePersistingInterface
         $container = new DataObject\Fieldcollection($values, $this->getName());
 
         return $container;
+    }
+
+    /**
+     * The stored item an item sent from the edit mode stands for: the one at its original index, if of the same type
+     */
+    private function getStoredItem(?Concrete $object, mixed $originalIndex, string $type): ?AbstractData
+    {
+        $originalIndex = filter_var($originalIndex, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE);
+        if ($object === null || $originalIndex === null) {
+            return null;
+        }
+
+        $container = $object->{'get' . ucfirst($this->getName())}();
+        $storedItem = $container instanceof DataObject\Fieldcollection ? $container->get($originalIndex) : null;
+
+        return $storedItem?->getType() === $type ? $storedItem : null;
     }
 
     /**
@@ -418,7 +440,12 @@ class Fieldcollections extends Data implements CustomResourcePersistingInterface
                             try {
                                 $getter = 'get' . ucfirst($fd->getName());
                                 if (!$fd instanceof CalculatedValue) {
-                                    $fd->checkValidity($item->$getter(), false, $params);
+                                    $value = $item->$getter();
+                                    $fd->checkValidity(
+                                        $value,
+                                        $this->willApplyDefaultValue($fd, $value, $item, $idx, $params),
+                                        $params
+                                    );
                                 }
                             } catch (Model\Element\ValidationException $ve) {
                                 $ve->addContext($this->getName() . '-' . $idx);
@@ -450,6 +477,34 @@ class Fieldcollections extends Data implements CustomResourcePersistingInterface
                 throw (new StructuredValidationException($message))->addViolations(...$violations);
             }
         }
+    }
+
+    /**
+     * Whether a field of an item gets its default value when the item is saved, so its mandatory check is left out,
+     * like for a new object in Concrete::updateObject(): the item was never stored, the field is empty and it has a
+     * default that applies. Without an object to resolve the default for, the mandatory check stays.
+     *
+     * @param array<string, mixed> $params
+     */
+    private function willApplyDefaultValue(Data $fd, mixed $value, AbstractData $item, int $index, array $params): bool
+    {
+        // the same emptiness as Concrete::updateObject() uses for the fields of an object
+        if ($item->isStored() || !(empty($value) || $fd->isEmpty($value))) {
+            return false;
+        }
+
+        // an item created in code gets its object only when it is saved, the object that is saved hands itself over
+        $object = $params['object'] ?? $item->getObject();
+        if (!$object instanceof Concrete) {
+            return false;
+        }
+
+        return $fd->hasApplicableDefaultValue($object, [
+            'containerType' => 'fieldcollection',
+            'containerKey' => $item->getType(),
+            'fieldname' => $this->getName(),
+            'index' => $index,
+        ]);
     }
 
     public function preGetData(mixed $container, array $params = []): mixed

@@ -11,6 +11,14 @@
     ```
     Adapters other than `sql` are not affected: an adapter that is not listed in `enabled_adapters` is still enabled. See [Custom Reports](../06_Reporting/01_Custom_Reports.md#enablingdisabling-adapters).
 
+### [DataObjects]
+- [Field Collections] The default values and default value generators of the fields inside a field collection item are now applied when the item is saved for the first time, on a new and on an existing object, whether the item was added in Studio or created in PHP code. Before, they were not applied at all, except for the localized fields of an item. An item that was saved before keeps its values, so a field emptied there stays empty. What to check after the update:
+    - Code that adds new items with an empty field that has a default now stores the default. Code that builds the whole collection from new items on every save, as imports usually do, stores it on every save, because every item is new. This includes `Fieldcollections::denormalize()` and the field collection input of the `pimcore/data-hub` GraphQL mutations. To keep a stored field empty, change the stored item (`$object->getMyCollection()->get($index)`) instead of replacing it by a new one.
+    - A mandatory field with a default value or a default value generator no longer blocks saving a new item in which it is empty, as for the fields of a new object. In an item that was saved before, it is still checked.
+    - The localized fields of an item follow the same rule. Before, an empty localized field with a default inside a saved item got the default again whenever a language of the item had changed, and one with several columns (e.g. a quantity value) on every save. Such a field now stays empty once emptied.
+    - Studio saves an item it matches to a saved one (by the `index` it sent out with the item, or by its position) as a saved item, and any other one as a new item. This needs the `pimcore/studio-backend-bundle` release of the same Pimcore version: with an older one, Studio saves every item as a new one, and an emptied field with a default gets its default again on every save.
+    - Versions and cache entries written before the update count as saved items, so no stored data changes by itself. A draft with a new item, saved after the update, applies the defaults when it is published. The item records this in the new `@internal` methods `Fieldcollection\Data\AbstractData::isStored()` and `markStored()` and in the property `$__stored`; a field collection with a field named `__stored` is not supported.
+
 ### [Documents]
 - [BC-Break][Twig] The Twig function `pimcore_block()`, deprecated since Pimcore 11.5, was removed. Rendering a template that still calls it (in any spelling of the name, e.g. `pimcore_Block()`) throws an exception that names the replacement. Use the `pimcoreblock` tag, or the `pimcoremanualblock` tag for the manual mode, instead:
   ```twig

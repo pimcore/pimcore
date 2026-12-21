@@ -144,6 +144,13 @@ class Dao extends Model\Dao\AbstractDao
         $this->model->_setOwnerFieldname('localizedfields');
         $this->model->_setOwnerLanguage(null);
 
+        // whether the default values of the fields are left out. A field collection rewrites all of its items on
+        // every save, so there only the item knows whether it was stored before. This is not isUpdate: that one
+        // decides which languages are written and between insert and update below.
+        $isDefaultValueUpdate = $params['owner'] instanceof DataObject\Fieldcollection\Data\AbstractData
+            ? $params['owner']->isStored()
+            : ($params['isUpdate'] ?? false);
+
         /** @var DataObject\ClassDefinition\Data\Localizedfields $localizedfields */
         $localizedfields = $container->getFieldDefinition('localizedfields');
         $fieldDefinitions = $localizedfields->getFieldDefinitions(
@@ -222,7 +229,7 @@ class Dao extends Model\Dao\AbstractDao
                         }
                         if ($fd instanceof ResourcePersistenceAwareInterface) {
                             if (is_array($fd->getColumnType())) {
-                                $fieldDefinitionParams = $this->getFieldDefinitionParams($fieldName, $language, ['isUpdate' => ($params['isUpdate'] ?? false)]);
+                                $fieldDefinitionParams = $this->getFieldDefinitionParams($fieldName, $language, ['isUpdate' => $isDefaultValueUpdate]);
                                 $insertDataArray = $fd->getDataForResource(
                                     $this->model->getLocalizedValue($fieldName, $language, true),
                                     $object,
@@ -231,14 +238,10 @@ class Dao extends Model\Dao\AbstractDao
                                 $insertData = array_merge($insertData, $insertDataArray);
                                 $this->model->setLocalizedValue($fieldName, $fd->getDataFromResource($insertDataArray, $object, $fieldDefinitionParams), $language, false);
                             } else {
-                                $isUpdate = $params['isUpdate'] ?? false;
-                                if ($context['containerType'] === 'fieldcollection') {
-                                    $isUpdate = $this->model->getDirtyLanguages() === null;
-                                }
                                 $fieldDefinitionParams = $this->getFieldDefinitionParams(
                                     $fieldName,
                                     $language,
-                                    ['isUpdate' => $isUpdate]
+                                    ['isUpdate' => $isDefaultValueUpdate]
                                 );
                                 $insertData[$fd->getName()] = $fd->getDataForResource(
                                     $this->model->getLocalizedValue($fieldName, $language, true),

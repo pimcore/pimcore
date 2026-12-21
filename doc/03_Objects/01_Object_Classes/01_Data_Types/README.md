@@ -170,6 +170,11 @@ The data is persisted according to the following rules.
 3. ***With inheritance and existing parent value***: no value is persisted to store table, 
 inherited value is persisted to query table, inheritance is active
 
+Inside a [field collection](./35_Fieldcollections.md) item, the default value is persisted when the item is saved for
+the first time, on a new and on an existing object. An item that was saved before keeps its values, so a field that
+was emptied there stays empty. A mandatory field with a default value does not block saving a new item, as for a new
+object.
+
 A default value generator is a class which implements `\Pimcore\Model\DataObject\ClassDefinition\DefaultValueGeneratorInterface`. This class can generate a value based on the current data of an object.
 See [Calculated Value](./10_Calculated_Value_Type.md) for an overview of contextual information.
 
