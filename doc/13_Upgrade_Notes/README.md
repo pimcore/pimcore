@@ -2,6 +2,9 @@
 
 ## Pimcore 2027.1.0
 
+### [Core]
+- [System Settings] New command `bin/console pimcore:config:copy-to-settings-store` copies the system settings (and the settings that bundles register with it, such as the appearance and branding settings of Pimcore Studio) from the Symfony configuration into the settings store. Run it before setting `write_target` and `read_target` of `pimcore.config_location.system_settings` to `settings-store`: with the read target `settings-store` and no entry in the settings store, the settings saved in `var/config/system_settings` are not loaded and the defaults are read instead. An existing entry is only replaced with `--force`; `--dry-run` writes nothing. Bundles add their settings with a service implementing the new interface `Pimcore\Config\SettingsStoreCopy\ConfigProviderInterface`. See [System Settings](../08_Development_Details/01_Configuration/02_System_Settings.md#switching-from-symfony-configuration-to-the-settings-store).
+
 ### [Custom Reports]
 - [Security] The built-in `sql` Custom Report adapter is now **disabled by default**: `pimcore_custom_reports.enabled_adapters.sql` defaults to `false` (it was `true`). With it enabled, any user holding the `reports_config` permission can define a report with an arbitrary `SELECT` statement and read any table of the application database through it, including tables that were never meant to be exposed to report editors. Existing reports of the type `sql` can no longer be loaded or run after the upgrade, as long as the adapter stays disabled. If your project needs them, enable the adapter again explicitly and make sure that only trusted users hold the `reports_config` permission:
     ```yaml

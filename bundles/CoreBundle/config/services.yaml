@@ -391,6 +391,16 @@ services:
     Pimcore\SystemSettingsConfig:
         public: true
 
+    #
+    # Copying settings into the settings store (bin/console pimcore:config:copy-to-settings-store)
+    #
+    Pimcore\Config\SettingsStoreCopy\SettingsStoreGatewayInterface:
+        class: Pimcore\Config\SettingsStoreCopy\SettingsStoreGateway
+
+    Pimcore\Config\SettingsStoreCopy\SystemSettingsConfigProvider:
+        arguments:
+            $config: '%pimcore.config%'
+
 
     #
     # Notification Services

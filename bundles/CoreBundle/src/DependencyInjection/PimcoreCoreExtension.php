@@ -19,6 +19,7 @@ use Pimcore;
 use Pimcore\Bundle\CoreBundle\EventListener\TranslationDebugListener;
 use Pimcore\Bundle\InstallBundle\Installer;
 use Pimcore\Cdn\AssetWebPath;
+use Pimcore\Config\SettingsStoreCopy\ConfigProviderInterface;
 use Pimcore\Controller\Config\Template\BundleTemplateProvider;
 use Pimcore\Controller\Config\Template\ProjectTemplateProvider;
 use Pimcore\Extension\Document\Areabrick\Attribute\AsAreabrick;
@@ -147,6 +148,9 @@ final class PimcoreCoreExtension extends ConfigurableExtension implements Prepen
 
         $container->registerForAutoconfiguration(ReferenceTranslatorInterface::class)
             ->addTag('pimcore.classificationstore.reference_translator');
+
+        $container->registerForAutoconfiguration(ConfigProviderInterface::class)
+            ->addTag('pimcore.config.settings_store_copy_provider');
 
         // set default domain for router to main domain if configured
         // this will be overridden from the request in web context but is handy for CLI scripts
