@@ -2,12 +2,20 @@
 
 ## Pimcore 2026.4.0
 
+### [Assets] Image thumbnail callback options only accept closures
+
+The `pictureCallback` and `sourceCallback` options of `Pimcore\Model\Asset\Image\Thumbnail::getHtml()` and the
+`imgCallback` option of `getHtml()` and `getImageTag()` are now only applied when their value is a `Closure`. String
+callables (e.g. `'my_function'` or `'MyClass::method'`) and array callables are ignored. Use a closure or the first-class callable syntax
+(e.g. `my_function(...)`) instead.
+
 ### [Mail] Twig rendering of mail content
 
-- When an Email document is rendered, the `{` character in string params (also in nested arrays) is replaced by
-  the HTML entity `&#123;` for the document template, so values printed by the template are not evaluated as Twig
-  afterwards. Mail clients display it as `{`. A document template that compares or measures such values sees the
-  encoded string. Placeholders in the document's editables still receive the original params.
+- When an Email document is rendered, the `{` character in string params (also in nested arrays) is replaced by an
+  internal placeholder for the document template, so values printed by the template are not evaluated as Twig
+  afterwards; the placeholder is turned back into `{` after that second pass. A document template that compares or
+  measures such values sees the placeholder, not the original string. Placeholders in the document's editables still
+  receive the original params.
 - New methods `Pimcore\Mail::disableTwigRendering()`, `enableTwigRendering()` and `isTwigRenderingEnabled()`: when
   disabled, the subject, html and text are used exactly as set. By default the rendering stays enabled.
   The workflow notification mail and the application logger error mail now use it.

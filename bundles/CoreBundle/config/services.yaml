@@ -227,9 +227,14 @@ services:
     # Static wiring: the queue-aware adapters always decorate the flysystem adapters; the runtime
     # `enabled` flag (last argument) makes every public method a pass-through when the feature is
     # off, so a disabled install never touches the storage_operation_queue repository/table.
+    # A storage using the flysystem `lazy` adapter has no `flysystem.adapter.<storage>` service to
+    # decorate (it only forwards to another storage chosen at runtime): `decoration_on_invalid:
+    # ignore` leaves it undecorated instead of failing the container compilation, and
+    # StorageQueueStoragePass refuses such a storage while the queue is enabled.
     pimcore.asset.storage_queue.adapter.asset:
         class: Pimcore\Asset\StorageQueue\QueueAwareStorageAdapter
         decorates: flysystem.adapter.pimcore.asset.storage
+        decoration_on_invalid: ignore
         arguments:
             - '@.inner'
             - '@Pimcore\Asset\StorageQueue\StorageOperationQueueRepositoryInterface'
@@ -240,6 +245,7 @@ services:
     pimcore.asset.storage_queue.adapter.thumbnail:
         class: Pimcore\Asset\StorageQueue\QueueAwareStorageAdapter
         decorates: flysystem.adapter.pimcore.thumbnail.storage
+        decoration_on_invalid: ignore
         arguments:
             - '@.inner'
             - '@Pimcore\Asset\StorageQueue\StorageOperationQueueRepositoryInterface'
@@ -250,6 +256,7 @@ services:
     pimcore.asset.storage_queue.adapter.asset_cache:
         class: Pimcore\Asset\StorageQueue\QueueAwareStorageAdapter
         decorates: flysystem.adapter.pimcore.asset_cache.storage
+        decoration_on_invalid: ignore
         arguments:
             - '@.inner'
             - '@Pimcore\Asset\StorageQueue\StorageOperationQueueRepositoryInterface'
@@ -261,9 +268,9 @@ services:
         class: Pimcore\Asset\StorageQueue\StorageOperationQueueProcessor
         arguments:
             - !service_locator
-                asset: '@pimcore.asset.storage_queue.adapter.asset.inner'
-                thumbnail: '@pimcore.asset.storage_queue.adapter.thumbnail.inner'
-                asset_cache: '@pimcore.asset.storage_queue.adapter.asset_cache.inner'
+                asset: '@?pimcore.asset.storage_queue.adapter.asset.inner'
+                thumbnail: '@?pimcore.asset.storage_queue.adapter.thumbnail.inner'
+                asset_cache: '@?pimcore.asset.storage_queue.adapter.asset_cache.inner'
             - '@Pimcore\Asset\StorageQueue\StorageOperationQueueRepositoryInterface'
             - '@logger'
 

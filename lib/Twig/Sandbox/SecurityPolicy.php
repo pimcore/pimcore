@@ -50,6 +50,7 @@ final class SecurityPolicy implements SecurityPolicyInterface
         'Pimcore\\Twig\\Extension\\Templating\\Placeholder\\AbstractExtension' => [
             '/^(uasort|uksort|setIteratorClass|exchangeArray)$/iD',
         ],
+        'Pimcore\\Navigation\\Container' => ['/^(add|set|remove|clear|notify|factory|__(construct|set|unset))/i'],
     ];
 
     /**

@@ -112,8 +112,11 @@ class Text extends Model\DataObject\ClassDefinition\Layout implements Model\Data
         $context['layout'] = $this;
 
         if ($renderer instanceof DynamicTextLabelInterface) {
-            $result = $renderer->renderLayoutText($this->renderingData, $object, $context);
-            $this->html = $result;
+            // The renderer output is final text that may contain element data. It must never be compiled as a
+            // template; only the static html of the class definition is rendered with Twig.
+            $this->html = $renderer->renderLayoutText($this->renderingData, $object, $context);
+
+            return $this;
         }
 
         trigger_deprecation('pimcore/pimcore', '12.3', 'Retrieving "pimcore.templating.engine.delegating" from the container is deprecated and will be removed in 13.0. Inject Twig\Environment directly instead.');
