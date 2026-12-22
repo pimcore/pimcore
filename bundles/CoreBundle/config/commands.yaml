@@ -25,6 +25,12 @@ services:
             $translators: !tagged_iterator pimcore.classificationstore.reference_translator
         tags: ['console.command']
 
+    # the settings are every service implementing Pimcore\Config\SettingsStoreCopy\ConfigProviderInterface, in any bundle
+    Pimcore\Bundle\CoreBundle\Command\CopyConfigToSettingsStoreCommand:
+        arguments:
+            $providers: !tagged_iterator pimcore.config.settings_store_copy_provider
+        tags: ['console.command']
+
     Pimcore\Bundle\CoreBundle\Command\Bundle\Helper\PostStateChange:
         arguments:
             - '@Pimcore\Cache\Symfony\CacheClearer'

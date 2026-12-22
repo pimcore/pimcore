@@ -292,14 +292,25 @@ class SystemSettingsConfig
     private static function getConfigValuesFromContainer(): array
     {
         $containerConfig = \Pimcore\Config::getSystemConfiguration();
-        $data = [
+        $data = self::extractSystemSettings($containerConfig);
+
+        return ['containerConfig' =>$containerConfig, 'config' => $data];
+    }
+
+    /**
+     * The sections of the `pimcore` configuration that make up the system settings, as they are
+     * read from the container when the settings store holds no system settings.
+     *
+     * @internal
+     */
+    public static function extractSystemSettings(array $containerConfig): array
+    {
+        return [
             'general' => $containerConfig['general'],
             'documents' => $containerConfig['documents'],
             'objects' => $containerConfig['objects'],
             'assets' => $containerConfig['assets'],
             'email' => $containerConfig['email'],
         ];
-
-        return ['containerConfig' =>$containerConfig, 'config' => $data];
     }
 }
