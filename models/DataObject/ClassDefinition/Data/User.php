@@ -14,7 +14,6 @@ declare(strict_types=1);
 namespace Pimcore\Model\DataObject\ClassDefinition\Data;
 
 use Exception;
-use Pimcore;
 use Pimcore\Model;
 use Pimcore\Model\DataObject;
 use Pimcore\Model\DataObject\ClassDefinition\DynamicOptionsProvider\UserOptionsProvider;
@@ -30,22 +29,6 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
      * @internal
      */
     public bool $unique = false;
-
-    /**
-     * @internal
-     *
-     * @return $this
-     */
-    protected function init(): static
-    {
-        //loads select list options
-        $options = $this->getOptions();
-        if (Pimcore::inAdmin() || empty($options)) {
-            $this->configureOptions();
-        }
-
-        return $this;
-    }
 
     /**
      * @see ResourcePersistenceAwareInterface::getDataFromResource
@@ -74,7 +57,6 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
      */
     public function getDataForResource(mixed $data, ?DataObject\Concrete $object = null, array $params = []): ?string
     {
-        $this->init();
         if (!empty($data)) {
             try {
                 $this->checkValidity($data, true, $params);
@@ -94,18 +76,17 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
         $list = new Model\User\Listing();
         $list->setOrder('asc');
         $list->setOrderKey('name');
-        $users = $list->load();
 
         $options = [];
-        foreach ($users as $user) {
-            $value = $user->getName();
-            $first = $user->getFirstname();
-            $last = $user->getLastname();
+        foreach ($list->getDao()->loadOptionRows() as $row) {
+            $value = $row['name'];
+            $first = $row['firstname'];
+            $last = $row['lastname'];
             if (!empty($first) || !empty($last)) {
                 $value .= ' (' . $first . ' ' . $last . ')';
             }
             $options[] = [
-                'value' => $user->getId(),
+                'value' => (int) $row['id'],
                 'key' => $value,
             ];
         }
@@ -461,13 +442,7 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
 
     public static function __set_state(array $data): static
     {
-        $obj = parent::__set_state($data);
-
-        if (Pimcore::inAdmin()) {
-            $obj->configureOptions();
-        }
-
-        return $obj;
+        return parent::__set_state($data);
     }
 
     public function __sleep(): array
@@ -478,10 +453,37 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
         return array_keys($vars);
     }
 
-    public function __wakeup(): void
+    public function enrichFieldDefinition(array $context = []): static
     {
-        //loads select list options
-        $this->init();
+        parent::enrichFieldDefinition($context);
+        $this->configureOptionsIfUnresolved();
+
+        return $this;
+    }
+
+    public function enrichLayoutDefinition(?Concrete $object, array $context = []): static
+    {
+        parent::enrichLayoutDefinition($object, $context);
+        $this->configureOptionsIfUnresolved();
+
+        return $this;
+    }
+
+    /**
+     * Enrichment is not a load hook: FieldDefinitionEnrichmentModelTrait::getFieldDefinitions() and
+     * getFieldDefinition() enrich definitions that the runtime cache already holds, and Concrete\Dao::getData()
+     * calls getFieldDefinitions() for every object it loads, so in the admin context a definition is enriched
+     * once per read rather than once per load. The list this definition has already resolved is therefore
+     * reused for the rest of the request, which is as long as it can be trusted anyway: a definition loaded
+     * from the class cache starts with null options, because __sleep() and resolveBlockedVars() keep them out
+     * of the serialized definition. Both enrichment methods share the result - they are reached in either
+     * order and resolve the same list, which has no object and no layout in it.
+     */
+    private function configureOptionsIfUnresolved(): void
+    {
+        if ($this->getOptions() === null) {
+            $this->configureOptions();
+        }
     }
 
     public function jsonSerialize(): mixed

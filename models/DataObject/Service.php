@@ -951,7 +951,18 @@ class Service extends Model\Element\Service
             if (!$definition->useConfiguredOptions() && $optionsProvider instanceof SelectOptionsProviderInterface) {
                 $_options = $optionsProvider->getOptions(['fieldname' => $definition->getName()], $definition);
             } else {
-                $_options = $definition->getOptions();
+                // A field type that builds its option list from system state - "user" is one - resolves it
+                // while its field definition is enriched, and enrichment is suppressed outside the admin
+                // context (see FieldDefinitionEnrichmentModelTrait::suppressEnrichment()). This is an
+                // explicit read of that list, so resolve it here for the callers that live outside it.
+                // Select and Multiselect both implement FieldDefinitionEnrichmentInterface, so no check
+                // for it is needed. A definition that has an options provider is the branch above, and
+                // the only thing enrichment resolves for it is that same provider, so it is left alone here.
+                if ($definition->getOptions() === null && !$definition->getOptionsProviderClass()) {
+                    $definition->enrichFieldDefinition();
+                }
+
+                $_options = $definition->getOptions() ?? [];
             }
 
             foreach ($_options as $option) {
