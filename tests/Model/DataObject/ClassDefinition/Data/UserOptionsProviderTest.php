@@ -265,6 +265,53 @@ class UserOptionsProviderTest extends ModelTestCase
         $this->assertSame($before, $field->getOptions());
     }
 
+    public function testTheFullListIsResolvedOncePerDefinitionAndReusedAfterThat(): void
+    {
+        // enrichment is not a once-per-request event: every unsuppressed field definition lookup
+        // enriches, a localized getter reaches that path on every read and the layout narrowing
+        // reaches it once per language, so a list resolved per call is one user listing per read
+        $provider = $this->resolveProvider();
+        $field = $this->classField();
+        $context = $this->lookupContext();
+        $context['purpose'] = 'fielddefinition';
+
+        $first = $provider->getOptions($context, $field);
+        $this->assertSame($this->allBackendUserIds(), $this->optionValues($first));
+
+        $added = $this->createUser('after-the-first-enrichment');
+        $again = $provider->getOptions($context, $field);
+
+        $this->assertSame($first, $again, 'the user listing ran again for the same definition');
+        $this->assertNotContains((int) $added->getId(), $this->optionValues($again));
+
+        // and it is this definition's list, not a list for every user field: one that has not
+        // resolved one yet still gets the users there are now
+        $fresh = (new UserField())->setName(self::FIELD);
+        $this->assertContains(
+            (int) $added->getId(),
+            $this->optionValues($provider->getOptions($context, $fresh))
+        );
+    }
+
+    public function testANarrowedLayoutIsNotHandedBackAsTheFullList(): void
+    {
+        $provider = $this->resolveProvider();
+        $field = $this->classField();
+        $expected = $this->allBackendUserIds();
+        $context = $this->lookupContext();
+        $context['purpose'] = 'fielddefinition';
+
+        $this->assertSame($expected, $this->optionValues($provider->getOptions($context, $field)));
+
+        // the layout enrichment leaves the narrowed list on the definition's own options
+        $field->enrichLayoutDefinition($this->object);
+        $this->assertCount(1, $field->getOptions());
+
+        // so a reused list read back off those options would name the users one object holds as
+        // every backend user
+        $this->assertSame($expected, $this->optionValues($provider->getOptions($context, $field)));
+    }
+
     public function testOptionsNeedNoUserManagementPermission(): void
     {
         $this->setBackendUser($this->createUser('objects-only', '', '', ['objects']));

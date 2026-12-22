@@ -16,9 +16,22 @@ namespace Pimcore\Model\DataObject\ClassDefinition\DynamicOptionsProvider;
 use Pimcore\Model\DataObject\ClassDefinition\Data;
 use Pimcore\Model\DataObject\ClassDefinition\Data\User;
 use Pimcore\Model\DataObject\Concrete;
+use WeakMap;
 
 class UserOptionsProvider implements SelectOptionsProviderInterface
 {
+    /**
+     * The full list, per definition it has already been resolved for.
+     *
+     * @var WeakMap<User, array<int, array{value: int, key: string}>>
+     */
+    private WeakMap $fullOptions;
+
+    public function __construct()
+    {
+        $this->fullOptions = new WeakMap();
+    }
+
     public function getOptions(array $context, Data $fieldDefinition): array
     {
         if (!$fieldDefinition instanceof User) {
@@ -43,13 +56,38 @@ class UserOptionsProvider implements SelectOptionsProviderInterface
             }
         }
 
-        // configureOptions() writes to the (cached) definition, so put back what it held
-        $previous = $fieldDefinition->getOptions();
-        $fieldDefinition->configureOptions();
-        $options = $fieldDefinition->getOptions() ?? [];
-        $fieldDefinition->setOptions($previous);
+        return $this->getFullOptions($fieldDefinition);
+    }
 
-        return $options;
+    /**
+     * The option per backend user, resolved once per definition and reused after that.
+     *
+     * Reused because enrichment is not a once-per-request event: FieldDefinitionEnrichmentModelTrait
+     * enriches on every unsuppressed field definition lookup, a localized getter reaches that path
+     * through Localizedfield::getLocalizedValue() on every read, and the layout narrowing itself
+     * reaches it once per language when it reads the values the holder holds. Resolving per call is
+     * one user listing per read; this is one per definition, which is what the definition's own load
+     * cost before this field had a provider.
+     *
+     * It is held HERE and not read back off the definition's options, which carry the full list
+     * only until a narrowed layout overwrites them - handing that narrowed list to the next field
+     * definition enrichment would name the users one object holds as every backend user. The map is
+     * keyed weakly, so an entry lives exactly as long as the definition it was resolved for: the
+     * runtime cache dropping a class definition drops this with it.
+     *
+     * @return array<int, array{value: int, key: string}>
+     */
+    private function getFullOptions(User $fieldDefinition): array
+    {
+        if (!isset($this->fullOptions[$fieldDefinition])) {
+            // configureOptions() writes to the (cached) definition, so put back what it held
+            $previous = $fieldDefinition->getOptions();
+            $fieldDefinition->configureOptions();
+            $this->fullOptions[$fieldDefinition] = $fieldDefinition->getOptions() ?? [];
+            $fieldDefinition->setOptions($previous);
+        }
+
+        return $this->fullOptions[$fieldDefinition];
     }
 
     /**
