@@ -118,24 +118,28 @@ class LongRunningHelperTest extends TestCase
     {
         $instance = new ReflectionProperty(RuntimeCache::class, 'instance');
         $tempInstance = new ReflectionProperty(RuntimeCache::class, 'tempInstance');
+        // No kernel rather than a throwing one: Xdebug's develop mode keeps the objects held by the frames an exception
+        // crossed, which would report a leak here.
+        $kernel = new ReflectionProperty(Pimcore::class, 'kernel');
         $previousInstance = $instance->getValue();
+        $previousKernel = $kernel->getValue();
 
         try {
-            $reference = $this->withShutDownGlobalKernel(function () use ($instance, $tempInstance): WeakReference {
-                $instance->setValue(null, null);
-                $tempInstance->setValue(null, null);
+            $kernel->setValue(null, null);
+            $instance->setValue(null, null);
+            $tempInstance->setValue(null, null);
 
-                $object = new stdClass();
-                RuntimeCache::set(self::KEY_REMOVE, $object);
+            $object = new stdClass();
+            RuntimeCache::set(self::KEY_REMOVE, $object);
+            $reference = WeakReference::create($object);
+            unset($object);
 
-                $this->helper->cleanUp();
-
-                return WeakReference::create($object);
-            });
+            $this->helper->cleanUp();
             gc_collect_cycles();
 
             $this->assertNull($reference->get());
         } finally {
+            $kernel->setValue(null, $previousKernel);
             $instance->setValue(null, $previousInstance);
         }
     }
