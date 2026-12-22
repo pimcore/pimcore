@@ -128,7 +128,7 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
     public function enrichFieldDefinition(array $context = []): static
     {
         parent::enrichFieldDefinition($context);
-        $this->configureOptions();
+        $this->configureOptionsIfUnresolved();
 
         return $this;
     }
@@ -136,9 +136,26 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
     public function enrichLayoutDefinition(?Concrete $object, array $context = []): static
     {
         parent::enrichLayoutDefinition($object, $context);
-        $this->configureOptions();
+        $this->configureOptionsIfUnresolved();
 
         return $this;
+    }
+
+    /**
+     * Enrichment is not a load hook: FieldDefinitionEnrichmentModelTrait::getFieldDefinitions() and
+     * getFieldDefinition() enrich definitions that the runtime cache already holds, and Concrete\Dao::getData()
+     * calls getFieldDefinitions() for every object it loads, so in the admin context a definition is enriched
+     * once per read rather than once per load. The list this definition has already resolved is therefore
+     * reused for the rest of the request, which is as long as it can be trusted anyway: a definition loaded
+     * from the class cache starts with null options, because __sleep() and resolveBlockedVars() keep them out
+     * of the serialized definition. Both enrichment methods share the result - they are reached in either
+     * order and resolve the same list, which has no object and no layout in it.
+     */
+    private function configureOptionsIfUnresolved(): void
+    {
+        if ($this->getOptions() === null) {
+            $this->configureOptions();
+        }
     }
 
     public function jsonSerialize(): mixed

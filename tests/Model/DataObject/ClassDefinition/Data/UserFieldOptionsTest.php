@@ -208,6 +208,37 @@ class UserFieldOptionsTest extends ModelTestCase
     }
 
     /**
+     * Enrichment runs on every read of a field definition in the admin context, not once per definition
+     * load - getFieldDefinitions() enriches definitions the runtime cache already holds, and
+     * Concrete\Dao::getData() calls it for every object it loads. So N reads of one definition must still
+     * cost one option query, through either enrichment method.
+     */
+    public function testRepeatedAdminReadsBuildTheOptionListOnce(): void
+    {
+        $this->populateUsers(self::SMALL_POPULATION);
+        $expected = $this->expectedOptions();
+
+        Pimcore::setAdminMode();
+        // the state a request starts in: a definition nobody has enriched
+        $class = ClassDefinition::getById(self::CLASS_ID, true);
+
+        $first = $this->userStatementsOf(function () use ($class, $expected): void {
+            $this->assertSame($expected, $class->getFieldDefinition(self::FIELD_NAME)->getOptions());
+        });
+
+        $again = $this->userStatementsOf(function () use ($class, $expected): void {
+            for ($i = 0; $i < 10; $i++) {
+                $this->assertSame($expected, $class->getFieldDefinitions()[self::FIELD_NAME]->getOptions());
+                $this->assertSame($expected, $class->getFieldDefinition(self::FIELD_NAME)->getOptions());
+                $this->assertSame($expected, $class->getFieldDefinition(self::FIELD_NAME)->enrichLayoutDefinition(null)->getOptions());
+            }
+        });
+
+        $this->assertCount(1, $first, 'the option list is built with one bounded query');
+        $this->assertSame([], $again, 'a resolved option list is not rebuilt by a further enrichment');
+    }
+
+    /**
      * The explicit read boundary - what DataObject\Service::getOptionsForSelectField() and, through it,
      * the pimcore_data_object_select_options() Twig function answer - resolves the list itself, because
      * enrichment is suppressed everywhere outside the admin context.
