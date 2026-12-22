@@ -15,6 +15,7 @@ namespace Pimcore\Model\DataObject\ClassDefinition\DynamicOptionsProvider;
 
 use Pimcore\Model\DataObject\ClassDefinition\Data;
 use Pimcore\Model\DataObject\ClassDefinition\Data\User;
+use Pimcore\Model\DataObject\Concrete;
 
 class UserOptionsProvider implements SelectOptionsProviderInterface
 {
@@ -31,9 +32,15 @@ class UserOptionsProvider implements SelectOptionsProviderInterface
                 return $heldValues;
             }
 
-            // the held value could not be read from this context: fall through to the full list,
-            // which is what the layout carried before, rather than hand the editor an empty one
-            // that would leave a held user rendered as its id
+            // the context does not address the holder (a field collection item, a classification
+            // store key): narrowing it would answer with a user that field does not hold, and an
+            // empty list leaves the stored id in the editor with no label. So the layout keeps the
+            // list it already carries - which is the full one, put there by init() on the load -
+            // and only resolves it again where there is none.
+            $carried = $fieldDefinition->getOptions();
+            if (!empty($carried)) {
+                return $carried;
+            }
         }
 
         // configureOptions() writes to the (cached) definition, so put back what it held
@@ -45,9 +52,30 @@ class UserOptionsProvider implements SelectOptionsProviderInterface
         return $options;
     }
 
+    /**
+     * Whether the list this returns is the same whatever object is in front of it.
+     *
+     * It is, everywhere but a layout this narrows to the users one object holds. Reporting it is
+     * what keeps a user field that is NOT narrowed - a classification store key, a field collection
+     * field - on the behaviour it had before it got a provider: {@see SelectionProviderTrait} leaves
+     * `dynamicOptions` false on it, so an option subset assigned to a key is still applied to it,
+     * and a consumer that only reads a static list (the Studio key configuration) still gets one.
+     */
     public function hasStaticOptions(array $context, Data $fieldDefinition): bool
     {
-        return false;
+        if (!$fieldDefinition instanceof User) {
+            return false;
+        }
+
+        if (($context['purpose'] ?? null) !== 'layout') {
+            return true;
+        }
+
+        // a layout lookup without an object narrows nothing, but it is also not this provider's
+        // answer for one: the full list is left to the callers that ask for it with a purpose of
+        // their own, rather than resolved on a definition build that has no editor in front of it
+        return ($context['object'] ?? null) instanceof Concrete
+            && !$fieldDefinition->narrowsLayoutOptions($context);
     }
 
     public function getDefaultValue(array $context, Data $fieldDefinition): ?string

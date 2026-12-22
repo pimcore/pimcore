@@ -12,7 +12,7 @@
     Adapters other than `sql` are not affected: an adapter that is not listed in `enabled_adapters` is still enabled. See [Custom Reports](../06_Reporting/01_Custom_Reports.md#enablingdisabling-adapters).
 
 ### [DataObjects]
-- [BC-Break] A serialized `user` field definition no longer carries one option per backend user and now reports `dynamicOptions = true`; the options are fetched on demand.
+- [BC-Break] A `user` field in an object editor layout no longer carries one option per backend user: where the layout can be resolved against the object that holds the field (its own fields, its object bricks), the serialized definition carries only the users the object holds and reports `dynamicOptions = true`, and the full list is fetched on demand. A `user` field the layout cannot resolve against a holder (a field collection item, a classification store key) still carries the full list. The grid cell, the grid column configuration and the options lookup are unchanged.
 
 ### [Documents]
 - [BC-Break][Twig] The Twig function `pimcore_block()`, deprecated since Pimcore 11.5, was removed. Rendering a template that still calls it (in any spelling of the name, e.g. `pimcore_Block()`) throws an exception that names the replacement. Use the `pimcoreblock` tag, or the `pimcoremanualblock` tag for the manual mode, instead:

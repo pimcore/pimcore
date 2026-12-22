@@ -119,10 +119,11 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
      * The options for the users the object holds in this field, instead of one per backend user.
      *
      * Returns null when the held value cannot be read from the given context - an object that is
-     * not a Concrete, a container this context does not address, a value that is not a user id.
-     * The caller has to fall back to the full list there: an empty list is the answer for "holds
-     * nothing", and reporting it for "could not tell" leaves the editor labelling a held user with
-     * its raw id.
+     * not a Concrete, a container this context does not address, a value that is not a user id. The
+     * caller then keeps the list it already had, because an empty list leaves the stored value with
+     * no label to render; {@see narrowsLayoutOptions()} reports which of the two a context gets.
+     * Where it does answer, the list is one on-demand request away from the full one, and never
+     * carries a user the object does not hold.
      *
      * @return array<int, array{value: int, key: string}>|null
      */
@@ -153,6 +154,50 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
     }
 
     /**
+     * @internal
+     *
+     * Whether a layout enriched with this context gets the users the object holds in this field,
+     * rather than the full list: only then do the options vary with the object.
+     *
+     * Addressing the holder takes a context that names its container - a field collection item, a
+     * block item and a classification store key are enriched without one - and, where it names no
+     * container at all, a definition that is the object class' own field of that name.
+     */
+    public function narrowsLayoutOptions(array $context): bool
+    {
+        if (!($context['object'] ?? null) instanceof Concrete) {
+            return false;
+        }
+
+        $containerType = $context['containerType'] ?? null;
+        if ($containerType !== null && $containerType !== 'objectbrick') {
+            // a field collection item, a block item or a classification store key: the context
+            // carries no index or key this can address the holder by
+            return false;
+        }
+
+        $localized = $this->isLocalizedIn($context);
+        if (!$localized && isset($context['subContainerType'])) {
+            // nested one level deeper than the container named above (a block, for instance)
+            return false;
+        }
+
+        if ($containerType === 'objectbrick') {
+            return true;
+        }
+
+        // a container the context does not name at all: the field collection layout is enriched
+        // exactly as the object's own is, so only the definition itself tells the two apart
+        return $this->isTheClassOwnFieldOf($context['object'], $localized);
+    }
+
+    private function isLocalizedIn(array $context): bool
+    {
+        return ($context['ownerType'] ?? null) === 'localizedfield'
+            || ($context['subContainerType'] ?? null) === 'localizedfield';
+    }
+
+    /**
      * The distinct ids this object holds in this field, across every language the field is
      * localized in, or null when they cannot be read from this context.
      *
@@ -160,26 +205,12 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
      */
     private function getHeldUserIds(Concrete $object, array $context): ?array
     {
+        if (!$this->narrowsLayoutOptions($context)) {
+            return null;
+        }
+
         $containerType = $context['containerType'] ?? null;
-        if ($containerType !== null && $containerType !== 'objectbrick') {
-            // a field collection item, a block item or a classification store key: the context
-            // carries no index or key this can address the holder by
-            return null;
-        }
-
-        $localized = ($context['ownerType'] ?? null) === 'localizedfield'
-            || ($context['subContainerType'] ?? null) === 'localizedfield';
-        if (!$localized && isset($context['subContainerType'])) {
-            // nested one level deeper than the container named above (a block, for instance)
-            return null;
-        }
-
-        if ($containerType === null && !$this->isDeclaredByTheClassOf($object, $localized)) {
-            // a container the context does not name at all (the field collection layout is enriched
-            // without one): reading the object's own field of this name would answer for a field
-            // that is not this one
-            return null;
-        }
+        $localized = $this->isLocalizedIn($context);
 
         try {
             $holder = $containerType === 'objectbrick'
@@ -220,10 +251,17 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
     }
 
     /**
-     * Whether this field is the object class' own field of that name, rather than a same-named one
-     * defined inside a container.
+     * Whether this definition IS the object class' own field of that name - the one the object's
+     * generated getter answers for - rather than a same-named field declared inside a container.
+     *
+     * Compared by identity, not by type: a field collection that declares the same name declares a
+     * field of this same type with this same name, so a type match answers for the object's root
+     * field and hands the layout a user the field collection does not hold. A layout that is not
+     * the class' own (a custom layout, the super layout) carries its own copies, and a class with
+     * more than one localizedfields container aggregates all but the first by reference; neither is
+     * narrowed here, and {@see getOptionsForHeldValues()} leaves them the list they already had.
      */
-    private function isDeclaredByTheClassOf(Concrete $object, bool $localized): bool
+    private function isTheClassOwnFieldOf(Concrete $object, bool $localized): bool
     {
         try {
             $class = $object->getClass();
@@ -236,13 +274,13 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
         $context = ['suppressEnrichment' => true];
 
         if (!$localized) {
-            return $class->getFieldDefinition($this->getName(), $context) instanceof self;
+            return $class->getFieldDefinition($this->getName(), $context) === $this;
         }
 
         $localizedfields = $class->getFieldDefinition('localizedfields', $context);
 
         return $localizedfields instanceof Localizedfields
-            && $localizedfields->getFieldDefinition($this->getName(), $context) instanceof self;
+            && $localizedfields->getFieldDefinition($this->getName(), $context) === $this;
     }
 
     /**
@@ -315,22 +353,22 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
         return $value;
     }
 
+    public function getOptionsProviderClass(): string
+    {
+        return '@' . UserOptionsProvider::class;
+    }
+
     /**
-     * The grid reads its labels and its filter list from the column definition, which still carries
-     * every user. Resolving the options provider here - which Select does now that this field has
-     * one - would both embed a full user list in every grid value and change the shape the value is
-     * returned in, so the stored id is returned unchanged, as before.
+     * The id, as the grid carried it before this field had an options provider.
      *
-     * @param DataObject\Concrete|null $object
+     * {@see Select::getDataForGrid()} answers a field with a provider with the value AND the whole
+     * resolved list, once per cell: a grid of user fields would resolve one user listing per row,
+     * and a consumer reading the cell would find an array where an id used to be. The labels the
+     * grid needs come from the column definition, not from the cell.
      */
     public function getDataForGrid(mixed $data, ?Concrete $object = null, array $params = []): array|string|int|null
     {
         return $data;
-    }
-
-    public function getOptionsProviderClass(): string
-    {
-        return '@' . UserOptionsProvider::class;
     }
 
     public function checkValidity(mixed $data, bool $omitMandatoryCheck = false, array $params = []): void

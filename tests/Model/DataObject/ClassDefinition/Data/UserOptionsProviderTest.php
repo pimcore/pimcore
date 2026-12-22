@@ -107,12 +107,17 @@ class UserOptionsProviderTest extends ModelTestCase
         return $user;
     }
 
-    private function freshField(): UserField
+    /**
+     * The class' OWN definition instance, which is what the object editor enriches: a user field is
+     * narrowed to the users the object holds only where it is identifiable as the field the
+     * object's getter answers for, and a copy of it is not ({@see UserField::narrowsLayoutOptions()}).
+     */
+    private function classField(): UserField
     {
         $field = ClassDefinition::getById($this->class->getId())->getFieldDefinition(self::FIELD);
         $this->assertInstanceOf(UserField::class, $field);
 
-        return clone $field;
+        return $field;
     }
 
     private function lookupContext(): array
@@ -156,14 +161,14 @@ class UserOptionsProviderTest extends ModelTestCase
 
     public function testLayoutEnrichmentReportsDynamicOptions(): void
     {
-        $field = $this->freshField()->enrichLayoutDefinition($this->object);
+        $field = $this->classField()->enrichLayoutDefinition($this->object);
 
         $this->assertTrue($field->jsonSerialize()['dynamicOptions']);
     }
 
     public function testLayoutOptionsDoNotGrowWithTheNumberOfUsers(): void
     {
-        $field = $this->freshField()->enrichLayoutDefinition($this->object);
+        $field = $this->classField()->enrichLayoutDefinition($this->object);
         $options = $field->jsonSerialize()['options'];
         $length = strlen(json_encode($field->jsonSerialize()));
 
@@ -175,7 +180,7 @@ class UserOptionsProviderTest extends ModelTestCase
             $this->createUser('extra' . $i);
         }
 
-        $again = $this->freshField()->enrichLayoutDefinition($this->object);
+        $again = $this->classField()->enrichLayoutDefinition($this->object);
         $this->assertSame($options, $again->jsonSerialize()['options']);
         $this->assertSame($length, strlen(json_encode($again->jsonSerialize())));
     }
@@ -184,7 +189,7 @@ class UserOptionsProviderTest extends ModelTestCase
     {
         $this->object->setAssignee(null);
 
-        $field = $this->freshField()->enrichLayoutDefinition($this->object);
+        $field = $this->classField()->enrichLayoutDefinition($this->object);
 
         $this->assertSame([], $field->jsonSerialize()['options']);
     }
@@ -193,7 +198,7 @@ class UserOptionsProviderTest extends ModelTestCase
     {
         $this->createUser('zz-plain');
 
-        $field = $this->freshField();
+        $field = $this->classField();
         $options = $this->resolveProvider()->getOptions($this->lookupContext(), $field);
 
         $this->assertSame($this->allBackendUserIds(), $this->optionValues($options));
@@ -210,7 +215,7 @@ class UserOptionsProviderTest extends ModelTestCase
 
     public function testLookupDoesNotLeaveTheListOnTheDefinition(): void
     {
-        $field = $this->freshField();
+        $field = $this->classField();
         $before = $field->getOptions();
 
         $this->resolveProvider()->getOptions($this->lookupContext(), $field);
@@ -222,7 +227,7 @@ class UserOptionsProviderTest extends ModelTestCase
     {
         $this->setBackendUser($this->createUser('objects-only', '', '', ['objects']));
 
-        $options = $this->resolveProvider()->getOptions($this->lookupContext(), $this->freshField());
+        $options = $this->resolveProvider()->getOptions($this->lookupContext(), $this->classField());
 
         $this->assertSame($this->allBackendUserIds(), $this->optionValues($options));
     }
@@ -237,11 +242,13 @@ class UserOptionsProviderTest extends ModelTestCase
         $field = ClassDefinition::getById($this->class->getId())->getFieldDefinition(self::FIELD);
 
         $this->assertFalse($field->jsonSerialize()['dynamicOptions']);
+        $this->assertSame($field->getOptions(), $field->jsonSerialize()['options']);
+        $this->assertNotEmpty($field->getOptions());
     }
 
     public function testDefaultValueSurvivesLayoutEnrichment(): void
     {
-        $field = $this->freshField();
+        $field = $this->classField();
         $field->setDefaultValue('42');
 
         $field->enrichLayoutDefinition($this->object);
@@ -253,34 +260,32 @@ class UserOptionsProviderTest extends ModelTestCase
     {
         $options = $this->resolveProvider()->getOptions(
             ['object' => null, 'fieldname' => self::FIELD, 'purpose' => 'gridconfig'],
-            $this->freshField()
+            $this->classField()
         );
 
         $this->assertSame($this->allBackendUserIds(), $this->optionValues($options));
     }
 
-    public function testTheGridValueIsStillTheStoredId(): void
+    public function testAContainerTheContextCannotAddressKeepsEveryUser(): void
     {
-        $value = $this->freshField()->getDataForGrid($this->object->getAssignee(), $this->object);
-
-        $this->assertSame($this->object->getAssignee(), $value);
-    }
-
-    public function testAContainerTheContextCannotAddressFallsBackToTheFullList(): void
-    {
+        // narrowing it would answer with a user that container does not hold, and an empty list
+        // leaves the stored id with no label - so it keeps the list it had before
         $context = $this->lookupContext();
         $context['purpose'] = 'layout';
         $context['containerType'] = 'fieldcollection';
 
-        $options = $this->resolveProvider()->getOptions($context, $this->freshField());
+        $field = $this->classField();
 
-        $this->assertSame($this->allBackendUserIds(), $this->optionValues($options));
+        $this->assertSame(
+            $this->allBackendUserIds(),
+            $this->optionValues($this->resolveProvider()->getOptions($context, $field))
+        );
+        $this->assertTrue($this->resolveProvider()->hasStaticOptions($context, $field));
     }
 
-    public function testAFieldTheObjectHasNoGetterForFallsBackToTheFullList(): void
+    public function testAFieldTheObjectHasNoGetterForKeepsEveryUser(): void
     {
-        // the field collection layout service enriches with no container context at all, so a field
-        // defined inside the collection is resolved against the object and finds no getter there
+        // the field collection layout service enriches with no container context at all
         $field = (new UserField())->setName('assigneeInsideAContainer');
 
         $options = $this->resolveProvider()->getOptions(
@@ -289,6 +294,72 @@ class UserOptionsProviderTest extends ModelTestCase
         );
 
         $this->assertSame($this->allBackendUserIds(), $this->optionValues($options));
+    }
+
+    public function testAContainerFieldOfTheSameNameIsNotAnsweredWithTheObjectsOwnField(): void
+    {
+        // a field collection declaring the class' own field name is enriched with the same context
+        // the class' own field is, so a definition that is not the class' own narrows nothing
+        $this->createUser('not-held-by-the-object');
+        $field = (new UserField())->setName(self::FIELD);
+
+        $options = $this->resolveProvider()->getOptions(
+            ['object' => $this->object, 'purpose' => 'layout', 'fieldname' => self::FIELD],
+            $field
+        );
+
+        $this->assertFalse($field->narrowsLayoutOptions(['object' => $this->object]));
+        $this->assertSame($this->allBackendUserIds(), $this->optionValues($options));
+        $this->assertNotSame(
+            [(int) $this->object->getAssignee()],
+            $this->optionValues($options),
+            'the field collection field was answered with the object\'s own field'
+        );
+    }
+
+    public function testANonConcreteObjectKeepsEveryUserInTheLayout(): void
+    {
+        $context = ['object' => null, 'purpose' => 'layout', 'fieldname' => self::FIELD];
+        $field = $this->classField();
+
+        $this->assertSame(
+            $this->allBackendUserIds(),
+            $this->optionValues($this->resolveProvider()->getOptions($context, $field))
+        );
+
+        // a definition build without an editor in front of it must not be told a list is waiting
+        // for it: resolving one there is the listing this ticket is about
+        $this->assertFalse($this->resolveProvider()->hasStaticOptions($context, $field));
+    }
+
+    public function testTheNarrowedLayoutIsTheOnlyListThatVariesWithTheObject(): void
+    {
+        $provider = $this->resolveProvider();
+        $field = $this->classField();
+        $layout = $this->lookupContext();
+        $layout['purpose'] = 'layout';
+
+        $this->assertFalse($provider->hasStaticOptions($layout, $field));
+        $this->assertTrue($provider->hasStaticOptions($this->lookupContext(), $field));
+        $this->assertTrue($provider->hasStaticOptions(
+            ['object' => null, 'fieldname' => self::FIELD, 'purpose' => 'gridconfig'],
+            $field
+        ));
+        $this->assertTrue($provider->hasStaticOptions(
+            ['object' => null, 'fieldname' => self::FIELD, 'purpose' => 'fielddefinition'],
+            $field
+        ));
+    }
+
+    public function testTheGridCellKeepsTheBareUserId(): void
+    {
+        $field = $this->classField();
+        $id = (string) $this->object->getAssignee();
+
+        // Service::getStoreValueForObject() calls it with neither params nor a purpose, once per row
+        $this->assertSame($id, $field->getDataForGrid($id, $this->object));
+        $this->assertSame($id, $field->getDataForGrid($id, $this->object, ['purpose' => 'editmode']));
+        $this->assertNull($field->getDataForGrid(null, $this->object));
     }
 
     public function testLayoutOptionsCoverEveryLanguageOfALocalizedField(): void
