@@ -141,16 +141,15 @@ class UserFieldOptionsTest extends ModelTestCase
         $existing = $this->createUser('owner');
         $counts = [];
         $lookups = [];
-        // a first save warms the class and object caches, which are not what is measured
-        $warmUp = $this->newObject($existing->getId());
-        $warmUp->save();
-        $warmUp->delete();
-
+        // Version::setUserId() looks up user 0 on the first save of a process, which is not the field's doing
+        User::getById(0);
         foreach ([self::SMALL_POPULATION, self::LARGE_POPULATION - self::SMALL_POPULATION] as $add) {
             $this->populateUsers($add);
 
             foreach ([$existing->getId(), null] as $value) {
                 $object = $this->newObject($value);
+                // a freshly loaded definition has no options yet, which is the state a save finds after a request starts
+                ClassDefinition::getById(self::CLASS_ID, true);
                 RuntimeCache::getInstance()->offsetUnset('user_' . $existing->getId());
                 $statements = $this->userStatementsOf(fn () => $object->save());
                 $counts[$value === null ? 'empty' : 'set'][] = count($statements);
