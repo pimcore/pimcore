@@ -204,6 +204,38 @@ class UserOptionsProviderTest extends ModelTestCase
         $this->assertSame([], $field->jsonSerialize()['options']);
     }
 
+    public function testANonIntegralStoredValueIsNotReadAsAUserId(): void
+    {
+        // is_numeric() also answers true for '1.5' and '1e2': casting one names a user the object
+        // does not hold, and emits an option whose value no longer matches the field's own value
+        $field = $this->classField();
+        $context = $this->lookupContext();
+        $context['purpose'] = 'layout';
+
+        foreach (['1.5', '1e2', '2.0', '+1'] as $stored) {
+            $this->object->setAssignee($stored);
+
+            $this->assertNull(
+                $field->getOptionsForHeldValues($context),
+                sprintf('the stored value %s was read as a user id', $stored)
+            );
+
+            // the context addresses the holder, so the narrowed list would have been authoritative:
+            // not answering is what leaves the full list in place
+            $this->assertSame(
+                $this->allBackendUserIds(),
+                $this->optionValues($this->resolveProvider()->getOptions($context, $field)),
+                sprintf('the layout was narrowed from the stored value %s', $stored)
+            );
+        }
+
+        $this->object->setAssignee((string) $this->users[0]->getId());
+        $this->assertSame(
+            [(int) $this->users[0]->getId()],
+            $this->optionValues($field->getOptionsForHeldValues($context) ?? [])
+        );
+    }
+
     public function testLookupOffersEveryUserOrderedByNameWithBothLabelForms(): void
     {
         $this->createUser('zz-plain');

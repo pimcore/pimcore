@@ -245,15 +245,36 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
                 continue;
             }
 
-            if (!is_scalar($value) || !is_numeric($value)) {
+            $id = $this->toUserId($value);
+            if ($id === null) {
                 // not an id: casting it would name some unrelated user as the held one
                 return null;
             }
 
-            $ids[(int) $value] = (int) $value;
+            $ids[$id] = $id;
         }
 
         return array_values($ids);
+    }
+
+    /**
+     * The user id a held value is, or null when it is not one.
+     *
+     * Integral values only: is_numeric() also answers true for '1.5' and '1e2', and casting either
+     * names a user the object does not hold - (int) '1.5' is user 1 - leaving the editor with an
+     * option whose value no longer matches the value of the field it is rendered for.
+     */
+    private function toUserId(mixed $value): ?int
+    {
+        if (is_int($value)) {
+            return $value;
+        }
+
+        if (is_string($value) && preg_match('/^\d+$/', $value) === 1) {
+            return (int) $value;
+        }
+
+        return null;
     }
 
     /**
