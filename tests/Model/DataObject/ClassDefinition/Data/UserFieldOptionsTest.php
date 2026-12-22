@@ -207,6 +207,38 @@ class UserFieldOptionsTest extends ModelTestCase
         $this->assertFalse($node->jsonSerialize()['dynamicOptions']);
     }
 
+    /**
+     * The explicit read boundary - what DataObject\Service::getOptionsForSelectField() and, through it,
+     * the pimcore_data_object_select_options() Twig function answer - resolves the list itself, because
+     * enrichment is suppressed everywhere outside the admin context.
+     */
+    public function testExplicitOptionReadResolvesOptionsOutsideAdminMode(): void
+    {
+        $this->populateUsers(self::SMALL_POPULATION);
+
+        $expected = [];
+        foreach ($this->expectedOptions() as $option) {
+            $expected[$option['value']] = $option['key'];
+        }
+
+        Pimcore::unsetAdminMode();
+        // the state a frontend request finds: a definition nobody has enriched
+        ClassDefinition::getById(self::CLASS_ID, true);
+        $object = $this->newObject(null);
+
+        $options = null;
+        $first = $this->userStatementsOf(function () use ($object, &$options): void {
+            $options = DataObject\Service::getOptionsForSelectField($object, self::FIELD_NAME);
+        });
+        $again = $this->userStatementsOf(function () use ($object): void {
+            DataObject\Service::getOptionsForSelectField($object, self::FIELD_NAME);
+        });
+
+        $this->assertSame($expected, $options);
+        $this->assertCount(1, $first, 'the option list is built with one bounded query');
+        $this->assertSame([], $again, 'a resolved list is not rebuilt on the next read');
+    }
+
     private function populateUsers(int $count): void
     {
         $start = count($this->users);
