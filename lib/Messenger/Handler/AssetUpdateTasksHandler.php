@@ -13,14 +13,16 @@ declare(strict_types=1);
 
 namespace Pimcore\Messenger\Handler;
 
-use Exception;
+use Pimcore\Asset\Processing\AssetProcessingContext;
+use Pimcore\Asset\Processing\AssetProcessingStepInterface;
+use Pimcore\Asset\Processing\CoreAssetProcessingSteps;
 use Pimcore\Helper\LongRunningHelper;
 use Pimcore\Messenger\AssetUpdateTasksMessage;
 use Pimcore\Model\Asset;
 use Pimcore\Model\Version;
-use Pimcore\Video as VideoAdapter;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Lock\LockFactory;
+use Throwable;
 use function sprintf;
 
 /**
@@ -28,13 +30,22 @@ use function sprintf;
  */
 class AssetUpdateTasksHandler
 {
-    private const EMBEDDED_METADATA_SETTINGS = ['embeddedMetaData', 'embeddedMetaDataExtracted'];
+    /**
+     * @var iterable<AssetProcessingStepInterface>
+     */
+    private iterable $steps;
 
+    /**
+     * @param iterable<AssetProcessingStepInterface>|null $steps the steps in the order they run: the services tagged
+     * with {@see AssetProcessingStepInterface::TAG} in the container, the steps core ships when null
+     */
     public function __construct(
         protected LoggerInterface $logger,
         protected LongRunningHelper $longRunningHelper,
-        protected LockFactory $lockFactory
+        protected LockFactory $lockFactory,
+        ?iterable $steps = null
     ) {
+        $this->steps = $steps ?? CoreAssetProcessingSteps::create($logger);
     }
 
     public function __invoke(AssetUpdateTasksMessage $message): void
@@ -53,18 +64,82 @@ class AssetUpdateTasksHandler
         $asset->removeCustomSetting(Asset::CUSTOM_SETTING_PROCESSING_FAILED);
 
         try {
-            if ($asset instanceof Asset\Image) {
-                $this->processImage($asset);
-            } elseif ($asset instanceof Asset\Document) {
-                $this->processDocument($asset, $hadProcessingFailure);
-            } elseif ($asset instanceof Asset\Video) {
-                $this->processVideo($asset);
-            }
+            $this->process($asset, $hadProcessingFailure);
         } finally {
             // release the queue lock and clean up temporary files even if processing failed
             $this->longRunningHelper->deleteTemporaryFiles();
             $this->lockFactory->createLock($asset->getUpdateQueueLockId())->release();
         }
+    }
+
+    /**
+     * Runs the steps in two phases around one save: compute (the steps write values onto the loaded asset), save, and
+     * afterPersist (work on the saved asset).
+     *
+     * A failing step does not keep the others from running: it is logged and the first failure is rethrown at the end,
+     * so that the message is retried as it was when the processing was one block of code.
+     */
+    private function process(Asset $asset, bool $hadProcessingFailure): void
+    {
+        $steps = [];
+        foreach ($this->steps as $step) {
+            if ($step->supports($asset)) {
+                $steps[] = $step;
+            }
+        }
+
+        if ($steps === []) {
+            return;
+        }
+
+        $context = new AssetProcessingContext($asset, $hadProcessingFailure);
+        if ($hadProcessingFailure) {
+            // clearing a persisted processing-failure marker is itself a change worth saving
+            $context->requestSave();
+        }
+
+        $failure = null;
+        foreach ($steps as $step) {
+            try {
+                $step->compute($context);
+            } catch (Throwable $e) {
+                $failure ??= $this->logStepFailure($step, $asset, $e);
+            }
+        }
+
+        $current = $context->isSaveRequested()
+            ? $this->saveComputedSettings($asset, $context->getComputedSettings())
+            : $this->loadCurrentState($asset->getId());
+        $context->setCurrentAsset($current);
+
+        // the asset may have been deleted, or replaced by one of another type, while it was processed
+        if ($current !== null && $current->getType() === $asset->getType()) {
+            foreach ($steps as $step) {
+                if (!$step->supports($current)) {
+                    continue;
+                }
+
+                try {
+                    $step->afterPersist($context);
+                } catch (Throwable $e) {
+                    $failure ??= $this->logStepFailure($step, $asset, $e);
+                }
+            }
+        }
+
+        if ($failure !== null) {
+            throw $failure;
+        }
+    }
+
+    private function logStepFailure(AssetProcessingStepInterface $step, Asset $asset, Throwable $e): Throwable
+    {
+        $this->logger->error(
+            sprintf('Step %s of the update task of asset %s failed: %s', $step::class, $asset->getId(), $e->getMessage()),
+            ['exception' => $e]
+        );
+
+        return $e;
     }
 
     /**
@@ -123,149 +198,6 @@ class AssetUpdateTasksHandler
             if ($versioningWasEnabled) {
                 Version::enable();
             }
-        }
-    }
-
-    private function processDocument(Asset\Document $asset, bool $hadProcessingFailure = false): void
-    {
-        // checkIfPdfContainsJS() records the scan status on the asset, so a save is
-        // required to persist it. The $save flag defers that save until after the
-        // (optional) page-count processing and thumbnail generation, so at most one
-        // save happens - and none at all when nothing changed.
-        $save = $asset->getMimeType() === 'application/pdf' && $asset->checkIfPdfContainsJS();
-
-        // Clearing a persisted processing-failure marker is itself a change worth saving.
-        // Ordered after the scan on purpose: || short-circuits, and the scan has to run.
-        $save = $hadProcessingFailure || $save;
-
-        if ($asset->isPageCountProcessingEnabled()) {
-            $pageCount = $asset->getCustomSetting('document_page_count');
-            if (!$pageCount || $pageCount === 'failed') {
-                if (!$asset->processPageCount() || $asset->getCustomSetting('document_page_count') === 'failed') {
-                    $asset->setCustomSetting(Asset::CUSTOM_SETTING_PROCESSING_FAILED, true);
-                    $this->logger->warning(sprintf('Failed processing page count for document asset %s.', $asset->getId()));
-                }
-
-                $save = true;
-            }
-        }
-
-        if ($save) {
-            $asset = $this->saveComputedSettings(
-                $asset,
-                [Asset\Document::CUSTOM_SETTING_PDF_SCAN_STATUS, 'document_page_count']
-            );
-        } else {
-            $asset = $this->loadCurrentState($asset->getId());
-        }
-
-        if (!$asset instanceof Asset\Document) {
-            return;
-        }
-
-        if ($asset->isThumbnailsEnabled() && !$asset->getCustomSetting(Asset::CUSTOM_SETTING_PROCESSING_FAILED)) {
-            $asset->getImageThumbnail(Asset\Image\Thumbnail\Config::getPreviewConfig())->generate(false);
-        }
-    }
-
-    private function processVideo(Asset\Video $asset): void
-    {
-        if (VideoAdapter::isAvailable()) {
-            $this->processVideoMetaData($asset);
-        } else {
-            // no adapter (e.g. ffmpeg not installed in this worker) says nothing about the file itself - don't mark
-            // it as failed, otherwise its metadata would never be read again once an adapter is available
-            $this->logger->warning(sprintf(
-                'Skipped reading duration and dimensions of video asset %s: no video adapter is available',
-                $asset->getId()
-            ));
-        }
-
-        $asset->removeCustomSetting('SphericalMetaData');
-        $sphericalMetaData = $asset->getSphericalMetaDataFromBackend();
-        if ($sphericalMetaData) {
-            $asset->setCustomSetting('SphericalMetaData', $sphericalMetaData);
-        }
-
-        $asset->handleEmbeddedMetaData();
-        $asset = $this->saveComputedSettings($asset, [
-            'duration',
-            'videoWidth',
-            'videoHeight',
-            'SphericalMetaData',
-            ...self::EMBEDDED_METADATA_SETTINGS,
-        ]);
-        if (!$asset instanceof Asset\Video) {
-            return;
-        }
-
-        if ($asset->getCustomSetting('videoWidth') && $asset->getCustomSetting('videoHeight')) {
-            $asset->getImageThumbnail(Asset\Image\Thumbnail\Config::getPreviewConfig())->generate(false);
-        }
-    }
-
-    private function processVideoMetaData(Asset\Video $asset): void
-    {
-        $failed = true;
-
-        if ($duration = $asset->getDurationFromBackend()) {
-            $asset->setCustomSetting('duration', $duration);
-            if ($dimensions = $asset->getDimensionsFromBackend()) {
-                $asset->setCustomSetting('videoWidth', $dimensions['width']);
-                $asset->setCustomSetting('videoHeight', $dimensions['height']);
-                $failed = false;
-            }
-        }
-
-        if ($failed) {
-            $asset->setCustomSetting(Asset::CUSTOM_SETTING_PROCESSING_FAILED, true);
-            $asset->removeCustomSetting('duration');
-            $asset->removeCustomSetting('videoWidth');
-            $asset->removeCustomSetting('videoHeight');
-        }
-    }
-
-    private function processImage(Asset\Image $image): void
-    {
-        // getDimensions() might fail, so assume `false` first
-        $imageDimensionsCalculated = false;
-
-        try {
-            // getDimensions(force: true) would persist all custom settings of this stale instance
-            $path = $image->getLocalFile();
-            $dimensions = $path ? $image->getDimensionsFromFile($path) : null;
-            if ($dimensions && $dimensions['width']) {
-                $image->setCustomSetting('imageWidth', $dimensions['width']);
-                $image->setCustomSetting('imageHeight', $dimensions['height']);
-                $imageDimensionsCalculated = true;
-            }
-        } catch (Exception $e) {
-            $this->logger->warning('Problem getting the dimensions of the image with ID ' . $image->getId());
-        }
-
-        // this is to be downward compatible so that the controller can check if the dimensions are already calculated
-        // and also to just do the calculation once, because the calculation can fail, an then the controller tries to
-        // calculate the dimensions on every request an also will create a version, ...
-        $image->setCustomSetting('imageDimensionsCalculated', $imageDimensionsCalculated);
-        $image->handleEmbeddedMetaData();
-        $image = $this->saveComputedSettings($image, [
-            'imageWidth',
-            'imageHeight',
-            'imageDimensionsCalculated',
-            ...self::EMBEDDED_METADATA_SETTINGS,
-        ]);
-        if (!$image instanceof Asset\Image) {
-            return;
-        }
-
-        // generating the thumbnails must be after saving the image, because otherwise the generated
-        // thumbnail would be invalidated on the next call, because it's older than the modification date of the asset
-        $image->getThumbnail(Asset\Image\Thumbnail\Config::getPreviewConfig())->generate(false);
-
-        try {
-            $image->generateLowQualityPreview();
-        } catch (Exception $e) {
-            $this->logger->warning($e->getMessage());
         }
     }
 }

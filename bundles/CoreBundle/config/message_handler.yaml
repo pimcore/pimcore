@@ -14,8 +14,32 @@ services:
             - '@logger'
             - '@Pimcore\Helper\LongRunningHelper'
             - '@lock.factory'
+            - !tagged_iterator { tag: pimcore.asset_processing_step, default_priority_method: getDefaultPriority }
         tags:
             - { name: messenger.message_handler }
+
+    # the steps of the asset update task, run in the order of their priority (higher first)
+    Pimcore\Asset\Processing\Step\ImageDimensionsStep:
+        arguments: ['@logger']
+        tags: ['pimcore.asset_processing_step']
+
+    Pimcore\Asset\Processing\Step\VideoMetaDataStep:
+        arguments: ['@logger']
+        tags: ['pimcore.asset_processing_step']
+
+    Pimcore\Asset\Processing\Step\DocumentMetaDataStep:
+        arguments: ['@logger']
+        tags: ['pimcore.asset_processing_step']
+
+    Pimcore\Asset\Processing\Step\EmbeddedMetaDataStep:
+        tags: ['pimcore.asset_processing_step']
+
+    Pimcore\Asset\Processing\Step\PreviewThumbnailStep:
+        tags: ['pimcore.asset_processing_step']
+
+    Pimcore\Asset\Processing\Step\LowQualityPreviewStep:
+        arguments: ['@logger']
+        tags: ['pimcore.asset_processing_step']
 
     Pimcore\Model\Asset\Image\Thumbnail\VariantResolver: ~
 
