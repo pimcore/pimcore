@@ -15,6 +15,7 @@ namespace Pimcore\Tests\Model\DataObject;
 
 use Pimcore\Db;
 use Pimcore\Model\DataObject\Folder;
+use Pimcore\Model\DataObject\Unittest;
 use Pimcore\Model\Element\PermissionChecker;
 use Pimcore\Model\User;
 use Pimcore\Tests\Support\Test\ModelTestCase;
@@ -175,5 +176,29 @@ final class BackslashPathLikeTest extends ModelTestCase
         $cids = array_map(static fn (array $r): int => (int) $r['cid'], $rows);
         $this->assertContains($bsChild->getId(), $cids);
         $this->assertNotContains($plainChild->getId(), $cids);
+    }
+
+    public function testGetClassesOnBackslashFolder(): void
+    {
+        $suffix = uniqid();
+        $bs = $this->folder('a\\b' . $suffix);
+        $plain = $this->folder('ab' . $suffix);
+
+        $this->assertSame([], $bs->getDao()->getClasses());
+
+        $object = new Unittest();
+        $object->setOmitMandatoryCheck(true);
+        $object->setParentId($bs->getId());
+        $object->setUserOwner(1);
+        $object->setUserModification(1);
+        $object->setKey('o' . uniqid());
+        $object->setPublished(true);
+        $object->save();
+
+        $classIds = array_map(static fn ($class) => $class->getId(), $bs->getDao()->getClasses());
+        $this->assertContains(Unittest::classId(), $classIds);
+        $this->assertSame([], $plain->getDao()->getClasses());
+
+        $object->delete();
     }
 }
