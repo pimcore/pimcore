@@ -11,6 +11,9 @@
     ```
     Adapters other than `sql` are not affected: an adapter that is not listed in `enabled_adapters` is still enabled. See [Custom Reports](../06_Reporting/01_Custom_Reports.md#enablingdisabling-adapters).
 
+### [DataObjects]
+- [BC-Break] A `user` field in an object editor layout no longer carries one option per backend user: where the layout can be resolved against the object that holds the field, the serialized definition carries only the users that object holds and reports `dynamicOptions = true`. Code that read the list of backend users out of such a layout has to ask the field's options provider for it instead; a layout whose holder the context cannot identify — a field collection item, a classification store key — still carries the full list and needs no change. The class definition itself still loads every backend user when it is built, so this bounds what the layout carries, not the query behind it.
+
 ### [Documents]
 - [BC-Break][Twig] The Twig function `pimcore_block()`, deprecated since Pimcore 11.5, was removed. Rendering a template that still calls it (in any spelling of the name, e.g. `pimcore_Block()`) throws an exception that names the replacement. Use the `pimcoreblock` tag, or the `pimcoremanualblock` tag for the manual mode, instead:
   ```twig
