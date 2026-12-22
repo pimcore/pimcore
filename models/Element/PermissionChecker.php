@@ -15,7 +15,6 @@ namespace Pimcore\Model\Element;
 
 use Exception;
 use Pimcore\Db;
-use Pimcore\Db\Helper;
 use Pimcore\Logger;
 use Pimcore\Model\Asset;
 use Pimcore\Model\DataObject;
@@ -123,7 +122,7 @@ class PermissionChecker
                                 ',',
                                 $userIds
                             ).') AND list = 1 LIMIT 1',
-                            [Helper::escapeLike($path) .'%']
+                            [Dao::escapeLikePrefix($path) . '%']
                         );
                         if ($permissionsChildren) {
                             $result[$columnName] = $permissionsChildren[$columnName] ? true : false;
