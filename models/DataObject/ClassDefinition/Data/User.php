@@ -23,7 +23,6 @@ use Pimcore\Model\DataObject\Concrete;
 use Pimcore\Model\Element\StructuredValidationException;
 use Pimcore\Model\Element\ValidationMessageKey;
 use Pimcore\Tool;
-use Throwable;
 
 class User extends Model\DataObject\ClassDefinition\Data\Select
 {
@@ -229,7 +228,11 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
             $values = ($context['subContainerType'] ?? null) === 'block'
                 ? $this->getHeldBlockValues($object, (string) $context['subContainerKey'])
                 : $this->getHeldValues($holder, $localized);
-        } catch (Throwable $e) {
+        } catch (Exception $e) {
+            // the holder cannot be addressed on this object: the context names a brick without the
+            // fields to find it, or the holder has no getter for this field. An Error is NOT caught
+            // here - a TypeError from an incompatible generated getter is a broken holder, and
+            // answering it with the full list would hide the breakage behind the old payload.
             return null;
         }
 
@@ -291,8 +294,9 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
     private function isTheClassOwnFieldOf(Concrete $object, bool $localized): bool
     {
         try {
+            // NotFoundException when the object's class is gone; an Error is left to surface
             $class = $object->getClass();
-        } catch (Throwable $e) {
+        } catch (Exception $e) {
             return false;
         }
 
@@ -317,7 +321,7 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
     {
         try {
             $block = $object->getClass()->getFieldDefinition($blockName, ['suppressEnrichment' => true]);
-        } catch (Throwable $e) {
+        } catch (Exception $e) {
             return false;
         }
 
