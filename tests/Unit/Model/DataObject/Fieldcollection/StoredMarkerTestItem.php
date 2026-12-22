@@ -16,7 +16,7 @@ namespace Pimcore\Tests\Unit\Model\DataObject\Fieldcollection;
 use Pimcore\Model\DataObject\Fieldcollection\Data\AbstractData;
 
 /**
- * A field collection item without a definition, so its serialization can be tested without a booted system.
+ * Needs no definition, so it serializes without a booted system
  */
 final class StoredMarkerTestItem extends AbstractData
 {

@@ -1153,8 +1153,6 @@ class Model extends AbstractDefinitionHelper
     }
 
     /**
-     * Sets up a field collection whose fields have default values and a default value generator
-     *
      * @throws Exception
      */
     public function setupFieldcollection_DefaultValueTest(
@@ -1196,6 +1194,10 @@ class Model extends AbstractDefinitionHelper
             $localizedInputWithDefault = $this->createDataChild('input', 'linputWithDefault');
             $localizedInputWithDefault->setDefaultValue('ldefault');
             $lFields->addChild($localizedInputWithDefault);
+            /** @var ClassDefinition\Data\QuantityValue $localizedQuantityWithDefault */
+            $localizedQuantityWithDefault = $this->createDataChild('quantityValue', 'lquantityWithDefault');
+            $localizedQuantityWithDefault->setDefaultValue(5);
+            $lFields->addChild($localizedQuantityWithDefault);
             $panel->addChild($lFields);
 
             $root->addChild($panel);
@@ -1206,8 +1208,6 @@ class Model extends AbstractDefinitionHelper
     }
 
     /**
-     * Sets up a class with a field collection of the type DefaultValueTest
-     *
      * @throws Exception
      */
     public function setupPimcoreClass_FieldcollectionDefaultValue(

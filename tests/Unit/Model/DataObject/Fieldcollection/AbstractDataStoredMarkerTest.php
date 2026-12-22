@@ -15,11 +15,6 @@ namespace Pimcore\Tests\Unit\Model\DataObject\Fieldcollection;
 
 use PHPUnit\Framework\TestCase;
 
-/**
- * The marker that tells whether a field collection item was stored, and so whether the default values of its
- * fields still apply (pimcore/pimcore#6359). It travels with the item into versions and the cache; data
- * serialized before the marker existed counts as stored, so no stored data changes by itself.
- */
 final class AbstractDataStoredMarkerTest extends TestCase
 {
     public function testItemCreatedInCodeIsNotStored(): void
@@ -64,7 +59,7 @@ final class AbstractDataStoredMarkerTest extends TestCase
 
     public function testItemSerializedWithoutTheMarkerCountsAsStored(): void
     {
-        // what a version or a cache entry written before the marker existed holds: the item's properties only
+        // as written before the marker existed
         $payload = sprintf(
             'O:%d:"%s":1:{s:8:"%sindex";i:3;}',
             strlen(StoredMarkerTestItem::class),

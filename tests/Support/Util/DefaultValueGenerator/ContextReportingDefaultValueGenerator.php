@@ -18,8 +18,7 @@ use Pimcore\Model\DataObject\ClassDefinition\DefaultValueGeneratorInterface;
 use Pimcore\Model\DataObject\Concrete;
 
 /**
- * Generates a value that names where it was generated, so a test sees both that the generator ran and the
- * context it got.
+ * Returns the context it was called with, so a test can assert it
  */
 final class ContextReportingDefaultValueGenerator implements DefaultValueGeneratorInterface
 {

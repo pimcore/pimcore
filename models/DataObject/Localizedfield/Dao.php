@@ -144,9 +144,7 @@ class Dao extends Model\Dao\AbstractDao
         $this->model->_setOwnerFieldname('localizedfields');
         $this->model->_setOwnerLanguage(null);
 
-        // whether the default values of the fields are left out. A field collection rewrites all of its items on
-        // every save, so there only the item knows whether it was stored before. This is not isUpdate: that one
-        // decides which languages are written and between insert and update below.
+        // kept apart from $params['isUpdate'], which also selects the languages and insert or update
         $isDefaultValueUpdate = $params['owner'] instanceof DataObject\Fieldcollection\Data\AbstractData
             ? $params['owner']->isStored()
             : ($params['isUpdate'] ?? false);

@@ -193,8 +193,7 @@ class Concrete extends DataObject implements LazyLoadedFieldsInterface
                         if ($fd instanceof Link) {
                             $params['resetInvalidFields'] = true;
                         }
-                        // the items of a collection created in code get this object only when they are saved,
-                        // the collection needs it to tell whether the default value of an empty field applies
+                        // collection items created in code do not know this object until they are saved
                         $fd->checkValidity(
                             $value,
                             $omitMandatoryCheck,

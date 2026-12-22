@@ -39,9 +39,6 @@ abstract class AbstractData extends Model\AbstractModel implements Model\DataObj
     protected string $type = '';
 
     /**
-     * Whether the item was loaded from or written to the database, see isStored(). Null for an item that was
-     * never stored and not serialized since: __sleep() writes the state out, __wakeup() reads a missing one.
-     *
      * @internal
      */
     protected ?bool $__stored = null;
@@ -98,9 +95,6 @@ abstract class AbstractData extends Model\AbstractModel implements Model\DataObj
     }
 
     /**
-     * Whether the item was stored before. The default values of its fields apply only to an item that was never
-     * stored, so a field emptied in a stored item stays empty.
-     *
      * @internal
      */
     public function isStored(): bool
@@ -160,8 +154,7 @@ abstract class AbstractData extends Model\AbstractModel implements Model\DataObj
 
     public function __sleep(): array
     {
-        // written out explicitly, so __wakeup() can tell an item that was never stored from one serialized before
-        // the marker existed
+        // explicit false, so __wakeup() can tell a new item from data without the marker
         $this->__stored ??= false;
 
         $parentVars = parent::__sleep();
@@ -188,8 +181,7 @@ abstract class AbstractData extends Model\AbstractModel implements Model\DataObj
             $this->objectId = $this->object->getId();
         }
 
-        // versions and cache entries written before the marker existed hold items that were stored, their data
-        // must not change by itself
+        // data serialized before the marker existed counts as stored
         $this->__stored ??= true;
     }
 }

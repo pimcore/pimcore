@@ -43,7 +43,7 @@ class Dao extends Model\Dao\AbstractDao
             'fieldname' => $this->model->getFieldname(),
             'index' => $this->model->getIndex(),
         ];
-        // the collection rewrites all of its items on every save, only the item knows whether it was stored before
+        // all rows are rewritten on every save, so only the item knows whether it was stored
         $isUpdate = $this->model->isStored();
 
         foreach ($this->model->getDefinition()->getFieldDefinitions() as $fieldName => $fd) {
@@ -55,8 +55,7 @@ class Dao extends Model\Dao\AbstractDao
                 }
 
                 // for fieldtypes which have their own save algorithm eg. relational data types, ...
-                // isUpdate is not passed on: it also decides between insert and update there, and the rows of the
-                // collection were just deleted
+                // no isUpdate here: it would select update over insert, but the rows were just deleted
                 $params = array_merge($params, [
                     'saveRelationalData' => $saveRelationalData,
                     'context' => $context,
@@ -75,7 +74,6 @@ class Dao extends Model\Dao\AbstractDao
                 $fieldDefinitionParams = [
                     'owner' => $this->model, //\Pimcore\Model\DataObject\Fieldcollection\Data\Dao
                     'fieldname' => $fd->getName(),
-                    // default values apply to an item that was never stored only
                     'isUpdate' => $isUpdate,
                     'context' => $context,
                 ];
@@ -95,8 +93,7 @@ class Dao extends Model\Dao\AbstractDao
 
         $this->db->insert($tableName, Helper::quoteDataIdentifiers($this->db, $data));
 
-        // the default values were written into the item as well, so a retry after a failed transaction stores the
-        // same values although the item counts as stored by then
+        // the item already holds its defaults, so a retry after a rollback stores the same values
         $this->model->markStored();
     }
 }

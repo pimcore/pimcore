@@ -15,6 +15,7 @@ namespace Pimcore\Tests\Model\DataObject;
 
 use Pimcore\Model\DataObject;
 use Pimcore\Model\DataObject\ClassDefinition\Data\Fieldcollections;
+use Pimcore\Model\DataObject\Data\QuantityValue;
 use Pimcore\Model\DataObject\Fieldcollection;
 use Pimcore\Model\DataObject\Fieldcollection\Data\DefaultValueTest;
 use Pimcore\Model\DataObject\FieldcollectionDefaultValue;
@@ -24,9 +25,7 @@ use Pimcore\Tests\Support\Test\ModelTestCase;
 use Pimcore\Tests\Support\Util\TestHelper;
 
 /**
- * The default values of the fields inside a field collection item (pimcore/pimcore#6359, pimcore/pimcore#9078):
- * they apply once, to an item that was never stored, on a new and on an existing object. A field emptied in a
- * stored item stays empty.
+ * Regression tests for pimcore/pimcore#6359 and pimcore/pimcore#9078
  *
  * @group model.dataobject.fieldcollection
  */
@@ -106,7 +105,6 @@ class FieldcollectionDefaultValueTest extends ModelTestCase
         $object = $this->createObject(new DefaultValueTest());
         $object->save();
 
-        // the item that was just saved, not a reloaded one
         $this->emptyFields($object->getItems()->get(0));
         $object->save();
 
@@ -157,7 +155,6 @@ class FieldcollectionDefaultValueTest extends ModelTestCase
         $object = $this->createObject(new DefaultValueTest());
         $object->save();
 
-        // the item is only written into the version, not into the database
         $object = $this->reload($object);
         $object->getItems()->add(new DefaultValueTest());
         $draftVersion = $object->saveVersion();
@@ -166,6 +163,23 @@ class FieldcollectionDefaultValueTest extends ModelTestCase
         Version::getById($draftVersion->getId())->loadData()->save();
 
         $this->assertDefaultsApplied($this->reload($object)->getItems()->get(1), 1);
+    }
+
+    public function testLocalizedFieldWithSeveralColumnsGetsTheDefaultOnlyOnce(): void
+    {
+        $object = $this->createObject(new DefaultValueTest());
+        $object->save();
+
+        $object = $this->reload($object);
+        $item = $object->getItems()->get(0);
+        $this->assertInstanceOf(DefaultValueTest::class, $item);
+        $this->assertInstanceOf(QuantityValue::class, $item->getLquantityWithDefault('en'));
+        $this->assertEquals(5, $item->getLquantityWithDefault('en')->getValue());
+
+        $item->setLquantityWithDefault(null, 'en');
+        $object->save();
+
+        $this->assertNull($this->reload($object)->getItems()->get(0)->getLquantityWithDefault('en'));
     }
 
     public function testMandatoryFieldWithADefaultDoesNotBlockANewItem(): void
