@@ -2,6 +2,9 @@
 
 ## Pimcore 2027.1.0
 
+### [Assets]
+- [BC break] `Pimcore\Model\Asset::saveVersion()` has a regular fourth parameter `array $parameters = []` now (it was an optional argument read via `func_get_arg()` since 2026.3.0). Classes overriding `saveVersion()` have to add it to their signature: `saveVersion(bool $setModificationDate = true, bool $saveOnlyVersion = true, ?string $versionNote = null, array $parameters = []): ?Version`, and pass it on to `parent::saveVersion()`. A non-array fourth argument now throws PHP's native `TypeError`.
+
 ### [Custom Reports]
 - [Security] The built-in `sql` Custom Report adapter is now **disabled by default**: `pimcore_custom_reports.enabled_adapters.sql` defaults to `false` (it was `true`). With it enabled, any user holding the `reports_config` permission can define a report with an arbitrary `SELECT` statement and read any table of the application database through it, including tables that were never meant to be exposed to report editors. Existing reports of the type `sql` can no longer be loaded or run after the upgrade, as long as the adapter stays disabled. If your project needs them, enable the adapter again explicitly and make sure that only trusted users hold the `reports_config` permission:
     ```yaml
