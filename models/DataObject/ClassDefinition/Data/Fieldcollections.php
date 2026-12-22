@@ -322,7 +322,6 @@ class Fieldcollections extends Data implements CustomResourcePersistingInterface
         }
 
         $this->allowedTypes = (array)$allowedTypes;
-        $this->allowedTypes = array_values($this->allowedTypes); // get rid of indexed array (.join() doesnt work in JS)
 
         return $this;
     }
