@@ -66,6 +66,7 @@ final class BackslashPathLikeTest extends ModelTestCase
     {
         $user = new User();
         $user->setName('bslash_' . uniqid());
+        $user->setPermissions(['objects']);
         $workspaces = [];
         foreach ($rules as [$folder, $allowed]) {
             $ws = new User\Workspace\DataObject();
