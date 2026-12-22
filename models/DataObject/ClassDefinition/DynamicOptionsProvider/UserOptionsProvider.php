@@ -83,7 +83,13 @@ class UserOptionsProvider implements SelectOptionsProviderInterface
             // configureOptions() writes to the (cached) definition, so put back what it held
             $previous = $fieldDefinition->getOptions();
             $fieldDefinition->configureOptions();
-            $this->fullOptions[$fieldDefinition] = $fieldDefinition->getOptions() ?? [];
+
+            // the definition's accessor types its answer only as array, so the shape
+            // configureOptions() has just written is named here, where it enters the map
+            /** @var array<int, array{value: int, key: string}> $resolved */
+            $resolved = $fieldDefinition->getOptions() ?? [];
+
+            $this->fullOptions[$fieldDefinition] = $resolved;
             $fieldDefinition->setOptions($previous);
         }
 
