@@ -14,7 +14,6 @@ declare(strict_types=1);
 namespace Pimcore\Model\DataObject\ClassDefinition\Data;
 
 use Exception;
-use Pimcore;
 use Pimcore\Model;
 use Pimcore\Model\DataObject;
 use Pimcore\Model\DataObject\ClassDefinition\Service;
@@ -28,22 +27,6 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
      * @internal
      */
     public bool $unique = false;
-
-    /**
-     * @internal
-     *
-     * @return $this
-     */
-    protected function init(): static
-    {
-        //loads select list options
-        $options = $this->getOptions();
-        if (Pimcore::inAdmin() || empty($options)) {
-            $this->configureOptions();
-        }
-
-        return $this;
-    }
 
     /**
      * @see ResourcePersistenceAwareInterface::getDataFromResource
@@ -72,7 +55,6 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
      */
     public function getDataForResource(mixed $data, ?DataObject\Concrete $object = null, array $params = []): ?string
     {
-        $this->init();
         if (!empty($data)) {
             try {
                 $this->checkValidity($data, true, $params);
@@ -92,18 +74,17 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
         $list = new Model\User\Listing();
         $list->setOrder('asc');
         $list->setOrderKey('name');
-        $users = $list->load();
 
         $options = [];
-        foreach ($users as $user) {
-            $value = $user->getName();
-            $first = $user->getFirstname();
-            $last = $user->getLastname();
+        foreach ($list->getDao()->loadOptionRows() as $row) {
+            $value = $row['name'];
+            $first = $row['firstname'];
+            $last = $row['lastname'];
             if (!empty($first) || !empty($last)) {
                 $value .= ' (' . $first . ' ' . $last . ')';
             }
             $options[] = [
-                'value' => $user->getId(),
+                'value' => (int) $row['id'],
                 'key' => $value,
             ];
         }
@@ -133,13 +114,7 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
 
     public static function __set_state(array $data): static
     {
-        $obj = parent::__set_state($data);
-
-        if (Pimcore::inAdmin()) {
-            $obj->configureOptions();
-        }
-
-        return $obj;
+        return parent::__set_state($data);
     }
 
     public function __sleep(): array
@@ -150,10 +125,20 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
         return array_keys($vars);
     }
 
-    public function __wakeup(): void
+    public function enrichFieldDefinition(array $context = []): static
     {
-        //loads select list options
-        $this->init();
+        parent::enrichFieldDefinition($context);
+        $this->configureOptions();
+
+        return $this;
+    }
+
+    public function enrichLayoutDefinition(?Concrete $object, array $context = []): static
+    {
+        parent::enrichLayoutDefinition($object, $context);
+        $this->configureOptions();
+
+        return $this;
     }
 
     public function jsonSerialize(): mixed

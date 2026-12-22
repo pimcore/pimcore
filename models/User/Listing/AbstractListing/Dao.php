@@ -44,6 +44,16 @@ class Dao extends Model\Listing\Dao\AbstractDao
         return $items;
     }
 
+    /**
+     * Loads only the columns a user option list needs, without hydrating the users and without touching the listing's items
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function loadOptionRows(): array
+    {
+        return $this->db->fetchAllAssociative('SELECT id,name,firstname,lastname FROM users' . $this->getCondition() . $this->getOrder() . $this->getOffsetLimit(), $this->model->getConditionVariables(), $this->model->getConditionVariableTypes());
+    }
+
     protected function getCondition(): string
     {
         $typeCondition = 'id > 0 AND `type` = ' . $this->db->quote($this->model->getType());

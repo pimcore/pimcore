@@ -80,6 +80,7 @@ class UserTest extends TestCase
 
         $user = User::__set_state(self::SAMPLE_USER_DATA);
 
-        $this->assertNotEmpty($user->getOptions());
+        // options are resolved at the enrichment boundary now, not while the definition loads
+        $this->assertEmpty($user->getOptions());
     }
 }
