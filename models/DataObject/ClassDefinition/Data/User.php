@@ -177,9 +177,13 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
         }
 
         $localized = $this->isLocalizedIn($context);
-        if (!$localized && isset($context['subContainerType'])) {
-            // nested one level deeper than the container named above (a block, for instance)
-            return false;
+        $subContainerType = $context['subContainerType'] ?? null;
+        if (!$localized && $subContainerType !== null) {
+            // a block of the class' own layout is addressed by its name; anything nested deeper is not
+            return $containerType === null
+                && $subContainerType === 'block'
+                && is_string($context['subContainerKey'] ?? null)
+                && $this->isTheClassOwnBlockFieldOf($context['object'], $context['subContainerKey']);
         }
 
         if ($containerType === 'objectbrick') {
@@ -222,7 +226,9 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
                 return [];
             }
 
-            $values = $this->getHeldValues($holder, $localized);
+            $values = ($context['subContainerType'] ?? null) === 'block'
+                ? $this->getHeldBlockValues($object, (string) $context['subContainerKey'])
+                : $this->getHeldValues($holder, $localized);
         } catch (Throwable $e) {
             return null;
         }
@@ -281,6 +287,42 @@ class User extends Model\DataObject\ClassDefinition\Data\Select
 
         return $localizedfields instanceof Localizedfields
             && $localizedfields->getFieldDefinition($this->getName(), $context) === $this;
+    }
+
+    /**
+     * Whether this definition IS the field of that name inside the class' own block of that name.
+     */
+    private function isTheClassOwnBlockFieldOf(Concrete $object, string $blockName): bool
+    {
+        try {
+            $block = $object->getClass()->getFieldDefinition($blockName, ['suppressEnrichment' => true]);
+        } catch (Throwable $e) {
+            return false;
+        }
+
+        return $block instanceof Block
+            && $block->getFieldDefinition($this->getName(), ['suppressEnrichment' => true]) === $this;
+    }
+
+    /**
+     * The values this field holds in every item of the block.
+     *
+     * @throws Exception when the block cannot be read from the object
+     */
+    private function getHeldBlockValues(Concrete $object, string $blockName): array
+    {
+        $getter = 'get' . ucfirst($blockName);
+        if (!method_exists($object, $getter)) {
+            throw new Exception('no getter ' . $getter . ' on ' . $object::class);
+        }
+
+        $values = [];
+        foreach ((array) $object->$getter() as $item) {
+            $element = is_array($item) ? ($item[$this->getName()] ?? null) : null;
+            $values[] = $element instanceof DataObject\Data\BlockElement ? $element->getData() : null;
+        }
+
+        return $values;
     }
 
     /**

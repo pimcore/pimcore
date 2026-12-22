@@ -20,6 +20,8 @@ use Pimcore\Model\DataObject\ClassDefinition\DynamicOptionsProvider\SelectOption
 use Pimcore\Model\DataObject\ClassDefinition\DynamicOptionsProvider\UserOptionsProvider;
 use Pimcore\Model\DataObject\ClassDefinition\Helper\OptionsProviderResolver;
 use Pimcore\Model\DataObject\Concrete;
+use Pimcore\Model\DataObject\Data\BlockElement;
+use Pimcore\Model\DataObject\Service;
 use Pimcore\Model\User;
 use Pimcore\Security\User\TokenStorageUserResolver;
 use Pimcore\Security\User\User as SecurityUser;
@@ -36,6 +38,8 @@ class UserOptionsProviderTest extends ModelTestCase
 
     private const FIELD = 'assignee';
 
+    private const BLOCK_CLASS_NAME = 'UserOptionsProviderBlockFixture';
+
     private ?ClassDefinition $class = null;
 
     private ?ClassDefinition $localizedClass = null;
@@ -46,6 +50,10 @@ class UserOptionsProviderTest extends ModelTestCase
     private ?Concrete $object = null;
 
     private ?Concrete $localizedObject = null;
+
+    private ?ClassDefinition $blockClass = null;
+
+    private ?Concrete $blockObject = null;
 
     protected function needsDb(): bool
     {
@@ -79,6 +87,8 @@ class UserOptionsProviderTest extends ModelTestCase
 
     protected function tearDown(): void
     {
+        $this->blockObject?->delete();
+        $this->blockClass?->delete();
         $this->localizedObject?->delete();
         $this->object?->delete();
         foreach ($this->users as $user) {
@@ -411,5 +421,54 @@ class UserOptionsProviderTest extends ModelTestCase
         $expected = [(int) $first->getId(), (int) $second->getId()];
         sort($expected);
         $this->assertSame($expected, $this->optionValues($options));
+    }
+
+    public function testLayoutOptionsOfAFieldInsideABlockAreTheUsersItsItemsHold(): void
+    {
+        $block = (new ClassDefinition\Data\Block())->setName('entries');
+        $block->addChild((new UserField())->setName(self::FIELD));
+        $root = (new ClassDefinition\Layout\Panel())->setName('root');
+        $root->addChild($block);
+
+        $class = new ClassDefinition();
+        $class->setName(self::BLOCK_CLASS_NAME);
+        $class->setLayoutDefinitions($root);
+        $class->save();
+        $this->blockClass = $class;
+
+        $first = $this->createUser('block-first', 'Ada', 'Lovelace');
+        $second = $this->createUser('block-second');
+        $className = 'Pimcore\\Model\\DataObject\\' . self::BLOCK_CLASS_NAME;
+        $object = new $className();
+        $object->setParentId(1);
+        $object->setKey('user-options-provider-block-' . uniqid());
+        $object->setPublished(true);
+        $object->setEntries([
+            [self::FIELD => new BlockElement(self::FIELD, 'user', (string) $first->getId())],
+            [self::FIELD => new BlockElement(self::FIELD, 'user', (string) $second->getId())],
+            [self::FIELD => new BlockElement(self::FIELD, 'user', (string) $first->getId())],
+        ]);
+        $object->save();
+        $this->blockObject = $object;
+
+        $layout = ClassDefinition::getById($class->getId())->getLayoutDefinitions();
+        Service::enrichLayoutDefinition($layout, $object);
+        $field = $layout->getChildren()[0]->getFieldDefinition(self::FIELD, ['suppressEnrichment' => true]);
+        $this->assertInstanceOf(UserField::class, $field);
+
+        $serialized = $field->jsonSerialize();
+        $this->assertTrue($serialized['dynamicOptions']);
+        $expected = [(int) $first->getId(), (int) $second->getId()];
+        sort($expected);
+        $this->assertSame($expected, $this->optionValues($serialized['options']));
+
+        $this->createUser('block-extra');
+        $this->assertCount(2, $field->getOptionsForHeldValues([
+            'object' => $object,
+            'purpose' => 'layout',
+            'fieldname' => self::FIELD,
+            'subContainerType' => 'block',
+            'subContainerKey' => 'entries',
+        ]));
     }
 }
