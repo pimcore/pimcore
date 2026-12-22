@@ -93,6 +93,8 @@ final class BackslashPathLikeTest extends ModelTestCase
         $parent = $this->folder('p' . uniqid());
         $child = $this->folder('c', $parent->getId());
         $user = $this->user([[$parent, true], [$child, false]]);
+        $child->setProperty('bslash_prop', 'text', 'v', false, false);
+        $child->save();
 
         $parent->setKey('a\\b' . uniqid());
         $parent->save();
@@ -108,6 +110,13 @@ final class BackslashPathLikeTest extends ModelTestCase
         $db = Db::get();
         $cpath = $db->fetchOne('SELECT cpath FROM users_workspaces_object WHERE cid = ? AND userId = ?', [$child->getId(), $user->getId()]);
         $this->assertStringStartsWith($prefix, (string) $cpath);
+
+        $propCpath = $db->fetchOne(
+            'SELECT cpath FROM properties WHERE cid = ? AND ctype = ? AND name = ?',
+            [$child->getId(), 'object', 'bslash_prop']
+        );
+        $this->assertNotFalse($propCpath);
+        $this->assertStringStartsWith($prefix, (string) $propCpath);
 
         $this->assertTrue($parent->isAllowed('view', $user));
         $this->assertFalse($child->isAllowed('view', $user));
