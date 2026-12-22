@@ -386,12 +386,16 @@ class Objectbricks extends Data implements CustomResourcePersistingInterface, Ty
         }
 
         if (is_array($allowedTypes)) {
-            for ($i = 0; $i < count($allowedTypes); $i++) {
-                if (!DataObject\Objectbrick\Definition::getByKey($allowedTypes[$i])) {
-                    Logger::warn("Removed unknown allowed type [ $allowedTypes[$i] ] from allowed types of object brick");
-                    unset($allowedTypes[$i]);
+            $validTypes = [];
+            foreach ($allowedTypes as $allowedType) {
+                if (!DataObject\Objectbrick\Definition::getByKey((string) $allowedType)) {
+                    Logger::warn("Removed unknown allowed type [ $allowedType ] from allowed types of object brick");
+
+                    continue;
                 }
+                $validTypes[] = $allowedType;
             }
+            $allowedTypes = $validTypes;
         }
 
         $this->allowedTypes = (array)$allowedTypes;

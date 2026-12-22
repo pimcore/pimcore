@@ -20,6 +20,7 @@ use Pimcore\Model;
 use Pimcore\Model\DataObject;
 use Pimcore\Model\DataObject\ClassDefinition\Data;
 use Pimcore\Model\DataObject\ClassDefinition\Data\Relations\AbstractRelations;
+use Pimcore\Model\DataObject\ClassDefinition\Helper\DocBlockSanitizer;
 use Pimcore\Model\DataObject\ClassDefinition\Helper\UnloadedRelation;
 use Pimcore\Model\DataObject\Concrete;
 use Pimcore\Model\DataObject\Fieldcollection\Data\AbstractData;
@@ -308,12 +309,16 @@ class Fieldcollections extends Data implements CustomResourcePersistingInterface
         }
 
         if (is_array($allowedTypes)) {
-            for ($i = 0; $i < count($allowedTypes); $i++) {
-                if (!DataObject\Fieldcollection\Definition::getByKey($allowedTypes[$i])) {
-                    Logger::warn("Removed unknown allowed type [ $allowedTypes[$i] ] from allowed types of field collection");
-                    unset($allowedTypes[$i]);
+            $validTypes = [];
+            foreach ($allowedTypes as $allowedType) {
+                if (!DataObject\Fieldcollection\Definition::getByKey((string) $allowedType)) {
+                    Logger::warn("Removed unknown allowed type [ $allowedType ] from allowed types of field collection");
+
+                    continue;
                 }
+                $validTypes[] = $allowedType;
             }
+            $allowedTypes = $validTypes;
         }
 
         $this->allowedTypes = (array)$allowedTypes;
@@ -542,7 +547,7 @@ class Fieldcollections extends Data implements CustomResourcePersistingInterface
         }
 
         $code = '/**' . "\n";
-        $code .= '* @return ' . $this->getPhpdocReturnType() . "\n";
+        $code .= '* @return ' . DocBlockSanitizer::sanitize($this->getPhpdocReturnType()) . "\n";
         $code .= '*/' . "\n";
         $code .= 'public function get' . ucfirst($key) . '()' . $typeDeclaration . "\n";
         $code .= '{' . "\n";
