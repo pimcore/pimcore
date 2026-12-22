@@ -31,6 +31,9 @@
 
 ## Pimcore 2026.4.1
 
+### [Data Objects]
+- [Security] The `LIKE` patterns that match the subtree of a data object (updating child paths after a rename or move, `isLocked()`, `unlockPropagate()`, `getClasses()`, the workspace permission reads in the data object DAO and in `Element\PermissionChecker`) now escape backslashes in the path. Before, the subtree of a folder whose path contains a backslash was not matched: renaming or moving such a folder left `objects.path`, `users_workspaces_object.cpath` and `properties.cpath` of its descendants unchanged, so a workspace deny on a descendant could be overridden by the renamed folder's allow, and permission reads could pick up rights from a similarly named folder without the backslash. Rows left stale by earlier renames or moves are **not** repaired automatically. Installations that renamed or moved data object folders whose path contains a backslash should check `objects.path`, `users_workspaces_object.cpath` and `properties.cpath` of those subtrees and correct the rows that still carry the old path.
+
 ### [Assets]
 - [WebDAV][Security] `/asset/webdav` now refuses accounts with two-factor authentication enabled or required with `401 Unauthorized` and a Basic challenge, the same response as for a wrong password. The endpoint authenticates with HTTP Basic, which cannot carry a second factor. Use a separate account without two-factor authentication for WebDAV clients. Service users and users without two-factor authentication are not affected; the admin and Studio logins are unchanged.
 - [WebDAV][Security] Pimcore does not throttle failed WebDAV logins itself, as the `pimcore_webdav` firewall is defined in the project's `config/packages/security.yaml`. It is recommended to add `login_throttling: { max_attempts: 3, interval: '5 minutes' }` to that firewall (requires `symfony/rate-limiter`). See [Accessing Assets via WebDAV](../02_Assets/03_Accessing_Assets_via_WebDAV.md#login-throttling).

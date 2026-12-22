@@ -156,7 +156,11 @@ class Dao extends Model\Element\Dao
     {
         if ($this->hasChildren(DataObject::$types, true)) {
             //get objects to empty their cache
-            $objects = $this->db->fetchFirstColumn('SELECT id FROM objects WHERE `path` like ?', [Helper::escapeLike($oldPath) . '%']);
+            $pathColumn = $this->db->quoteIdentifier('path');
+            $objects = $this->db->fetchFirstColumn(
+                'SELECT id FROM objects WHERE ' . $pathColumn . ' LIKE ?',
+                [static::escapeLikePrefix($oldPath) . '%']
+            );
 
             $userId = '0';
             if ($user = \Pimcore\Tool\Admin::getCurrentUser()) {
@@ -165,13 +169,28 @@ class Dao extends Model\Element\Dao
 
             //update object child paths
             // we don't update the modification date here, as this can have side-effects when there's an unpublished version for an element
-            $this->db->executeQuery('update objects set `path` = replace(`path`,' . $this->db->quote($oldPath . '/') . ',' . $this->db->quote($this->model->getRealFullPath() . '/') . "), userModification = '" . $userId . "' where `path` like " . $this->db->quote(Helper::escapeLike($oldPath) . '/%') . ';');
+            $replaceParams = [
+                'oldPath' => $oldPath . '/',
+                'newPath' => $this->model->getRealFullPath() . '/',
+                'pattern' => static::escapeLikePrefix($oldPath) . '/%',
+            ];
+            $this->db->executeStatement(
+                'UPDATE objects SET ' . $pathColumn . ' = REPLACE(' . $pathColumn . ', :oldPath, :newPath),'
+                . ' userModification = :userId WHERE ' . $pathColumn . ' LIKE :pattern',
+                $replaceParams + ['userId' => (string) $userId]
+            );
 
             //update object child permission paths
-            $this->db->executeQuery('update users_workspaces_object set cpath = replace(cpath,' . $this->db->quote($oldPath . '/') . ',' . $this->db->quote($this->model->getRealFullPath() . '/') . ') where cpath like ' . $this->db->quote(Helper::escapeLike($oldPath) . '/%') . ';');
+            $this->db->executeStatement(
+                'UPDATE users_workspaces_object SET cpath = REPLACE(cpath, :oldPath, :newPath) WHERE cpath LIKE :pattern',
+                $replaceParams
+            );
 
             //update object child properties paths
-            $this->db->executeQuery('update properties set cpath = replace(cpath,' . $this->db->quote($oldPath . '/') . ',' . $this->db->quote($this->model->getRealFullPath() . '/') . ') where cpath like ' . $this->db->quote(Helper::escapeLike($oldPath) . '/%') . ';');
+            $this->db->executeStatement(
+                'UPDATE properties SET cpath = REPLACE(cpath, :oldPath, :newPath) WHERE cpath LIKE :pattern',
+                $replaceParams
+            );
 
             return $objects;
         }
@@ -468,7 +487,7 @@ class Dao extends Model\Element\Dao
     public function isLocked(): bool
     {
         // check for an locked element below this element
-        $belowLocks = $this->db->fetchOne("SELECT tree_locks.id FROM tree_locks INNER JOIN objects ON tree_locks.id = objects.id WHERE objects.path LIKE ? AND tree_locks.type = 'object' AND tree_locks.locked IS NOT NULL AND tree_locks.locked != '' LIMIT 1", [Helper::escapeLike($this->model->getRealFullPath()) . '/%']);
+        $belowLocks = $this->db->fetchOne("SELECT tree_locks.id FROM tree_locks INNER JOIN objects ON tree_locks.id = objects.id WHERE objects.path LIKE ? AND tree_locks.type = 'object' AND tree_locks.locked IS NOT NULL AND tree_locks.locked != '' LIMIT 1", [static::escapeLikePrefix($this->model->getRealFullPath()) . '/%']);
 
         if ($belowLocks > 0) {
             return true;
@@ -486,7 +505,10 @@ class Dao extends Model\Element\Dao
 
     public function unlockPropagate(): array
     {
-        $lockIds = $this->db->fetchFirstColumn('SELECT id from objects WHERE `path` like ' . $this->db->quote(Helper::escapeLike($this->model->getRealFullPath()) . '/%') . ' OR id = ' . $this->model->getId());
+        $lockIds = $this->db->fetchFirstColumn(
+            'SELECT id FROM objects WHERE ' . $this->db->quoteIdentifier('path') . ' LIKE ? OR id = ?',
+            [static::escapeLikePrefix($this->model->getRealFullPath()) . '/%', $this->model->getId()]
+        );
         $this->db->executeStatement("DELETE FROM tree_locks WHERE `type` = 'object' AND id IN (" . implode(',', $lockIds) . ')');
 
         return $lockIds;
@@ -503,7 +525,7 @@ class Dao extends Model\Element\Dao
 
         if ($path && (int) $this->model->getId() > 1) {
             $pathCondition = ' AND path LIKE ?';
-            $params[] = Helper::escapeLike($path) . '/%';
+            $params[] = static::escapeLikePrefix($path) . '/%';
         }
 
         $classIds = $this->db->fetchFirstColumn(
@@ -574,7 +596,7 @@ class Dao extends Model\Element\Dao
                     $path = '/';
                 }
 
-                $permissionsChildren = $this->db->fetchOne('SELECT list FROM users_workspaces_object WHERE cpath LIKE ? AND userId IN (' . implode(',', $userIds) . ') AND list = 1 LIMIT 1', [Helper::escapeLike($path) . '%']);
+                $permissionsChildren = $this->db->fetchOne('SELECT list FROM users_workspaces_object WHERE cpath LIKE ? AND userId IN (' . implode(',', $userIds) . ') AND list = 1 LIMIT 1', [static::escapeLikePrefix($path) . '%']);
                 if ($permissionsChildren) {
                     return true;
                 }
@@ -675,7 +697,7 @@ class Dao extends Model\Element\Dao
             }
 
             $cid = $this->model->getId();
-            $sql = 'SELECT ' . $type . ' FROM users_workspaces_object WHERE cid != ' . $cid . ' AND cpath LIKE ' . $this->db->quote(Helper::escapeLike($this->model->getRealFullPath()) . '%') . ' AND userId IN (' . implode(',', $userIds) . ') ORDER BY LENGTH(cpath) DESC';
+            $sql = 'SELECT ' . $type . ' FROM users_workspaces_object WHERE cid != ' . $cid . ' AND cpath LIKE ' . $this->db->quote(static::escapeLikePrefix($this->model->getRealFullPath()) . '%') . ' AND userId IN (' . implode(',', $userIds) . ') ORDER BY LENGTH(cpath) DESC';
             $permissions = $this->db->fetchAllAssociative($sql);
         } catch (\Exception $e) {
             Logger::warn('Unable to get permission ' . $type . ' for object ' . $this->model->getId());
