@@ -331,8 +331,10 @@ abstract class Dao extends Model\Dao\AbstractDao
      * LIKE escape character in MySQL, so leaving them unescaped would corrupt the pattern and drop
      * legitimate matches. Backslashes are escaped first so the escapes added for "_"/"%" are not
      * themselves re-escaped.
+     *
+     * @internal
      */
-    private function escapeLikePrefix(string $value): string
+    public static function escapeLikePrefix(string $value): string
     {
         return Helper::escapeLike(str_replace('\\', '\\\\', $value));
     }
