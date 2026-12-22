@@ -176,6 +176,10 @@ made that choice deliberately before reporting it.
 
 ### Regression tests
 
+- When a change moves a query from initialization to a repeated read, trace
+  a caller and check how query counts grow with both result size and read
+  count. Account for batching and caches. Flag redundant reads only when
+  the inputs and context allow reuse without returning stale data.
 - For a behavioural fix, look for a regression test that fails on the previous
   implementation and passes with the fix. If coverage is missing, name the
   scenario and the narrowest suitable test layer.
