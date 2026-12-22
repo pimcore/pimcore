@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace Pimcore\Tests\Unit\Workflow;
 
 use PHPUnit\Framework\MockObject\MockObject;
+use Pimcore\Event\WorkflowEvents;
 use Pimcore\Model\DataObject\Concrete;
 use Pimcore\Model\Element\ValidationException;
 use Pimcore\Tests\Support\Test\TestCase;
@@ -30,6 +31,7 @@ use Symfony\Component\Workflow\MarkingStore\MethodMarkingStore;
 use Symfony\Component\Workflow\Registry;
 use Symfony\Component\Workflow\StateMachine;
 use Symfony\Component\Workflow\SupportStrategy\InstanceOfSupportStrategy;
+use Symfony\Contracts\Translation\TranslatorInterface;
 
 class ManagerTest extends TestCase
 {
@@ -158,6 +160,38 @@ class ManagerTest extends TestCase
 
         $this->assertSame(['end' => 1], $store->persisted);
         $this->assertSame(['end' => 1], $marking->getPlaces());
+    }
+
+    public function testGlobalActionRejectedByAListenerResetsTheNotesData(): void
+    {
+        $eventDispatcher = $this->createEventDispatcher();
+        $eventDispatcher->addListener(WorkflowEvents::PRE_GLOBAL_ACTION, static function (): void {
+            throw new ValidationException('comment required');
+        });
+        $workflow = $this->createWorkflow(
+            $this->createImmediateMarkingStore(),
+            $this->createForcePublishedTransition(),
+            $eventDispatcher
+        );
+
+        $notesSubscriber = new NotesSubscriber($this->createStub(TranslatorInterface::class));
+        $manager = new Manager(new Registry(), $notesSubscriber, $this->createStub(ExpressionService::class), $eventDispatcher);
+        $manager->addGlobalAction(self::WORKFLOW_NAME, 'finish', ['to' => ['end']]);
+
+        $thrown = null;
+
+        try {
+            $manager->applyGlobalAction($workflow, $this->createMock(Concrete::class), 'finish', ['notes' => 'rejected'], true);
+        } catch (ValidationException $e) {
+            $thrown = $e;
+        }
+
+        $this->assertInstanceOf(ValidationException::class, $thrown);
+        $this->assertSame(
+            [],
+            $notesSubscriber->getAdditionalData(),
+            'A later transition must not receive the data of a rejected global action.'
+        );
     }
 
     /**

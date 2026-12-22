@@ -294,26 +294,30 @@ class Manager
             'additionalData' => $additionalData,
         ]);
 
-        $this->eventDispatcher->dispatch($event, WorkflowEvents::PRE_GLOBAL_ACTION);
-
         $markingStore = $workflow->getMarkingStore();
-        // Only snapshot when the save below can actually run and fail, so that
-        // read-only global actions do not pay for an extra marking-store read.
-        $previousMarking = ($saveSubject && $subject instanceof ElementInterface)
-            ? $markingStore->getMarking($subject)
-            : null;
 
-        if (!empty($globalActionObj->getTos())) {
-            $places = [];
-            foreach ($globalActionObj->getTos() as $place) {
-                $places[$place] = 1;
+        try {
+            $this->eventDispatcher->dispatch($event, WorkflowEvents::PRE_GLOBAL_ACTION);
+
+            // Only snapshot when the save below can actually run and fail, so that
+            // read-only global actions do not pay for an extra marking-store read.
+            $previousMarking = ($saveSubject && $subject instanceof ElementInterface)
+                ? $markingStore->getMarking($subject)
+                : null;
+
+            if (!empty($globalActionObj->getTos())) {
+                $places = [];
+                foreach ($globalActionObj->getTos() as $place) {
+                    $places[$place] = 1;
+                }
+
+                $markingStore->setMarking($subject, new Marking($places));
             }
 
-            $markingStore->setMarking($subject, new Marking($places));
+            $this->eventDispatcher->dispatch($event, WorkflowEvents::POST_GLOBAL_ACTION);
+        } finally {
+            $this->notesSubscriber->setAdditionalData([]);
         }
-
-        $this->eventDispatcher->dispatch($event, WorkflowEvents::POST_GLOBAL_ACTION);
-        $this->notesSubscriber->setAdditionalData([]);
 
         if ($saveSubject && $subject instanceof ElementInterface) {
             try {
