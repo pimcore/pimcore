@@ -654,6 +654,10 @@ final class StorageOperationQueueProcessor
             return true; // nothing left - idempotent completion
         }
 
+        // Subfolders carved out of this prefix while it was still the target of a pending move (the
+        // move row became this Delete when its target was deleted) belong to their own Move rows:
+        // sweeping them here would delete content those rows still have to relocate.
+        $carvedOut = $this->carvedOutMoves($operation);
         $entriesSinceCheck = 0;
         foreach ($adapter->listContents($source, true) as $item) {
             if (++$entriesSinceCheck >= self::DEADLINE_CHECK_INTERVAL) {
@@ -671,12 +675,16 @@ final class StorageOperationQueueProcessor
 
                     return false;
                 }
+                $carvedOut = $this->carvedOutMoves($operation);
             }
             if (!$item->isFile()) {
                 continue;
             }
 
             $path = $item->path();
+            if ($this->isCarvedOut($path, $carvedOut)) {
+                continue;
+            }
             $lastModified = $item->lastModified() ?? $adapter->lastModified($path)->lastModified();
             if ($lastModified === null || $lastModified >= $cutoff) {
                 continue; // undated (never destructive), same-second write, or namespace-reuse content
@@ -687,6 +695,8 @@ final class StorageOperationQueueProcessor
 
         // completion check on a fresh listing, deadline-honoring (M5)
         $filesRemain = false;
+        $carvedOutRemains = false;
+        $carvedOut = $this->carvedOutMoves($operation);
         $entriesSinceCheck = 0;
         foreach ($adapter->listContents($source, true) as $item) {
             if ($deadline !== null && ++$entriesSinceCheck >= self::DEADLINE_CHECK_INTERVAL) {
@@ -695,8 +705,15 @@ final class StorageOperationQueueProcessor
                 if (time() >= $deadline) {
                     return false;
                 }
+                // a carve-out may have been queued since this listing started
+                $carvedOut = $this->carvedOutMoves($operation);
             }
             if (!$item->isFile()) {
+                continue;
+            }
+            if ($this->isCarvedOut($item->path(), $carvedOut)) {
+                $carvedOutRemains = true;
+
                 continue;
             }
             $lastModified = $item->lastModified() ?? $adapter->lastModified($item->path())->lastModified();
@@ -706,7 +723,7 @@ final class StorageOperationQueueProcessor
             $filesRemain = true;
         }
 
-        if (!$filesRemain) {
+        if (!$filesRemain && !$carvedOutRemains) {
             $adapter->deleteDirectory($source); // cleanup (empty dirs on local backends)
         }
 
@@ -732,6 +749,7 @@ final class StorageOperationQueueProcessor
         // queued. Without them the adapter falls back to flysystem defaults, which on S3 means
         // reading the source object ACL before every copy.
         $copyConfig = new Config($current->getCopyOptions() ?? []);
+        $carvedOut = $this->carvedOutRows($current);
 
         if ($adapter->directoryExists($source)) {
             $entriesSinceCheck = 0;
@@ -742,17 +760,26 @@ final class StorageOperationQueueProcessor
                     if ($deadline !== null && time() >= $deadline) {
                         return false;
                     }
+                    // First hand copies that belong to a nested carve-out to it: when the row has been
+                    // converted into a Delete, the refresh below removes every copy still tracked.
+                    $this->reconcileCarvedOut($adapter, $current, $this->carvedOutRows($current), $copied);
                     $current = $this->refreshMoveRow($adapter, $current, $copied);
                     if ($current === null) {
                         return false; // row vanished or was converted - tracked copies already reconciled
                     }
                     // a live re-move repoints the row and carries its own options along
                     $copyConfig = new Config($current->getCopyOptions() ?? []);
+                    // and a subfolder may have been carved out of it since the drain started
+                    $carvedOut = $this->carvedOutRows($current);
+                    $this->reconcileCarvedOut($adapter, $current, $carvedOut, $copied);
                 }
                 if (!$item->isFile()) {
                     continue;
                 }
                 $path = $item->path();
+                if ($this->isCarvedOut($path, $carvedOut)) {
+                    continue; // belongs to a nested Move row, which carries it to its own target
+                }
                 $lastModified = $item->lastModified() ?? $adapter->lastModified($path)->lastModified();
                 if ($lastModified === null) {
                     continue; // undated - never destructive
@@ -789,8 +816,13 @@ final class StorageOperationQueueProcessor
                 $adapter->delete($path);
             }
 
+            // a subfolder may have been carved out after the last refresh, before the listing got to it
+            $carvedOut = $this->carvedOutRows($current);
+            $this->reconcileCarvedOut($adapter, $current, $carvedOut, $copied);
+
             // completion check on a fresh listing, deadline-honoring (M5)
             $filesRemain = false;
+            $carvedOutRemains = false;
             $entriesSinceCheck = 0;
             foreach ($adapter->listContents($source, true) as $item) {
                 if ($deadline !== null && ++$entriesSinceCheck >= $this->checkInterval) {
@@ -803,18 +835,134 @@ final class StorageOperationQueueProcessor
                 if (!$item->isFile()) {
                     continue;
                 }
+                if ($this->isCarvedOut($item->path(), $carvedOut)) {
+                    $carvedOutRemains = true;
+
+                    continue;
+                }
                 $lastModified = $item->lastModified() ?? $adapter->lastModified($item->path())->lastModified();
                 if ($lastModified === null || $lastModified < $cutoff) {
                     return false; // undated or still-pending entries keep the row alive - equality is spared, so it must not block completion either
                 }
                 $filesRemain = true;
             }
-            if (!$filesRemain) {
+            // the completion listing can run heartbeats too: relocate what a carve-out queued meanwhile owns
+            $this->reconcileCarvedOut($adapter, $current, $this->carvedOutRows($current), $copied);
+
+            if (!$filesRemain && !$carvedOutRemains) {
                 $adapter->deleteDirectory($source); // cleanup (empty dirs on local backends)
             }
         }
 
         return $this->completeMove($adapter, $current, $copied);
+    }
+
+    /**
+     * The other pending rows nested below this row's source. Their content was carved out of this
+     * move by a rename, move or delete of a subfolder while this row was pending, so it has to
+     * reach the nested row's target (or be swept by it) instead of this row's. Only rows not newer
+     * than this operation qualify: a carve-out, and a Delete converted from one, keeps its
+     * ancestor's creation time, while a row queued afterwards is an ordinary operation on a reused
+     * source namespace. This is inferred from created_at, which has second resolution and cannot
+     * separate a carve-out from an independent older row or from one queued in the same second
+     * (known limitation, see pimcore/service-operations#1839).
+     *
+     * @return list<StorageOperation>
+     */
+    private function carvedOutRows(StorageOperation $move): array
+    {
+        $rows = [];
+        foreach ($this->repository->findWithSourceUnder($move->getStorage(), $move->getSourcePrefix()) as $nested) {
+            // A carve-out inherits its ancestor's creation time, so a nested row queued AFTER this
+            // move is a fresh operation on a reused source namespace, not a carve-out: skipping it
+            // would hand the previous owner's pending content to that row.
+            if ($nested->getCreatedAt() <= $move->getCreatedAt()) {
+                $rows[] = $nested;
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * @return list<StorageOperation>
+     */
+    private function carvedOutMoves(StorageOperation $operation): array
+    {
+        return array_values(array_filter(
+            $this->carvedOutRows($operation),
+            static fn (StorageOperation $nested) => $nested->getType() === StorageOperationType::Move
+        ));
+    }
+
+    /**
+     * @param list<StorageOperation> $carvedOut
+     */
+    private function isCarvedOut(string $path, array $carvedOut): bool
+    {
+        return $this->mostSpecificCarveOut($path, $carvedOut) !== null;
+    }
+
+    /**
+     * @param list<StorageOperation> $carvedOut shallowest source first
+     */
+    private function mostSpecificCarveOut(string $path, array $carvedOut): ?StorageOperation
+    {
+        $found = null;
+        foreach ($carvedOut as $nested) {
+            if (str_starts_with($path, $nested->getSourcePrefix() . '/')) {
+                $found = $nested;
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * Files this drain already carried to its own target before a subfolder was carved out of the
+     * row belong at the nested row's target instead: relocate them there, like a repoint does for
+     * the row's own copies. The source is gone by now, so the nested row has nothing left to move.
+     *
+     * @param list<StorageOperation> $carvedOut
+     * @param array<string, string> $copied relative suffix => target prefix the copy was made under
+     */
+    private function reconcileCarvedOut(FilesystemAdapter $adapter, StorageOperation $current, array $carvedOut, array &$copied): void
+    {
+        if ($carvedOut === []) {
+            return;
+        }
+
+        foreach ($copied as $suffix => $usedTarget) {
+            $sourcePath = $current->getSourcePrefix() . $suffix;
+            $nested = $this->mostSpecificCarveOut($sourcePath, $carvedOut);
+            if ($nested === null) {
+                continue;
+            }
+
+            $stale = $usedTarget . $suffix;
+            if ($nested->getType() === StorageOperationType::Move
+                && $stale === $this->targetPrefixOf($nested) . mb_substr($sourcePath, mb_strlen($nested->getSourcePrefix()))
+            ) {
+                // renamed away and back between refreshes: the copy already sits at its final path
+                unset($copied[$suffix]);
+
+                continue;
+            }
+            if ($adapter->fileExists($stale)) {
+                if ($nested->getType() === StorageOperationType::Move) {
+                    $new = $this->targetPrefixOf($nested) . mb_substr($sourcePath, mb_strlen($nested->getSourcePrefix()));
+                    if (!$adapter->fileExists($new)) {
+                        $adapter->copy($stale, $new, new Config($nested->getCopyOptions() ?? []));
+                        if (!$adapter->fileExists($new)) {
+                            throw new RuntimeException(sprintf('Copy verification failed for %s -> %s', $stale, $new));
+                        }
+                    }
+                }
+                // a nested Delete row means the subfolder was deleted after it was carved out
+                $adapter->delete($stale);
+            }
+            unset($copied[$suffix]);
+        }
     }
 
     /**

@@ -19,7 +19,12 @@ namespace Pimcore\Asset\StorageQueue;
  */
 interface StorageOperationQueueRepositoryInterface
 {
-    public function add(StorageOperation $operation): void;
+    /**
+     * @param bool $repointCoveredMoves a Move row normally repoints the pending rows whose target
+     *        lies at or under its source (a logical re-move). A carve-out names a PHYSICAL source,
+     *        which unrelated rows may target logically, so it is inserted without that step.
+     */
+    public function add(StorageOperation $operation, bool $repointCoveredMoves = true): void;
 
     /**
      * Repoints pending move rows whose target equals or lies under the moved prefix, dropping
@@ -53,6 +58,24 @@ interface StorageOperationQueueRepositoryInterface
      * @return StorageOperation[]
      */
     public function findWithTargetUnder(string $storage, string $prefix): array;
+
+    /**
+     * Active move and delete operations whose source prefix equals the given path or is one of
+     * its ancestors, most specific source first. A point lookup, bounded by the path depth and
+     * not by the size of the queue.
+     *
+     * @return StorageOperation[]
+     */
+    public function findOperationsCoveringSource(string $storage, string $path): array;
+
+    /**
+     * Active move and delete operations whose source prefix lies strictly under the given prefix
+     * (pattern-free comparison), shallowest source first. Used to find the rows a pending move
+     * has to leave alone because a subfolder was carved out of it (or deleted after that).
+     *
+     * @return StorageOperation[]
+     */
+    public function findWithSourceUnder(string $storage, string $prefix): array;
 
     /**
      * Active move operations whose source prefix covers the given path (equal, or the path

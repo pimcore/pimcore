@@ -31,15 +31,17 @@ final class InMemoryStorageOperationQueueRepository implements StorageOperationQ
 
     private int $findSourceCoveringCalls = 0;
 
-    public function add(StorageOperation $operation): void
+    public function add(StorageOperation $operation, bool $repointCoveredMoves = true): void
     {
         if ($operation->getType() === StorageOperationType::Move) {
-            $this->repointMoves(
-                $operation->getStorage(),
-                $operation->getSourcePrefix(),
-                (string) $operation->getTargetPrefix(),
-                $operation->getCopyOptions() ?? []
-            );
+            if ($repointCoveredMoves) {
+                $this->repointMoves(
+                    $operation->getStorage(),
+                    $operation->getSourcePrefix(),
+                    (string) $operation->getTargetPrefix(),
+                    $operation->getCopyOptions() ?? []
+                );
+            }
         } else {
             $this->convert($operation->getStorage(), $operation->getSourcePrefix());
         }
@@ -93,6 +95,38 @@ final class InMemoryStorageOperationQueueRepository implements StorageOperationQ
             $found,
             static fn (StorageOperation $a, StorageOperation $b) =>
                 [mb_strlen((string) $a->getTargetPrefix()), $a->getId()] <=> [mb_strlen((string) $b->getTargetPrefix()), $b->getId()]
+        );
+
+        return array_values($found);
+    }
+
+    public function findOperationsCoveringSource(string $storage, string $path): array
+    {
+        $covering = array_filter(
+            $this->operations,
+            static fn (StorageOperation $op) => $op->getStorage() === $storage
+                && ($op->getSourcePrefix() === $path || str_starts_with($path, $op->getSourcePrefix() . '/'))
+        );
+        usort(
+            $covering,
+            static fn (StorageOperation $a, StorageOperation $b) =>
+                [mb_strlen($b->getSourcePrefix()), $b->getId()] <=> [mb_strlen($a->getSourcePrefix()), $a->getId()]
+        );
+
+        return array_values($covering);
+    }
+
+    public function findWithSourceUnder(string $storage, string $prefix): array
+    {
+        $found = array_filter(
+            $this->operations,
+            static fn (StorageOperation $op) => $op->getStorage() === $storage
+                && str_starts_with($op->getSourcePrefix(), $prefix . '/')
+        );
+        usort(
+            $found,
+            static fn (StorageOperation $a, StorageOperation $b) =>
+                [mb_strlen($a->getSourcePrefix()), $a->getId()] <=> [mb_strlen($b->getSourcePrefix()), $b->getId()]
         );
 
         return array_values($found);
