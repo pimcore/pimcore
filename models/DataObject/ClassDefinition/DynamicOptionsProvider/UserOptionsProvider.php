@@ -47,9 +47,10 @@ class UserOptionsProvider implements SelectOptionsProviderInterface
 
             // the context does not address the holder (a field collection item, a classification
             // store key): narrowing it would answer with a user that field does not hold, and an
-            // empty list leaves the stored id in the editor with no label. So the layout keeps the
-            // list it already carries - which is the full one, put there by init() on the load -
-            // and only resolves it again where there is none.
+            // empty list leaves the stored id in the editor with no label. So the layout keeps any
+            // list it already carries, and resolves the full one below where there is none - which
+            // is the usual case since the option list stopped being embedded in the serialized
+            // definition and started being built at the enrichment boundary.
             $carried = $fieldDefinition->getOptions();
             if (!empty($carried)) {
                 return $carried;

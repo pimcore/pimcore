@@ -326,13 +326,18 @@ class UserOptionsProviderTest extends ModelTestCase
         $this->assertInstanceOf(UserOptionsProvider::class, $this->resolveProvider());
     }
 
-    public function testClassDefinitionReadWithoutEnrichmentIsUnchanged(): void
+    public function testClassDefinitionReadWithoutEnrichmentCarriesNoOptions(): void
     {
         $field = ClassDefinition::getById($this->class->getId())->getFieldDefinition(self::FIELD);
 
+        // The option list is built at the enrichment boundary and kept out of the serialized
+        // definition, so a read that enriches nothing carries none, and the field is not dynamic
+        // until a provider has been asked something. getOptions() and the serialized form differ
+        // here on purpose: the first reports "nobody resolved this", the second has no null to
+        // give an editor and normalises it to an empty list.
+        $this->assertNull($field->getOptions());
         $this->assertFalse($field->jsonSerialize()['dynamicOptions']);
-        $this->assertSame($field->getOptions(), $field->jsonSerialize()['options']);
-        $this->assertNotEmpty($field->getOptions());
+        $this->assertSame([], $field->jsonSerialize()['options']);
     }
 
     public function testDefaultValueSurvivesLayoutEnrichment(): void

@@ -199,12 +199,17 @@ class UserFieldOptionsTest extends ModelTestCase
         $this->assertSame($expected, $field->getOptions());
         $this->assertFalse($field->jsonSerialize()['dynamicOptions']);
 
+        // The layout is the other enrichment boundary, and it resolves against the object that
+        // holds the field: the users that object holds, not one per backend user. What this test
+        // owns is that the list is BUILT at the boundary instead of carried in from the load -
+        // UserOptionsProviderTest owns how wide it is, and how it narrows.
+        $owner = $this->users[0];
         $layout = $class->getLayoutDefinitions();
-        DataObject\Service::enrichLayoutDefinition($layout, $this->newObject(null));
+        DataObject\Service::enrichLayoutDefinition($layout, $this->newObject($owner->getId()));
         $node = $layout->getChildren()[0];
         $this->assertInstanceOf(UserField::class, $node);
-        $this->assertSame($expected, $node->getOptions());
-        $this->assertFalse($node->jsonSerialize()['dynamicOptions']);
+        $this->assertSame([$this->optionFor($owner)], $node->getOptions());
+        $this->assertTrue($node->jsonSerialize()['dynamicOptions']);
     }
 
     /**
@@ -305,14 +310,23 @@ class UserFieldOptionsTest extends ModelTestCase
 
         $options = [];
         foreach ($list->load() as $user) {
-            $key = $user->getName();
-            if (!empty($user->getFirstname()) || !empty($user->getLastname())) {
-                $key .= ' (' . $user->getFirstname() . ' ' . $user->getLastname() . ')';
-            }
-            $options[] = ['value' => $user->getId(), 'key' => $key];
+            $options[] = $this->optionFor($user);
         }
 
         return $options;
+    }
+
+    /**
+     * @return array{value: int, key: string}
+     */
+    private function optionFor(User $user): array
+    {
+        $key = $user->getName();
+        if (!empty($user->getFirstname()) || !empty($user->getLastname())) {
+            $key .= ' (' . $user->getFirstname() . ' ' . $user->getLastname() . ')';
+        }
+
+        return ['value' => $user->getId(), 'key' => $key];
     }
 
     private function newObject(?int $owner): DataObject\Concrete
