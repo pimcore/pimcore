@@ -835,11 +835,12 @@ final class StorageOperationQueueProcessor
     }
 
     /**
-     * Source prefixes of the other pending Move rows nested below this row's source. Their content
-     * was carved out of this move by a rename or move of a subfolder while this row was pending, so
-     * it has to reach the nested row's target instead of this row's. Delete rows are deliberately
-     * not carved out: a Delete inside a Move's source must not sweep content the Move still has to
-     * relocate.
+     * The other pending rows nested below this row's source. Their content was carved out of this
+     * move by a rename, move or delete of a subfolder while this row was pending, so it has to
+     * reach the nested row's target (or be swept by it) instead of this row's. Only rows not newer
+     * than this move qualify: a carve-out, and a Delete converted from one, keeps its ancestor's
+     * creation time, while a Delete queued afterwards must not sweep content this move still has
+     * to relocate.
      *
      * @return list<StorageOperation>
      */
@@ -903,11 +904,17 @@ final class StorageOperationQueueProcessor
             }
 
             $stale = $usedTarget . $suffix;
-            $new = $this->targetPrefixOf($nested) . mb_substr($sourcePath, mb_strlen($nested->getSourcePrefix()));
             if ($adapter->fileExists($stale)) {
-                if (!$adapter->fileExists($new)) {
-                    $adapter->copy($stale, $new, new Config($nested->getCopyOptions() ?? []));
+                if ($nested->getType() === StorageOperationType::Move) {
+                    $new = $this->targetPrefixOf($nested) . mb_substr($sourcePath, mb_strlen($nested->getSourcePrefix()));
+                    if (!$adapter->fileExists($new)) {
+                        $adapter->copy($stale, $new, new Config($nested->getCopyOptions() ?? []));
+                        if (!$adapter->fileExists($new)) {
+                            throw new RuntimeException(sprintf('Copy verification failed for %s -> %s', $stale, $new));
+                        }
+                    }
                 }
+                // a nested Delete row means the subfolder was deleted after it was carved out
                 $adapter->delete($stale);
             }
             unset($copied[$suffix]);

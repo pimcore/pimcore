@@ -389,6 +389,7 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
                     $destination,
                     $this->copyOptions($config) ?? []
                 );
+                $this->carveOutOfAncestorMove($source, $destination, $config);
             }
 
             return; // native rename moved everything physically - never insert a row
@@ -417,10 +418,17 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
                     $destination,
                     $this->copyOptions($config) ?? []
                 );
-                $this->carveOutOfAncestorMove($source, $resolvedDirectorySource, $destination, $config);
+                $this->carveOutOfAncestorMove($source, $destination, $config);
             }
 
             return;
+        }
+
+        // The subfolder may ALSO hold content that only exists through an ancestor's pending move
+        // (literal writes into a pending target): carve that out first, so the literal row below
+        // is the newer one of the pair and wins a same-name conflict at the destination.
+        if ($hasOperations) {
+            $this->carveOutOfAncestorMove($source, $destination, $config);
         }
 
         // Queue the operation: literal content exists under the source but the backend could not
@@ -432,7 +440,7 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
             StorageOperationType::Move,
             $source,
             $destination,
-            new DateTimeImmutable(),
+            $this->freshCreatedAt($source),
             $this->copyOptions($config),
         ));
     }
@@ -477,15 +485,45 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
     }
 
     /**
+     * Creation time for a row that is NOT a carve-out. A carve-out inherits its ancestor's exact
+     * created_at, and the column only keeps seconds: a fresh row on a source below a pending
+     * move's source therefore has to land in a later second, or it could not be told apart from a
+     * carve-out once it has been through the database.
+     */
+    private function freshCreatedAt(string $sourcePrefix): DateTimeImmutable
+    {
+        $createdAt = new DateTimeImmutable();
+        if (!$this->repository->hasOperations($this->storageName)) {
+            return $createdAt;
+        }
+
+        foreach ($this->repository->findSourceCovering($this->storageName, $sourcePrefix) as $ancestor) {
+            if ($ancestor->getSourcePrefix() === $sourcePrefix) {
+                continue;
+            }
+            $earliest = new DateTimeImmutable('@' . ($ancestor->getCreatedAt()->getTimestamp() + 1));
+            if ($createdAt < $earliest) {
+                $createdAt = $earliest;
+            }
+        }
+
+        return $createdAt;
+    }
+
+    /**
      * repointMoves() only follows rows whose TARGET is the moved prefix or lies under it. A subtree
      * that sits below a pending move's target (A -> B pending, B/sub renamed) is covered by an
      * ANCESTOR row instead, so it has to be carved out of that row with a row of its own - from
      * the physical location the content is still at, to the new logical one.
      */
-    private function carveOutOfAncestorMove(string $source, string $physicalSource, string $destination, Config $config): void
+    private function carveOutOfAncestorMove(string $source, string $destination, Config $config): void
     {
         foreach ($this->repository->findCovering($this->storageName, $source) as $operation) {
-            if ($operation->getTargetPrefix() === $source || $this->mapToSource($source, $operation) !== $physicalSource) {
+            $physicalSource = $this->mapToSource($source, $operation);
+            if ($operation->getTargetPrefix() === $source
+                || !$this->inner->directoryExists($physicalSource)
+                || $this->isCarvedOut($physicalSource, $operation)
+            ) {
                 continue;
             }
 
@@ -551,7 +589,7 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
             StorageOperationType::Delete,
             $prefix,
             null,
-            new DateTimeImmutable(),
+            $this->freshCreatedAt($prefix),
         ));
     }
 

@@ -55,9 +55,9 @@ interface StorageOperationQueueRepositoryInterface
     public function findWithTargetUnder(string $storage, string $prefix): array;
 
     /**
-     * Active move operations whose source prefix lies strictly under the given prefix
+     * Active move and delete operations whose source prefix lies strictly under the given prefix
      * (pattern-free comparison), shallowest source first. Used to find the rows a pending move
-     * has to leave alone because a subfolder was carved out of it.
+     * has to leave alone because a subfolder was carved out of it (or deleted after that).
      *
      * @return StorageOperation[]
      */

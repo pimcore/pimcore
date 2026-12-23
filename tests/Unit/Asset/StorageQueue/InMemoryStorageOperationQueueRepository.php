@@ -103,7 +103,6 @@ final class InMemoryStorageOperationQueueRepository implements StorageOperationQ
         $found = array_filter(
             $this->operations,
             static fn (StorageOperation $op) => $op->getStorage() === $storage
-                && $op->getType() === StorageOperationType::Move
                 && str_starts_with($op->getSourcePrefix(), $prefix . '/')
         );
         usort(

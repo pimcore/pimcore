@@ -403,4 +403,74 @@ class NestedMoveBelowPendingMoveTest extends Unit
 
         $this->assertSame(['B/sub2/x.jpg'], $this->physicalFiles());
     }
+
+    public function testSubfolderWithLiteralAndMappedContentIsCarvedOutAsAWhole(): void
+    {
+        $this->seed('A/sub/x.jpg', 'x');
+        $this->adapter->move('A', 'B', new Config());
+        // a literal write into the pending target: B/sub now exists literally AND through A -> B
+        $this->adapter->write('B/sub/new.jpg', 'new', new Config());
+        touch($this->tmpDir . '/B/sub/new.jpg', time() - 50); // not in the second of the row below
+
+        $this->adapter->move('B/sub', 'Z', new Config());
+
+        $this->assertSame('x', $this->adapter->read('Z/x.jpg'), 'the mapped content follows the move at once');
+        $this->assertSame('new', $this->adapter->read('Z/new.jpg'));
+
+        $this->drainQueue();
+        $this->drainQueue();
+
+        $this->assertSame(['Z/new.jpg', 'Z/x.jpg'], $this->physicalFiles(), 'nothing is stranded at B/sub');
+        $this->assertSame([], $this->queuedMoves());
+    }
+
+    public function testLiteralContentWinsASameNameConflictWithTheCarvedOutContent(): void
+    {
+        $this->seed('A/sub/x.jpg', 'old');
+        $this->adapter->move('A', 'B', new Config());
+        $this->adapter->write('B/sub/x.jpg', 'fresh', new Config());
+        touch($this->tmpDir . '/B/sub/x.jpg', time() - 50); // not in the second of the row below
+
+        $this->adapter->move('B/sub', 'Z', new Config());
+        $this->drainQueue();
+        $this->drainQueue();
+
+        $this->assertSame('fresh', $this->adapter->read('Z/x.jpg'));
+        $this->assertSame(['Z/x.jpg'], $this->physicalFiles());
+    }
+
+    public function testDeletingARenamedSubfolderDoesNotLetTheParentResurrectIt(): void
+    {
+        $this->seed('A/sub/x.jpg', 'x');
+        $this->seed('A/y.jpg', 'y');
+        $this->adapter->move('A', 'B', new Config());
+        $this->adapter->move('B/sub', 'Z', new Config());
+
+        $this->adapter->deleteDirectory('Z');
+
+        $this->drainQueue();
+        $this->drainQueue();
+
+        $this->assertSame(['B/y.jpg'], $this->physicalFiles(), 'the deleted file does not reappear at B/sub');
+        $this->assertSame([], $this->queuedMoves());
+    }
+
+    public function testARowQueuedBelowAPendingMoveIsStrictlyNewerAtSecondResolution(): void
+    {
+        $this->seed('A/sub/x.jpg', 'x');
+        $this->adapter->move('A', 'B', new Config());
+        $parent = $this->repository->all()[0];
+
+        $this->adapter->write('A/sub/new.jpg', 'new', new Config());
+        $this->adapter->move('A/sub', 'Z', new Config());
+        $this->adapter->deleteDirectory('A/other');
+
+        foreach (array_slice($this->repository->all(), 1) as $later) {
+            $this->assertGreaterThan(
+                $parent->getCreatedAt()->getTimestamp(),
+                $later->getCreatedAt()->getTimestamp(),
+                'created_at is stored with second resolution, a fresh row must not share the ancestor second'
+            );
+        }
+    }
 }
