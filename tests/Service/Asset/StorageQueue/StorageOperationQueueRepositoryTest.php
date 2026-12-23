@@ -166,6 +166,24 @@ class StorageOperationQueueRepositoryTest extends TestCase
         $this->assertSame([], $this->repository->findWithSourceUnder('asset', 'Nothing'));
     }
 
+    public function testFindOperationsCoveringSourceReturnsMoveAndDeleteRowsAtOrAboveThePath(): void
+    {
+        $this->repository->add($this->move('asset', 'Docs', 'X'));
+        $this->repository->add($this->move('asset', 'Docs/sub', 'Y'));
+        $this->repository->add($this->delete('asset', 'Docs/sub/deep'));
+        $this->repository->add($this->move('asset', 'Docs/other', 'W'));
+        // sibling prefix boundary: 'DocsOther' must not cover 'Docs/sub/deep/file'
+        $this->repository->add($this->move('asset', 'DocsOther', 'V'));
+
+        $covering = $this->repository->findOperationsCoveringSource('asset', 'Docs/sub/deep/file');
+
+        $this->assertSame(['Docs/sub/deep', 'Docs/sub', 'Docs'], array_map(
+            static fn (StorageOperation $op) => $op->getSourcePrefix(),
+            $covering
+        ), 'ancestors including the delete row, most specific first');
+        $this->assertSame([], $this->repository->findOperationsCoveringSource('thumbnail', 'Docs/sub/deep/file'));
+    }
+
     public function testAddMoveRepointsExistingRowsUnderTheMovedPrefix(): void
     {
         // /A -> /B still pending, then /B -> /C: row 1 must become A -> C

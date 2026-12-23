@@ -123,6 +123,27 @@ final class StorageOperationQueueRepository implements StorageOperationQueueRepo
     }
 
     /**
+     * @return StorageOperation[] active move and delete operations whose source prefix equals
+     *                            $path or is one of its ancestors, most specific source first
+     */
+    public function findOperationsCoveringSource(string $storage, string $path): array
+    {
+        if (!$this->hasOperations($storage)) {
+            return [];
+        }
+
+        $rows = $this->db->fetchAllAssociative(
+            'SELECT * FROM ' . self::TABLE . "
+             WHERE `storage` = :storage
+               AND (`source_prefix` = :path OR LEFT(:path2, CHAR_LENGTH(`source_prefix`) + 1) = CONCAT(`source_prefix`, '/'))
+             ORDER BY LENGTH(`source_prefix`) DESC, `id` DESC",
+            ['storage' => $storage, 'path' => $path, 'path2' => $path]
+        );
+
+        return array_map($this->hydrate(...), $rows);
+    }
+
+    /**
      * @return StorageOperation[] active move and delete operations whose source prefix lies
      *                            strictly under $prefix, shallowest source first
      */

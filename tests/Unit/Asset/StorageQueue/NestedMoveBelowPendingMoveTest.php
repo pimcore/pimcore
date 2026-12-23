@@ -15,11 +15,14 @@ declare(strict_types=1);
 namespace Pimcore\Tests\Unit\Asset\StorageQueue;
 
 use Codeception\Test\Unit;
+use DateTimeImmutable;
 use League\Flysystem\Config;
 use League\Flysystem\FilesystemAdapter;
 use League\Flysystem\Local\LocalFilesystemAdapter;
 use Pimcore\Asset\StorageQueue\QueueAwareStorageAdapter;
+use Pimcore\Asset\StorageQueue\StorageOperation;
 use Pimcore\Asset\StorageQueue\StorageOperationQueueProcessor;
+use Pimcore\Asset\StorageQueue\StorageOperationType;
 use Psr\Container\ContainerInterface;
 use Psr\Log\NullLogger;
 
@@ -526,5 +529,73 @@ class NestedMoveBelowPendingMoveTest extends Unit
         $this->assertSame(['A->B', 'A/sub->Z', 'C->A/sub'], $this->queuedMoves(), 'C -> A/sub is left alone');
         $this->assertSame('c', $this->adapter->read('A/sub/c.jpg'), 'the reused namespace still resolves to its own content');
         $this->assertSame('x', $this->adapter->read('Z/x.jpg'));
+    }
+
+    public function testAnOlderIndependentNestedMoveIsNotTreatedAsACarveOut(): void
+    {
+        // A/sub -> Z was queued first, A -> B later: content written to A/sub between the two
+        // rows is post-cutoff for the older one and belongs to the parent
+        $this->seed('A/sub/x.jpg', 'x');
+        $this->seed('A/sub/new.jpg', 'new');
+        touch($this->tmpDir . '/A/sub/x.jpg', time() - 200);
+        touch($this->tmpDir . '/A/sub/new.jpg', time() - 50);
+        $this->repository->add(new StorageOperation(
+            null, 'asset', StorageOperationType::Move, 'A/sub', 'Z', new DateTimeImmutable('-100 seconds')
+        ));
+        $this->repository->add(new StorageOperation(
+            null, 'asset', StorageOperationType::Move, 'A', 'B', new DateTimeImmutable('-10 seconds')
+        ));
+
+        $parentRowId = $this->repository->all()[1]->getId();
+        $this->drainQueue($parentRowId); // the parent first, with the older nested row still pending
+        $this->drainQueue();
+
+        $files = $this->physicalFiles();
+        $this->assertContains('B/sub/new.jpg', $files, 'content written between the two rows belongs to the parent');
+        $this->assertNotContains('A/sub/new.jpg', $files, 'and is not left stranded at the source');
+        $this->assertSame([], $this->queuedMoves());
+    }
+
+    public function testACarveOutQueuedDuringTheCompletionListingIsHonoured(): void
+    {
+        $this->seed('A/sub/x.jpg', 'x');
+        $this->adapter->move('A', 'B', new Config());
+        // post-cutoff content stays at the source, so the completion listing has 100+ entries and ticks
+        for ($i = 0; $i < 105; $i++) {
+            $path = sprintf('A/keep%03d.jpg', $i);
+            $this->inner->write($path, 'k', new Config());
+            touch($this->tmpDir . '/' . $path, time() + 100);
+        }
+
+        // ticks: row boundary, copy-loop refresh at entry 100, completion listing at entry 100
+        $ticks = 0;
+        $heartbeat = function () use (&$ticks): void {
+            if (++$ticks === 3) {
+                $this->adapter->move('B/sub', 'B/sub2', new Config());
+            }
+        };
+        $adapters = new class($this->inner) implements ContainerInterface {
+            public function __construct(private readonly FilesystemAdapter $adapter)
+            {
+            }
+
+            public function get(string $id): FilesystemAdapter
+            {
+                return $this->adapter;
+            }
+
+            public function has(string $id): bool
+            {
+                return true;
+            }
+        };
+        $processor = new StorageOperationQueueProcessor($adapters, $this->repository, new NullLogger());
+
+        $processor->process(null, 3600, $heartbeat);
+        $processor->process();
+
+        $files = $this->physicalFiles();
+        $this->assertContains('B/sub2/x.jpg', $files);
+        $this->assertNotContains('B/sub/x.jpg', $files, 'nothing is left under the old subfolder name');
     }
 }

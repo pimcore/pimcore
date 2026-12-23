@@ -60,6 +60,15 @@ interface StorageOperationQueueRepositoryInterface
     public function findWithTargetUnder(string $storage, string $prefix): array;
 
     /**
+     * Active move and delete operations whose source prefix equals the given path or is one of
+     * its ancestors, most specific source first. A point lookup, bounded by the path depth and
+     * not by the size of the queue.
+     *
+     * @return StorageOperation[]
+     */
+    public function findOperationsCoveringSource(string $storage, string $path): array;
+
+    /**
      * Active move and delete operations whose source prefix lies strictly under the given prefix
      * (pattern-free comparison), shallowest source first. Used to find the rows a pending move
      * has to leave alone because a subfolder was carved out of it (or deleted after that).

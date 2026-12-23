@@ -841,6 +841,9 @@ final class StorageOperationQueueProcessor
                 }
                 $filesRemain = true;
             }
+            // the completion listing can run heartbeats too: relocate what a carve-out queued meanwhile owns
+            $this->reconcileCarvedOut($adapter, $current, $this->carvedOutRows($current), $copied);
+
             if (!$filesRemain && !$carvedOutRemains) {
                 $adapter->deleteDirectory($source); // cleanup (empty dirs on local backends)
             }
@@ -852,11 +855,12 @@ final class StorageOperationQueueProcessor
     /**
      * The other pending rows nested below this row's source. Their content was carved out of this
      * move by a rename, move or delete of a subfolder while this row was pending, so it has to
-     * reach the nested row's target (or be swept by it) instead of this row's. Only rows not newer
-     * than this operation qualify: a carve-out, and a Delete converted from one, keeps its
-     * ancestor's creation time, while a row queued afterwards is an ordinary operation on a reused
-     * source namespace. created_at is stored with second resolution, so a row queued in the very
-     * second of its ancestor cannot be told apart from a carve-out (known limitation).
+     * reach the nested row's target (or be swept by it) instead of this row's. Only rows created at
+     * exactly this operation's time qualify: a carve-out, and a Delete converted from one, keeps
+     * its ancestor's creation time, while an older row is an independent operation queued before
+     * it and a newer one an operation on a reused source namespace. created_at is stored with
+     * second resolution, so a row queued in the very second of its ancestor cannot be told apart
+     * from a carve-out (known limitation).
      *
      * @return list<StorageOperation>
      */
@@ -867,7 +871,7 @@ final class StorageOperationQueueProcessor
             // A carve-out inherits its ancestor's creation time, so a nested row queued AFTER this
             // move is a fresh operation on a reused source namespace, not a carve-out: skipping it
             // would hand the previous owner's pending content to that row.
-            if ($nested->getCreatedAt() <= $move->getCreatedAt()) {
+            if ($nested->getCreatedAt() == $move->getCreatedAt()) {
                 $rows[] = $nested;
             }
         }
