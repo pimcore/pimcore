@@ -74,7 +74,9 @@ class PimcoreUrl implements RuntimeExtensionInterface
         $object = $parameters['object'] ?? null;
         $linkGenerator = null;
 
-        if ($object) {
+        // only an object passed by the template can bring a link generator,
+        // a value from the query string (text or a list) stays a plain parameter
+        if (is_object($object)) {
             if (method_exists($object, 'getClass') && method_exists($object->getClass(), 'getLinkGenerator')) {
                 $linkGenerator = $object->getClass()->getLinkGenerator();
             } elseif (method_exists($object, 'getLinkGenerator')) { // useful for ecommerce LinkGeneratorAwareInterface
