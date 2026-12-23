@@ -1,0 +1,280 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * This source file is available under the terms of the
+ * Pimcore Open Core License (POCL)
+ * Full copyright and license information is available in
+ * LICENSE.md which is distributed with this source code.
+ *
+ *  @copyright  Copyright (c) Pimcore GmbH (https://www.pimcore.com)
+ *  @license    Pimcore Open Core License (POCL)
+ */
+
+namespace Pimcore\Tests\Unit\Asset\StorageQueue;
+
+use Codeception\Test\Unit;
+use League\Flysystem\Config;
+use League\Flysystem\FilesystemAdapter;
+use League\Flysystem\Local\LocalFilesystemAdapter;
+use Pimcore\Asset\StorageQueue\QueueAwareStorageAdapter;
+use Pimcore\Asset\StorageQueue\StorageOperationQueueProcessor;
+use Psr\Container\ContainerInterface;
+use Psr\Log\NullLogger;
+
+/**
+ * Renaming or moving a subfolder BELOW a pending folder move: the subfolder is covered by an
+ * ancestor row's target, which repointMoves() does not follow, so it needs a row of its own.
+ * Each test runs the adapter and the processor end to end on a backend without directory rename.
+ */
+class NestedMoveBelowPendingMoveTest extends Unit
+{
+    private string $tmpDir;
+
+    private InMemoryStorageOperationQueueRepository $repository;
+
+    private NonRenamingAdapterDecorator $inner;
+
+    private QueueAwareStorageAdapter $adapter;
+
+    protected function _before(): void
+    {
+        $this->tmpDir = sys_get_temp_dir() . '/queue-nested-move-test-' . uniqid();
+        mkdir($this->tmpDir, 0777, true);
+        $this->repository = new InMemoryStorageOperationQueueRepository();
+        $this->inner = new NonRenamingAdapterDecorator(new LocalFilesystemAdapter($this->tmpDir));
+        $this->adapter = new QueueAwareStorageAdapter($this->inner, $this->repository, 'asset');
+    }
+
+    protected function _after(): void
+    {
+        exec('rm -rf ' . escapeshellarg($this->tmpDir));
+    }
+
+    /**
+     * Writes a file and backdates it, so it counts as pre-cutoff content of a move queued now.
+     */
+    private function seed(string $path, string $contents): void
+    {
+        $this->inner->write($path, $contents, new Config());
+        touch($this->tmpDir . '/' . $path, time() - 100);
+    }
+
+    private function drainQueue(?int $onlyId = null): void
+    {
+        $adapters = new class($this->inner) implements ContainerInterface {
+            public function __construct(private readonly FilesystemAdapter $adapter)
+            {
+            }
+
+            public function get(string $id): FilesystemAdapter
+            {
+                return $this->adapter;
+            }
+
+            public function has(string $id): bool
+            {
+                return true;
+            }
+        };
+
+        (new StorageOperationQueueProcessor($adapters, $this->repository, new NullLogger()))->process($onlyId);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function physicalFiles(): array
+    {
+        $files = [];
+        foreach ($this->inner->listContents('', true) as $item) {
+            if ($item->isFile()) {
+                $files[] = $item->path();
+            }
+        }
+        sort($files);
+
+        return $files;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function queuedMoves(): array
+    {
+        $rows = array_map(
+            static fn ($operation) => $operation->getSourcePrefix() . '->' . $operation->getTargetPrefix(),
+            $this->repository->all()
+        );
+        sort($rows);
+
+        return $rows;
+    }
+
+    public function testRenamedSubfolderStaysReadableAndLandsUnderItsNewName(): void
+    {
+        $this->seed('A/sub/x.jpg', 'x');
+        $this->seed('A/other/y.jpg', 'y');
+        $this->adapter->move('A', 'B', new Config());
+
+        $this->adapter->move('B/sub', 'B/sub2', new Config());
+
+        $this->assertSame(['A->B', 'A/sub->B/sub2'], $this->queuedMoves(), 'the subfolder is carved out with a row of its own');
+        $this->assertSame('x', $this->adapter->read('B/sub2/x.jpg'), 'readable while the parent move is pending');
+        $this->assertSame('y', $this->adapter->read('B/other/y.jpg'));
+
+        $this->drainQueue();
+
+        $this->assertSame(['B/other/y.jpg', 'B/sub2/x.jpg'], $this->physicalFiles(), 'nothing is stranded under the old subfolder name');
+        $this->assertSame('x', $this->adapter->read('B/sub2/x.jpg'));
+        $this->assertSame([], $this->queuedMoves());
+    }
+
+    public function testSubfolderMovedWithinTheSameParent(): void
+    {
+        $this->seed('A/sub/x.jpg', 'x');
+        $this->seed('A/other/y.jpg', 'y');
+        $this->adapter->move('A', 'B', new Config());
+
+        $this->adapter->move('B/sub', 'B/other/sub', new Config());
+
+        $this->assertSame('x', $this->adapter->read('B/other/sub/x.jpg'));
+
+        $this->drainQueue();
+
+        $this->assertSame(['B/other/sub/x.jpg', 'B/other/y.jpg'], $this->physicalFiles());
+        $this->assertSame([], $this->queuedMoves());
+    }
+
+    public function testSubfolderMovedOutOfThePendingTarget(): void
+    {
+        $this->seed('A/sub/x.jpg', 'x');
+        $this->seed('A/other/y.jpg', 'y');
+        $this->adapter->move('A', 'B', new Config());
+
+        $this->adapter->move('B/sub', 'Z/sub', new Config());
+
+        $this->assertSame('x', $this->adapter->read('Z/sub/x.jpg'));
+
+        $this->drainQueue();
+
+        $this->assertSame(['B/other/y.jpg', 'Z/sub/x.jpg'], $this->physicalFiles());
+    }
+
+    public function testSubfolderRenamedTwiceKeepsASingleCarveOut(): void
+    {
+        $this->seed('A/sub/x.jpg', 'x');
+        $this->adapter->move('A', 'B', new Config());
+
+        $this->adapter->move('B/sub', 'B/sub2', new Config());
+        $this->adapter->move('B/sub2', 'B/sub3', new Config());
+
+        $this->assertSame(['A->B', 'A/sub->B/sub3'], $this->queuedMoves());
+        $this->assertSame('x', $this->adapter->read('B/sub3/x.jpg'));
+
+        $this->drainQueue();
+
+        $this->assertSame(['B/sub3/x.jpg'], $this->physicalFiles());
+        $this->assertSame([], $this->queuedMoves());
+    }
+
+    public function testSubfolderRenamedBackToItsOriginalName(): void
+    {
+        $this->seed('A/sub/x.jpg', 'x');
+        $this->adapter->move('A', 'B', new Config());
+
+        $this->adapter->move('B/sub', 'B/sub2', new Config());
+        $this->adapter->move('B/sub2', 'B/sub', new Config());
+
+        $this->assertSame('x', $this->adapter->read('B/sub/x.jpg'));
+
+        $this->drainQueue();
+
+        $this->assertSame(['B/sub/x.jpg'], $this->physicalFiles());
+        $this->assertSame([], $this->queuedMoves());
+    }
+
+    public function testRenamedSubfolderFollowsALaterMoveOfItsParent(): void
+    {
+        $this->seed('A/sub/x.jpg', 'x');
+        $this->seed('A/y.jpg', 'y');
+        $this->adapter->move('A', 'B', new Config());
+        $this->adapter->move('B/sub', 'B/sub2', new Config());
+
+        $this->adapter->move('B', 'C', new Config());
+
+        $this->assertSame(['A->C', 'A/sub->C/sub2'], $this->queuedMoves(), 'both rows are repointed');
+        $this->assertSame('x', $this->adapter->read('C/sub2/x.jpg'));
+        $this->assertSame('y', $this->adapter->read('C/y.jpg'));
+
+        $this->drainQueue();
+
+        $this->assertSame(['C/sub2/x.jpg', 'C/y.jpg'], $this->physicalFiles());
+        $this->assertSame([], $this->queuedMoves());
+    }
+
+    public function testNestedSubfoldersCarvedOutInTurn(): void
+    {
+        $this->seed('A/p/q/x.jpg', 'x');
+        $this->seed('A/p/z.jpg', 'z');
+        $this->adapter->move('A', 'B', new Config());
+        $this->adapter->move('B/p/q', 'B/p/q2', new Config());
+        $this->adapter->move('B/p', 'B/p2', new Config());
+
+        $this->assertSame('x', $this->adapter->read('B/p2/q2/x.jpg'));
+        $this->assertSame('z', $this->adapter->read('B/p2/z.jpg'));
+
+        $this->drainQueue();
+
+        $this->assertSame(['B/p2/q2/x.jpg', 'B/p2/z.jpg'], $this->physicalFiles());
+        $this->assertSame([], $this->queuedMoves());
+    }
+
+    public function testContentWrittenIntoTheRenamedSubfolderWhilePendingSurvivesTheDrain(): void
+    {
+        $this->seed('A/sub/x.jpg', 'x');
+        $this->adapter->move('A', 'B', new Config());
+        $this->adapter->move('B/sub', 'B/sub2', new Config());
+
+        $this->adapter->write('B/sub2/new.jpg', 'new', new Config());
+        $this->drainQueue();
+
+        $this->assertSame(['B/sub2/new.jpg', 'B/sub2/x.jpg'], $this->physicalFiles());
+        $this->assertSame('new', $this->adapter->read('B/sub2/new.jpg'));
+    }
+
+    public function testDrainingTheParentRowAloneLeavesTheCarvedOutContentForItsOwnRow(): void
+    {
+        $this->seed('A/sub/x.jpg', 'x');
+        $this->seed('A/y.jpg', 'y');
+        $this->adapter->move('A', 'B', new Config());
+        $this->adapter->move('B/sub', 'B/sub2', new Config());
+        $parentRowId = $this->repository->all()[0]->getId();
+
+        $this->drainQueue($parentRowId);
+
+        $this->assertSame(['A/sub/x.jpg', 'B/y.jpg'], $this->physicalFiles(), 'the parent row must not carry the carved-out content to B/sub');
+        $this->assertSame('x', $this->adapter->read('B/sub2/x.jpg'), 'still readable through the nested row');
+
+        $this->drainQueue();
+
+        $this->assertSame(['B/sub2/x.jpg', 'B/y.jpg'], $this->physicalFiles());
+        $this->assertSame([], $this->queuedMoves());
+    }
+
+    public function testRenameOutsideAnyPendingMoveQueuesOnlyItsOwnRow(): void
+    {
+        $this->seed('A/x.jpg', 'x');
+        $this->seed('Other/sub/y.jpg', 'y');
+        $this->adapter->move('A', 'B', new Config());
+
+        $this->adapter->move('Other/sub', 'Other/sub2', new Config());
+
+        $this->assertSame(['A->B', 'Other/sub->Other/sub2'], $this->queuedMoves(), 'literal content queues its own row, no carve-out');
+
+        $this->drainQueue();
+
+        $this->assertSame(['B/x.jpg', 'Other/sub2/y.jpg'], $this->physicalFiles());
+    }
+}

@@ -732,6 +732,7 @@ final class StorageOperationQueueProcessor
         // queued. Without them the adapter falls back to flysystem defaults, which on S3 means
         // reading the source object ACL before every copy.
         $copyConfig = new Config($current->getCopyOptions() ?? []);
+        $carvedOut = $this->carvedOutPrefixes($current);
 
         if ($adapter->directoryExists($source)) {
             $entriesSinceCheck = 0;
@@ -753,6 +754,9 @@ final class StorageOperationQueueProcessor
                     continue;
                 }
                 $path = $item->path();
+                if ($this->isCarvedOut($path, $carvedOut)) {
+                    continue; // belongs to a nested Move row, which carries it to its own target
+                }
                 $lastModified = $item->lastModified() ?? $adapter->lastModified($path)->lastModified();
                 if ($lastModified === null) {
                     continue; // undated - never destructive
@@ -791,6 +795,7 @@ final class StorageOperationQueueProcessor
 
             // completion check on a fresh listing, deadline-honoring (M5)
             $filesRemain = false;
+            $carvedOutRemains = false;
             $entriesSinceCheck = 0;
             foreach ($adapter->listContents($source, true) as $item) {
                 if ($deadline !== null && ++$entriesSinceCheck >= $this->checkInterval) {
@@ -803,18 +808,62 @@ final class StorageOperationQueueProcessor
                 if (!$item->isFile()) {
                     continue;
                 }
+                if ($this->isCarvedOut($item->path(), $carvedOut)) {
+                    $carvedOutRemains = true;
+
+                    continue;
+                }
                 $lastModified = $item->lastModified() ?? $adapter->lastModified($item->path())->lastModified();
                 if ($lastModified === null || $lastModified < $cutoff) {
                     return false; // undated or still-pending entries keep the row alive - equality is spared, so it must not block completion either
                 }
                 $filesRemain = true;
             }
-            if (!$filesRemain) {
+            if (!$filesRemain && !$carvedOutRemains) {
                 $adapter->deleteDirectory($source); // cleanup (empty dirs on local backends)
             }
         }
 
         return $this->completeMove($adapter, $current, $copied);
+    }
+
+    /**
+     * Source prefixes of the other pending Move rows nested below this row's source. Their content
+     * was carved out of this move by a rename or move of a subfolder while this row was pending, so
+     * it has to reach the nested row's target instead of this row's. Delete rows are deliberately
+     * not carved out: a Delete inside a Move's source must not sweep content the Move still has to
+     * relocate.
+     *
+     * @return list<string>
+     */
+    private function carvedOutPrefixes(StorageOperation $move): array
+    {
+        $prefixes = [];
+        foreach ($this->repository->all() as $other) {
+            if ($other->getType() === StorageOperationType::Move
+                && $other->getStorage() === $move->getStorage()
+                && $other->getId() !== $move->getId()
+                && str_starts_with($other->getSourcePrefix(), $move->getSourcePrefix() . '/')
+            ) {
+                $prefixes[] = $other->getSourcePrefix();
+            }
+        }
+
+        return $prefixes;
+    }
+
+    /**
+     * @param list<string> $prefixes
+     */
+    private function isCarvedOut(string $path, array $prefixes): bool
+    {
+        foreach ($prefixes as $prefix) {
+            if (str_starts_with($path, $prefix . '/')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

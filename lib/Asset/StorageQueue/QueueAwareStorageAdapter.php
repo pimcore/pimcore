@@ -408,6 +408,7 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
                     $destination,
                     $this->copyOptions($config) ?? []
                 );
+                $this->carveOutOfAncestorMove($source, $resolvedDirectorySource, $destination, $config);
             }
 
             return;
@@ -425,6 +426,33 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
             new DateTimeImmutable(),
             $this->copyOptions($config),
         ));
+    }
+
+    /**
+     * repointMoves() only follows rows whose TARGET is the moved prefix or lies under it. A subtree
+     * that sits below a pending move's target (A -> B pending, B/sub renamed) is covered by an
+     * ANCESTOR row instead, so it has to be carved out of that row with a row of its own - from
+     * the physical location the content is still at, to the new logical one.
+     */
+    private function carveOutOfAncestorMove(string $source, string $physicalSource, string $destination, Config $config): void
+    {
+        foreach ($this->repository->findCovering($this->storageName, $source) as $operation) {
+            if ($operation->getTargetPrefix() === $source || $this->mapToSource($source, $operation) !== $physicalSource) {
+                continue;
+            }
+
+            $this->repository->add(new StorageOperation(
+                null,
+                $this->storageName,
+                StorageOperationType::Move,
+                $physicalSource,
+                $destination,
+                $operation->getCreatedAt(),
+                $this->copyOptions($config) ?? $operation->getCopyOptions(),
+            ));
+
+            return;
+        }
     }
 
     /**
