@@ -87,7 +87,7 @@ class Translator implements TranslatorInterface, TranslatorBagInterface, LocaleA
         $this->lazyInitialize($domain, $locale);
 
         $originalId = $id;
-        $term = $this->translator->trans($id, $parameters, $domain, $locale);
+        $term = $this->translator->trans($id, $this->getTranslatorParameters($id, $parameters, $domain, $locale), $domain, $locale);
 
         // only check for empty translation on original ID - we don't want to create empty
         // translations for normalized IDs when case insensitive
@@ -259,7 +259,7 @@ class Translator implements TranslatorInterface, TranslatorBagInterface, LocaleA
         //translate only plural form(seperated by pipe "|") with count param
         if (isset($parameters['%count%']) && $translated && str_contains($normalizedId, '|')) {
             $normalizedId = $id = $translated;
-            $translated = $this->translator->trans($normalizedId, $parameters, $domain, $locale);
+            $translated = $this->translator->trans($normalizedId, $this->getTranslatorParameters($normalizedId, $parameters, $domain, $locale), $domain, $locale);
         }
 
         $lookForFallback = empty($translated);
@@ -323,12 +323,45 @@ class Translator implements TranslatorInterface, TranslatorBagInterface, LocaleA
                     // update fallback value in original catalogue otherwise multiple calls to the same id will not work
                     $this->getCatalogue($locale)->set($normalizedId, $fallbackValue, $domain . ($isIntl ? $catalogue::INTL_DOMAIN_SUFFIX : ''));
 
-                    return $this->translator->trans($normalizedId, $parameters, $domain, $locale);
+                    return $this->translator->trans($normalizedId, $isIntl ? $parameters : $this->withoutIndexedParameters($parameters), $domain, $locale);
                 }
             }
         }
 
         return !empty($translated) ? $translated : $id;
+    }
+
+    /**
+     * Indexed parameters are applied with vsprintf() in trans(): Symfony would replace their keys,
+     * i.e. every digit of the message, with strtr(). ICU messages use them as {0}, {1}...
+     */
+    private function getTranslatorParameters(string $id, array $parameters, string $domain, string $locale): array
+    {
+        if (isset($parameters[0]) && !$this->isIntlMessage($id, $domain, $locale)) {
+            return $this->withoutIndexedParameters($parameters);
+        }
+
+        return $parameters;
+    }
+
+    private function withoutIndexedParameters(array $parameters): array
+    {
+        return array_filter($parameters, is_string(...), ARRAY_FILTER_USE_KEY);
+    }
+
+    private function isIntlMessage(string $id, string $domain, string $locale): bool
+    {
+        if (str_ends_with($domain, MessageCatalogueInterface::INTL_DOMAIN_SUFFIX)) {
+            return true;
+        }
+
+        // same catalogue lookup as Symfony's Translator::trans()
+        $catalogue = $this->getCatalogue($locale);
+        while (!$catalogue->defines($id, $domain) && $catalogue->getFallbackCatalogue()) {
+            $catalogue = $catalogue->getFallbackCatalogue();
+        }
+
+        return $catalogue->defines($id, $domain . MessageCatalogueInterface::INTL_DOMAIN_SUFFIX);
     }
 
     /**
