@@ -33,7 +33,7 @@ class ServiceTest extends TestCase
         $thumbnail = $this->createMock(ThumbnailInterface::class);
         $thumbnail->method('getPathReference')->willReturn([
             'type' => 'error',
-            'src' => '/bundles/pimcoreadmin/img/filetype-not-supported.svg',
+            'src' => '/bundles/pimcorecore/img/filetype-not-supported.svg',
         ]);
 
         // the nullable contract of this public helper also applies to failed generations;
