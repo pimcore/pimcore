@@ -19,7 +19,9 @@ use League\Flysystem\Config;
 use League\Flysystem\FilesystemAdapter;
 use League\Flysystem\Local\LocalFilesystemAdapter;
 use Pimcore\Asset\StorageQueue\QueueAwareStorageAdapter;
+use Pimcore\Asset\StorageQueue\StorageOperation;
 use Pimcore\Asset\StorageQueue\StorageOperationQueueProcessor;
+use Pimcore\Asset\StorageQueue\StorageOperationType;
 use Psr\Container\ContainerInterface;
 use Psr\Log\NullLogger;
 
@@ -582,5 +584,51 @@ class NestedMoveBelowPendingMoveTest extends Unit
 
         $this->assertNotContains('B/sub/x.jpg', $this->physicalFiles(), 'the deleted original is not materialized through A -> B');
         $this->assertSame('fresh', $this->adapter->read('A/sub/x.jpg'));
+    }
+
+    public function testCarveOutIsReconciledBeforeADeletedAncestorDropsTheTrackedCopies(): void
+    {
+        $this->seed('A/sub/x1.jpg', 'x1');
+        $this->seed('A/sub/x2.jpg', 'x2');
+        $parentCreatedAt = null;
+        $this->adapter->move('A', 'B', new Config());
+        $parentCreatedAt = $this->repository->all()[0]->getCreatedAt();
+
+        // once the first file has been drained: a carve-out is queued and the ancestor's target
+        // is deleted (the move row becomes a Delete) before the processor's next refresh
+        $done = false;
+        $heartbeat = function () use (&$done, $parentCreatedAt): void {
+            if ($done || !array_filter($this->physicalFiles(), static fn (string $f) => str_starts_with($f, 'B/sub/'))) {
+                return;
+            }
+            $done = true;
+            $this->repository->add(new StorageOperation(
+                null, 'asset', StorageOperationType::Move, 'A/sub', 'Z', $parentCreatedAt
+            ), false);
+            $this->adapter->deleteDirectory('B');
+        };
+        $adapters = new class($this->inner) implements ContainerInterface {
+            public function __construct(private readonly FilesystemAdapter $adapter)
+            {
+            }
+
+            public function get(string $id): FilesystemAdapter
+            {
+                return $this->adapter;
+            }
+
+            public function has(string $id): bool
+            {
+                return true;
+            }
+        };
+        $processor = new StorageOperationQueueProcessor($adapters, $this->repository, new NullLogger(), 1);
+
+        $processor->process(null, 3600, $heartbeat);
+        $processor->process();
+        $processor->process();
+
+        $this->assertTrue($done, 'the interleaving was exercised');
+        $this->assertSame(['Z/x1.jpg', 'Z/x2.jpg'], $this->physicalFiles(), 'neither file is lost');
     }
 }

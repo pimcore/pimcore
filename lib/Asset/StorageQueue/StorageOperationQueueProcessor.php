@@ -758,6 +758,9 @@ final class StorageOperationQueueProcessor
                     if ($deadline !== null && time() >= $deadline) {
                         return false;
                     }
+                    // First hand copies that belong to a nested carve-out to it: when the row has been
+                    // converted into a Delete, the refresh below removes every copy still tracked.
+                    $this->reconcileCarvedOut($adapter, $current, $this->carvedOutRows($current), $copied);
                     $current = $this->refreshMoveRow($adapter, $current, $copied);
                     if ($current === null) {
                         return false; // row vanished or was converted - tracked copies already reconciled
