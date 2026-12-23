@@ -448,9 +448,8 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
     /**
      * Source prefixes of the pending rows carved out of $operation by a rename or move of a
      * subfolder: their content lives at the nested row's logical path, so the ancestor row must
-     * not resolve (or clean up) the old path through them. Only rows created at exactly the same
-     * time as $operation count (a carve-out inherits its ancestor's value): an older row is an
-     * independent move queued before it, a newer one an operation on a reused source namespace.
+     * not resolve (or clean up) the old path through them. Only rows not newer than $operation
+     * count, a later nested row is an ordinary operation on a reused source namespace.
      *
      * @return list<string>
      */
@@ -458,7 +457,7 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
     {
         $prefixes = [];
         foreach ($this->repository->findWithSourceUnder($this->storageName, $operation->getSourcePrefix()) as $nested) {
-            if ($nested->getCreatedAt() == $operation->getCreatedAt()) {
+            if ($nested->getCreatedAt() <= $operation->getCreatedAt()) {
                 $prefixes[] = $nested->getSourcePrefix();
             }
         }
@@ -475,7 +474,7 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
         foreach ($this->repository->findOperationsCoveringSource($this->storageName, $physicalPath) as $nested) {
             if ($nested->getId() !== $operation->getId()
                 && str_starts_with($nested->getSourcePrefix(), $operation->getSourcePrefix() . '/')
-                && $nested->getCreatedAt() == $operation->getCreatedAt()
+                && $nested->getCreatedAt() <= $operation->getCreatedAt()
             ) {
                 return true;
             }
