@@ -26,7 +26,7 @@ use Pimcore\Asset\StorageQueue\StorageOperationQueueRepositoryInterface;
  */
 final class ThrowingStorageOperationQueueRepository implements StorageOperationQueueRepositoryInterface
 {
-    public function add(StorageOperation $operation): void
+    public function add(StorageOperation $operation, bool $repointCoveredMoves = true): void
     {
         throw new LogicException(__METHOD__ . ' must not be called when the adapter is disabled');
     }
@@ -46,6 +46,16 @@ final class ThrowingStorageOperationQueueRepository implements StorageOperationQ
     }
 
     public function findWithTargetUnder(string $storage, string $prefix): array
+    {
+        throw new LogicException(__METHOD__ . ' must not be called when the adapter is disabled');
+    }
+
+    public function findOperationsCoveringSource(string $storage, string $path): array
+    {
+        throw new LogicException(__METHOD__ . ' must not be called when the adapter is disabled');
+    }
+
+    public function findWithSourceUnder(string $storage, string $prefix): array
     {
         throw new LogicException(__METHOD__ . ' must not be called when the adapter is disabled');
     }
