@@ -50,6 +50,11 @@ final class ThrowingStorageOperationQueueRepository implements StorageOperationQ
         throw new LogicException(__METHOD__ . ' must not be called when the adapter is disabled');
     }
 
+    public function findWithSourceUnder(string $storage, string $prefix): array
+    {
+        throw new LogicException(__METHOD__ . ' must not be called when the adapter is disabled');
+    }
+
     public function findSourceCovering(string $storage, string $path): array
     {
         throw new LogicException(__METHOD__ . ' must not be called when the adapter is disabled');

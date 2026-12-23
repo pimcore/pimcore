@@ -277,4 +277,77 @@ class NestedMoveBelowPendingMoveTest extends Unit
 
         $this->assertSame(['B/x.jpg', 'Other/sub2/y.jpg'], $this->physicalFiles());
     }
+
+    public function testRenamingARenamedBackSubfolderAgainDoesNotQueueADuplicate(): void
+    {
+        $this->seed('A/sub/x.jpg', 'x');
+        $this->adapter->move('A', 'B', new Config());
+        $this->adapter->move('B/sub', 'B/sub2', new Config());
+        $this->adapter->move('B/sub2', 'B/sub', new Config());
+
+        $this->adapter->move('B/sub', 'B/sub2', new Config());
+
+        $this->assertSame(['A->B', 'A/sub->B/sub2'], $this->queuedMoves(), 'one carve-out per physical subtree');
+
+        $this->drainQueue();
+
+        $this->assertSame(['B/sub2/x.jpg'], $this->physicalFiles());
+        $this->assertSame([], $this->queuedMoves());
+    }
+
+    public function testCarveOutQueuedWhileTheParentIsDrainingIsHonoured(): void
+    {
+        $this->seed('A/a1.jpg', 'a1');
+        $this->seed('A/a2.jpg', 'a2');
+        $this->seed('A/sub/x.jpg', 'x');
+        $this->adapter->move('A', 'B', new Config());
+
+        // the processor ticks once at the row boundary and then at every listing entry (interval
+        // 1): carve the subfolder out between the first two ticks, after the drain has started
+        $ticks = 0;
+        $heartbeat = function () use (&$ticks): void {
+            if (++$ticks === 2) {
+                $this->adapter->move('B/sub', 'B/sub2', new Config());
+            }
+        };
+        $adapters = new class($this->inner) implements ContainerInterface {
+            public function __construct(private readonly FilesystemAdapter $adapter)
+            {
+            }
+
+            public function get(string $id): FilesystemAdapter
+            {
+                return $this->adapter;
+            }
+
+            public function has(string $id): bool
+            {
+                return true;
+            }
+        };
+        $processor = new StorageOperationQueueProcessor($adapters, $this->repository, new NullLogger(), 1);
+
+        $processor->process(null, null, $heartbeat);
+        $processor->process();
+
+        $this->assertSame(['B/a1.jpg', 'B/a2.jpg', 'B/sub2/x.jpg'], $this->physicalFiles());
+        $this->assertSame([], $this->queuedMoves());
+    }
+
+    public function testMoveOfAReusedSourceNamespaceIsNotTreatedAsACarveOut(): void
+    {
+        $this->seed('A/sub/x.jpg', 'x');
+        $this->adapter->move('A', 'B', new Config());
+        usleep(2000);
+        // the old location is free again: new content appears under A/sub and that folder is
+        // moved away - an ordinary move queued AFTER A -> B, not a carve-out of it
+        $this->adapter->write('A/sub/new.jpg', 'new', new Config());
+        $this->adapter->move('A/sub', 'Z', new Config());
+
+        $this->drainQueue();
+
+        $files = $this->physicalFiles();
+        $this->assertContains('B/sub/x.jpg', $files, 'the earlier move still carries its own content to B');
+        $this->assertNotContains('Z/x.jpg', $files, 'and the later move does not take it');
+    }
 }

@@ -53,6 +53,11 @@ final class MissingTableStorageOperationQueueRepository implements StorageOperat
         throw self::exception();
     }
 
+    public function findWithSourceUnder(string $storage, string $prefix): array
+    {
+        throw self::exception();
+    }
+
     public function findSourceCovering(string $storage, string $path): array
     {
         throw self::exception();

@@ -98,6 +98,23 @@ final class InMemoryStorageOperationQueueRepository implements StorageOperationQ
         return array_values($found);
     }
 
+    public function findWithSourceUnder(string $storage, string $prefix): array
+    {
+        $found = array_filter(
+            $this->operations,
+            static fn (StorageOperation $op) => $op->getStorage() === $storage
+                && $op->getType() === StorageOperationType::Move
+                && str_starts_with($op->getSourcePrefix(), $prefix . '/')
+        );
+        usort(
+            $found,
+            static fn (StorageOperation $a, StorageOperation $b) =>
+                [mb_strlen($a->getSourcePrefix()), $a->getId()] <=> [mb_strlen($b->getSourcePrefix()), $b->getId()]
+        );
+
+        return array_values($found);
+    }
+
     public function findSourceCovering(string $storage, string $path): array
     {
         $this->findSourceCoveringCalls++;

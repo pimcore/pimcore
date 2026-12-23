@@ -121,6 +121,28 @@ final class StorageOperationQueueRepository implements StorageOperationQueueRepo
     }
 
     /**
+     * @return StorageOperation[] active move operations whose source prefix lies strictly under
+     *                            $prefix, shallowest source first
+     */
+    public function findWithSourceUnder(string $storage, string $prefix): array
+    {
+        if (!$this->hasOperations($storage)) {
+            return [];
+        }
+
+        $rows = $this->db->fetchAllAssociative(
+            'SELECT * FROM ' . self::TABLE . "
+             WHERE `storage` = :storage
+               AND `operation` = 'move'
+               AND LEFT(`source_prefix`, CHAR_LENGTH(:prefix) + 1) = CONCAT(:prefixB, '/')
+             ORDER BY LENGTH(`source_prefix`) ASC, `id` ASC",
+            ['storage' => $storage, 'prefix' => $prefix, 'prefixB' => $prefix]
+        );
+
+        return array_map($this->hydrate(...), $rows);
+    }
+
+    /**
      * @return StorageOperation[] move operations whose source prefix covers the path, most
      *                            specific source first
      */

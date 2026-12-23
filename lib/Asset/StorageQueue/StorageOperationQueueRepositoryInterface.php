@@ -55,6 +55,15 @@ interface StorageOperationQueueRepositoryInterface
     public function findWithTargetUnder(string $storage, string $prefix): array;
 
     /**
+     * Active move operations whose source prefix lies strictly under the given prefix
+     * (pattern-free comparison), shallowest source first. Used to find the rows a pending move
+     * has to leave alone because a subfolder was carved out of it.
+     *
+     * @return StorageOperation[]
+     */
+    public function findWithSourceUnder(string $storage, string $prefix): array;
+
+    /**
      * Active move operations whose source prefix covers the given path (equal, or the path
      * starts with source_prefix . '/'), most specific source first. A key under a pending
      * move's source prefix may hold the only physical copy of the moved logical file - used to

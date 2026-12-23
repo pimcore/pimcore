@@ -749,6 +749,8 @@ final class StorageOperationQueueProcessor
                     }
                     // a live re-move repoints the row and carries its own options along
                     $copyConfig = new Config($current->getCopyOptions() ?? []);
+                    // and a subfolder may have been carved out of it since the drain started
+                    $carvedOut = $this->carvedOutPrefixes($current);
                 }
                 if (!$item->isFile()) {
                     continue;
@@ -839,13 +841,12 @@ final class StorageOperationQueueProcessor
     private function carvedOutPrefixes(StorageOperation $move): array
     {
         $prefixes = [];
-        foreach ($this->repository->all() as $other) {
-            if ($other->getType() === StorageOperationType::Move
-                && $other->getStorage() === $move->getStorage()
-                && $other->getId() !== $move->getId()
-                && str_starts_with($other->getSourcePrefix(), $move->getSourcePrefix() . '/')
-            ) {
-                $prefixes[] = $other->getSourcePrefix();
+        foreach ($this->repository->findWithSourceUnder($move->getStorage(), $move->getSourcePrefix()) as $nested) {
+            // A carve-out inherits its ancestor's creation time, so a nested row queued AFTER this
+            // move is a fresh operation on a reused source namespace, not a carve-out: skipping it
+            // would hand the previous owner's pending content to that row.
+            if ($nested->getCreatedAt() <= $move->getCreatedAt()) {
+                $prefixes[] = $nested->getSourcePrefix();
             }
         }
 

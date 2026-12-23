@@ -441,6 +441,14 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
                 continue;
             }
 
+            // repointMoves() may just have pointed an earlier carve-out of this very subtree at
+            // the destination: the ancestor row would carve out a second, identical row
+            foreach ($this->repository->findCovering($this->storageName, $destination) as $existing) {
+                if ($existing->getSourcePrefix() === $physicalSource && $existing->getTargetPrefix() === $destination) {
+                    return;
+                }
+            }
+
             $this->repository->add(new StorageOperation(
                 null,
                 $this->storageName,

@@ -147,6 +147,24 @@ class StorageOperationQueueRepositoryTest extends TestCase
         $this->assertSame([], $this->repository->findWithTargetUnder('thumbnail', 'Archive'));
     }
 
+    public function testFindWithSourceUnderMatchesOnlyStrictDescendantsShallowestFirst(): void
+    {
+        $this->repository->add($this->move('asset', 'Docs', 'X'));
+        $this->repository->add($this->move('asset', 'Docs/sub/deep', 'Z'));
+        $this->repository->add($this->move('asset', 'Docs/sub', 'Y'));
+        // sibling prefix boundary: 'DocsOther' must not match 'Docs'
+        $this->repository->add($this->move('asset', 'DocsOther/a', 'W'));
+
+        $nested = $this->repository->findWithSourceUnder('asset', 'Docs');
+
+        $this->assertSame(['Docs/sub', 'Docs/sub/deep'], array_map(
+            static fn (StorageOperation $op) => $op->getSourcePrefix(),
+            $nested
+        ), 'the prefix itself and its siblings are excluded');
+        $this->assertSame([], $this->repository->findWithSourceUnder('thumbnail', 'Docs'));
+        $this->assertSame([], $this->repository->findWithSourceUnder('asset', 'Nothing'));
+    }
+
     public function testAddMoveRepointsExistingRowsUnderTheMovedPrefix(): void
     {
         // /A -> /B still pending, then /B -> /C: row 1 must become A -> C
