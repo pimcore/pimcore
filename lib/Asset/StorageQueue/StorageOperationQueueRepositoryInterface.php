@@ -19,7 +19,12 @@ namespace Pimcore\Asset\StorageQueue;
  */
 interface StorageOperationQueueRepositoryInterface
 {
-    public function add(StorageOperation $operation): void;
+    /**
+     * @param bool $repointCoveredMoves a Move row normally repoints the pending rows whose target
+     *        lies at or under its source (a logical re-move). A carve-out names a PHYSICAL source,
+     *        which unrelated rows may target logically, so it is inserted without that step.
+     */
+    public function add(StorageOperation $operation, bool $repointCoveredMoves = true): void;
 
     /**
      * Repoints pending move rows whose target equals or lies under the moved prefix, dropping

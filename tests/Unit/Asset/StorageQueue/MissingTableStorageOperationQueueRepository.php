@@ -29,7 +29,7 @@ use RuntimeException;
  */
 final class MissingTableStorageOperationQueueRepository implements StorageOperationQueueRepositoryInterface
 {
-    public function add(StorageOperation $operation): void
+    public function add(StorageOperation $operation, bool $repointCoveredMoves = true): void
     {
         throw self::exception();
     }

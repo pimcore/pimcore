@@ -526,7 +526,8 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
         }
 
         foreach (array_reverse($carveOuts) as $carveOut) {
-            $this->repository->add($carveOut);
+            // physical source: rows that merely TARGET it logically (a reused namespace) stay put
+            $this->repository->add($carveOut, false);
         }
     }
 

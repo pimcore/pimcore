@@ -494,4 +494,37 @@ class NestedMoveBelowPendingMoveTest extends Unit
         $this->assertSame(['Y/new.jpg', 'Y/x.jpg'], $this->physicalFiles());
         $this->assertSame([], $this->queuedMoves());
     }
+
+    public function testRenameAwayAndBackWhileTheParentDrainsKeepsTheCopiedFiles(): void
+    {
+        $this->seed('A/a1.jpg', 'a1');
+        $this->seed('A/sub/x.jpg', 'x');
+        $hooked = new AfterFirstCopyAdapterDecorator($this->inner, function (): void {
+            $this->adapter->move('B/sub', 'Z', new Config());
+            $this->adapter->move('Z', 'B/sub', new Config());
+        });
+        $this->adapter = new QueueAwareStorageAdapter($hooked, $this->repository, 'asset');
+        $this->adapter->move('A', 'B', new Config());
+
+        $this->drainQueue(null, $hooked);
+        $this->drainQueue(null, $hooked);
+
+        $this->assertSame(['B/a1.jpg', 'B/sub/x.jpg'], $this->physicalFiles(), 'the file the parent copied to B/sub is not deleted');
+        $this->assertSame('x', $this->adapter->read('B/sub/x.jpg'));
+    }
+
+    public function testACarveOutDoesNotRepointRowsThatOnlyTargetItsPhysicalSource(): void
+    {
+        $this->seed('A/sub/x.jpg', 'x');
+        $this->seed('C/c.jpg', 'c');
+        $this->adapter->move('A', 'B', new Config());
+        // the vacated logical namespace A/sub is reused by an unrelated, still pending move
+        $this->adapter->move('C', 'A/sub', new Config());
+
+        $this->adapter->move('B/sub', 'Z', new Config());
+
+        $this->assertSame(['A->B', 'A/sub->Z', 'C->A/sub'], $this->queuedMoves(), 'C -> A/sub is left alone');
+        $this->assertSame('c', $this->adapter->read('A/sub/c.jpg'), 'the reused namespace still resolves to its own content');
+        $this->assertSame('x', $this->adapter->read('Z/x.jpg'));
+    }
 }

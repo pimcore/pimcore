@@ -37,15 +37,17 @@ final class StorageOperationQueueRepository implements StorageOperationQueueRepo
     {
     }
 
-    public function add(StorageOperation $operation): void
+    public function add(StorageOperation $operation, bool $repointCoveredMoves = true): void
     {
         if ($operation->getType() === StorageOperationType::Move) {
-            $this->repointMoves(
-                $operation->getStorage(),
-                $operation->getSourcePrefix(),
-                $operation->getTargetPrefix(),
-                $operation->getCopyOptions() ?? []
-            );
+            if ($repointCoveredMoves) {
+                $this->repointMoves(
+                    $operation->getStorage(),
+                    $operation->getSourcePrefix(),
+                    $operation->getTargetPrefix(),
+                    $operation->getCopyOptions() ?? []
+                );
+            }
         } else {
             $this->convertCoveredMovesToDeletes($operation->getStorage(), $operation->getSourcePrefix());
         }

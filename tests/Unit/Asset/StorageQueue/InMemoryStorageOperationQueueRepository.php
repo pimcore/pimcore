@@ -31,15 +31,17 @@ final class InMemoryStorageOperationQueueRepository implements StorageOperationQ
 
     private int $findSourceCoveringCalls = 0;
 
-    public function add(StorageOperation $operation): void
+    public function add(StorageOperation $operation, bool $repointCoveredMoves = true): void
     {
         if ($operation->getType() === StorageOperationType::Move) {
-            $this->repointMoves(
-                $operation->getStorage(),
-                $operation->getSourcePrefix(),
-                (string) $operation->getTargetPrefix(),
-                $operation->getCopyOptions() ?? []
-            );
+            if ($repointCoveredMoves) {
+                $this->repointMoves(
+                    $operation->getStorage(),
+                    $operation->getSourcePrefix(),
+                    (string) $operation->getTargetPrefix(),
+                    $operation->getCopyOptions() ?? []
+                );
+            }
         } else {
             $this->convert($operation->getStorage(), $operation->getSourcePrefix());
         }

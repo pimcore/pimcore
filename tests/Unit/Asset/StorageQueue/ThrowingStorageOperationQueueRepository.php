@@ -26,7 +26,7 @@ use Pimcore\Asset\StorageQueue\StorageOperationQueueRepositoryInterface;
  */
 final class ThrowingStorageOperationQueueRepository implements StorageOperationQueueRepositoryInterface
 {
-    public function add(StorageOperation $operation): void
+    public function add(StorageOperation $operation, bool $repointCoveredMoves = true): void
     {
         throw new LogicException(__METHOD__ . ' must not be called when the adapter is disabled');
     }

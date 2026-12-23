@@ -931,6 +931,14 @@ final class StorageOperationQueueProcessor
             }
 
             $stale = $usedTarget . $suffix;
+            if ($nested->getType() === StorageOperationType::Move
+                && $stale === $this->targetPrefixOf($nested) . mb_substr($sourcePath, mb_strlen($nested->getSourcePrefix()))
+            ) {
+                // renamed away and back between refreshes: the copy already sits at its final path
+                unset($copied[$suffix]);
+
+                continue;
+            }
             if ($adapter->fileExists($stale)) {
                 if ($nested->getType() === StorageOperationType::Move) {
                     $new = $this->targetPrefixOf($nested) . mb_substr($sourcePath, mb_strlen($nested->getSourcePrefix()));
