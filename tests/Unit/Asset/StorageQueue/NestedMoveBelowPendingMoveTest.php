@@ -528,6 +528,32 @@ class NestedMoveBelowPendingMoveTest extends Unit
         $this->assertSame(['A->B', 'A/sub->Z', 'C->A/sub'], $this->queuedMoves(), 'C -> A/sub is left alone');
         $this->assertSame('c', $this->adapter->read('A/sub/c.jpg'), 'the reused namespace still resolves to its own content');
         $this->assertSame('x', $this->adapter->read('Z/x.jpg'));
+
+        sleep(2); // the queue is processed later than it was written, so a copy lands after the cutoff
+        $this->drainQueue();
+        $this->drainQueue();
+
+        $this->assertSame(['A/sub/c.jpg', 'Z/x.jpg'], $this->physicalFiles(), 'the carve-out does not take what C -> A/sub materialized');
+        $this->assertSame('c', $this->adapter->read('A/sub/c.jpg'));
+    }
+
+    public function testALaterMoveOfTheSameSubfolderIsNotSuppressedByAnIndependentRowWithTheSameEnds(): void
+    {
+        $this->seed('A/sub/x.jpg', 'x');
+        $this->adapter->move('A', 'B', new Config());
+        usleep(2000);
+        // an independent, later row on the reused physical namespace: A/sub -> Z
+        $this->adapter->write('A/sub/new.jpg', 'new', new Config());
+        $this->adapter->move('A/sub', 'Z', new Config());
+
+        // now the still readable logical B/sub is moved to the same destination
+        $this->adapter->move('B/sub', 'Z', new Config());
+
+        $this->assertSame('x', $this->adapter->read('Z/x.jpg'), 'the original content follows the later move');
+        $this->drainQueue();
+        $this->drainQueue();
+        $this->assertContains('Z/x.jpg', $this->physicalFiles());
+        $this->assertNotContains('B/sub/x.jpg', $this->physicalFiles(), 'and is not carried to B/sub by the parent');
     }
 
     public function testACarveOutQueuedDuringTheCompletionListingIsHonoured(): void
