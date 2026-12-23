@@ -570,4 +570,17 @@ class NestedMoveBelowPendingMoveTest extends Unit
         $this->assertContains('B/sub2/x.jpg', $files);
         $this->assertNotContains('B/sub/x.jpg', $files, 'nothing is left under the old subfolder name');
     }
+
+    public function testWritingIntoTheReusedSourceOfADeletedCarveOutDoesNotResurrectIt(): void
+    {
+        $this->seed('A/sub/x.jpg', 'old');
+        $this->adapter->move('A', 'B', new Config());
+        $this->adapter->move('B/sub', 'Z', new Config());
+        $this->adapter->deleteDirectory('Z'); // the carve-out becomes a Delete row
+
+        $this->adapter->write('A/sub/x.jpg', 'fresh', new Config());
+
+        $this->assertNotContains('B/sub/x.jpg', $this->physicalFiles(), 'the deleted original is not materialized through A -> B');
+        $this->assertSame('fresh', $this->adapter->read('A/sub/x.jpg'));
+    }
 }

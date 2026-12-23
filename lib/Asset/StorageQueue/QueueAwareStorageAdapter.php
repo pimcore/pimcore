@@ -638,6 +638,11 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
             if (!$this->inner->fileExists($path)) {
                 return; // nothing to preserve
             }
+            if ($this->isCarvedOut($path, $operation)) {
+                // owned by a nested row that has since become a Delete (its target was deleted):
+                // that content is gone logically and must not come back at this row's target
+                return;
+            }
             $target = $this->mapToTarget($path, $operation);
             if (!$this->inner->fileExists($target)) {
                 // This copy carries out part of the pending move, so it has to use the options
