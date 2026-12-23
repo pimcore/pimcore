@@ -732,7 +732,7 @@ final class StorageOperationQueueProcessor
         // queued. Without them the adapter falls back to flysystem defaults, which on S3 means
         // reading the source object ACL before every copy.
         $copyConfig = new Config($current->getCopyOptions() ?? []);
-        $carvedOut = $this->carvedOutPrefixes($current);
+        $carvedOut = $this->carvedOutRows($current);
 
         if ($adapter->directoryExists($source)) {
             $entriesSinceCheck = 0;
@@ -750,7 +750,8 @@ final class StorageOperationQueueProcessor
                     // a live re-move repoints the row and carries its own options along
                     $copyConfig = new Config($current->getCopyOptions() ?? []);
                     // and a subfolder may have been carved out of it since the drain started
-                    $carvedOut = $this->carvedOutPrefixes($current);
+                    $carvedOut = $this->carvedOutRows($current);
+                    $this->reconcileCarvedOut($adapter, $current, $carvedOut, $copied);
                 }
                 if (!$item->isFile()) {
                     continue;
@@ -795,6 +796,10 @@ final class StorageOperationQueueProcessor
                 $adapter->delete($path);
             }
 
+            // a subfolder may have been carved out after the last refresh, before the listing got to it
+            $carvedOut = $this->carvedOutRows($current);
+            $this->reconcileCarvedOut($adapter, $current, $carvedOut, $copied);
+
             // completion check on a fresh listing, deadline-honoring (M5)
             $filesRemain = false;
             $carvedOutRemains = false;
@@ -836,35 +841,77 @@ final class StorageOperationQueueProcessor
      * not carved out: a Delete inside a Move's source must not sweep content the Move still has to
      * relocate.
      *
-     * @return list<string>
+     * @return list<StorageOperation>
      */
-    private function carvedOutPrefixes(StorageOperation $move): array
+    private function carvedOutRows(StorageOperation $move): array
     {
-        $prefixes = [];
+        $rows = [];
         foreach ($this->repository->findWithSourceUnder($move->getStorage(), $move->getSourcePrefix()) as $nested) {
             // A carve-out inherits its ancestor's creation time, so a nested row queued AFTER this
             // move is a fresh operation on a reused source namespace, not a carve-out: skipping it
             // would hand the previous owner's pending content to that row.
             if ($nested->getCreatedAt() <= $move->getCreatedAt()) {
-                $prefixes[] = $nested->getSourcePrefix();
+                $rows[] = $nested;
             }
         }
 
-        return $prefixes;
+        return $rows;
     }
 
     /**
-     * @param list<string> $prefixes
+     * @param list<StorageOperation> $carvedOut
      */
-    private function isCarvedOut(string $path, array $prefixes): bool
+    private function isCarvedOut(string $path, array $carvedOut): bool
     {
-        foreach ($prefixes as $prefix) {
-            if (str_starts_with($path, $prefix . '/')) {
-                return true;
+        return $this->mostSpecificCarveOut($path, $carvedOut) !== null;
+    }
+
+    /**
+     * @param list<StorageOperation> $carvedOut shallowest source first
+     */
+    private function mostSpecificCarveOut(string $path, array $carvedOut): ?StorageOperation
+    {
+        $found = null;
+        foreach ($carvedOut as $nested) {
+            if (str_starts_with($path, $nested->getSourcePrefix() . '/')) {
+                $found = $nested;
             }
         }
 
-        return false;
+        return $found;
+    }
+
+    /**
+     * Files this drain already carried to its own target before a subfolder was carved out of the
+     * row belong at the nested row's target instead: relocate them there, like a repoint does for
+     * the row's own copies. The source is gone by now, so the nested row has nothing left to move.
+     *
+     * @param list<StorageOperation> $carvedOut
+     * @param array<string, string> $copied relative suffix => target prefix the copy was made under
+     */
+    private function reconcileCarvedOut(FilesystemAdapter $adapter, StorageOperation $current, array $carvedOut, array &$copied): void
+    {
+        if ($carvedOut === []) {
+            return;
+        }
+
+        foreach ($copied as $suffix => $usedTarget) {
+            $sourcePath = $current->getSourcePrefix() . $suffix;
+            $nested = $this->mostSpecificCarveOut($sourcePath, $carvedOut);
+            if ($nested === null) {
+                continue;
+            }
+
+            $stale = $usedTarget . $suffix;
+            $new = $this->targetPrefixOf($nested) . mb_substr($sourcePath, mb_strlen($nested->getSourcePrefix()));
+            if ($adapter->fileExists($stale)) {
+                if (!$adapter->fileExists($new)) {
+                    $adapter->copy($stale, $new, new Config($nested->getCopyOptions() ?? []));
+                }
+                $adapter->delete($stale);
+            }
+            unset($copied[$suffix]);
+        }
     }
 
     /**

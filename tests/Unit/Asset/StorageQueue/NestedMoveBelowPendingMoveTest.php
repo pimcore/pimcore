@@ -61,9 +61,9 @@ class NestedMoveBelowPendingMoveTest extends Unit
         touch($this->tmpDir . '/' . $path, time() - 100);
     }
 
-    private function drainQueue(?int $onlyId = null): void
+    private function drainQueue(?int $onlyId = null, ?FilesystemAdapter $drainedAdapter = null): void
     {
-        $adapters = new class($this->inner) implements ContainerInterface {
+        $adapters = new class($drainedAdapter ?? $this->inner) implements ContainerInterface {
             public function __construct(private readonly FilesystemAdapter $adapter)
             {
             }
@@ -349,5 +349,58 @@ class NestedMoveBelowPendingMoveTest extends Unit
         $files = $this->physicalFiles();
         $this->assertContains('B/sub/x.jpg', $files, 'the earlier move still carries its own content to B');
         $this->assertNotContains('Z/x.jpg', $files, 'and the later move does not take it');
+    }
+
+    public function testCarveOutQueuedBetweenRefreshesRelocatesWhatTheParentAlreadyCopied(): void
+    {
+        $this->seed('A/a1.jpg', 'a1');
+        $this->seed('A/a2.jpg', 'a2');
+        $this->seed('A/sub/x.jpg', 'x');
+        $hooked = new AfterFirstCopyAdapterDecorator($this->inner, function (): void {
+            // lands inside the first refresh interval (default 100 entries), so no refresh sees it
+            $this->adapter->move('B/sub', 'B/sub2', new Config());
+        });
+        $this->adapter = new QueueAwareStorageAdapter($hooked, $this->repository, 'asset');
+        $this->adapter->move('A', 'B', new Config());
+
+        $this->drainQueue(null, $hooked);
+        $this->drainQueue(null, $hooked);
+
+        $this->assertSame(['B/a1.jpg', 'B/a2.jpg', 'B/sub2/x.jpg'], $this->physicalFiles());
+        $this->assertSame('x', $this->adapter->read('B/sub2/x.jpg'));
+        $this->assertSame([], $this->queuedMoves());
+    }
+
+    public function testTheOldPathNoLongerResolvesThroughTheAncestorRow(): void
+    {
+        $this->seed('A/sub/x.jpg', 'x');
+        $this->adapter->move('A', 'B', new Config());
+        $this->adapter->move('B/sub', 'B/sub2', new Config());
+
+        $this->assertFalse($this->adapter->fileExists('B/sub/x.jpg'));
+        $this->assertFalse($this->adapter->directoryExists('B/sub'));
+        $listed = [];
+        foreach ($this->adapter->listContents('B', true) as $item) {
+            if ($item->isFile()) {
+                $listed[] = $item->path();
+            }
+        }
+        $this->assertSame(['B/sub2/x.jpg'], $listed, 'listed once, under its new name only');
+    }
+
+    public function testRecreatingAndDeletingAFileAtTheOldPathLeavesTheRenamedOneAlone(): void
+    {
+        $this->seed('A/sub/x.jpg', 'x');
+        $this->adapter->move('A', 'B', new Config());
+        $this->adapter->move('B/sub', 'B/sub2', new Config());
+
+        $this->adapter->write('B/sub/x.jpg', 'new', new Config());
+        $this->adapter->delete('B/sub/x.jpg');
+
+        $this->assertSame('x', $this->adapter->read('B/sub2/x.jpg'), 'the carved-out file was not cleaned up as a stale candidate');
+
+        $this->drainQueue();
+
+        $this->assertSame(['B/sub2/x.jpg'], $this->physicalFiles());
     }
 }
