@@ -440,7 +440,7 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
             StorageOperationType::Move,
             $source,
             $destination,
-            $this->freshCreatedAt($source),
+            new DateTimeImmutable(),
             $this->copyOptions($config),
         ));
     }
@@ -485,32 +485,6 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
     }
 
     /**
-     * Creation time for a row that is NOT a carve-out. A carve-out inherits its ancestor's exact
-     * created_at, and the column only keeps seconds: a fresh row on a source below a pending
-     * move's source therefore has to land in a later second, or it could not be told apart from a
-     * carve-out once it has been through the database.
-     */
-    private function freshCreatedAt(string $sourcePrefix): DateTimeImmutable
-    {
-        $createdAt = new DateTimeImmutable();
-        if (!$this->repository->hasOperations($this->storageName)) {
-            return $createdAt;
-        }
-
-        foreach ($this->repository->findSourceCovering($this->storageName, $sourcePrefix) as $ancestor) {
-            if ($ancestor->getSourcePrefix() === $sourcePrefix) {
-                continue;
-            }
-            $earliest = new DateTimeImmutable('@' . ($ancestor->getCreatedAt()->getTimestamp() + 1));
-            if ($createdAt < $earliest) {
-                $createdAt = $earliest;
-            }
-        }
-
-        return $createdAt;
-    }
-
-    /**
      * repointMoves() only follows rows whose TARGET is the moved prefix or lies under it. A subtree
      * that sits below a pending move's target (A -> B pending, B/sub renamed) is covered by an
      * ANCESTOR row instead, so it has to be carved out of that row with a row of its own - from
@@ -518,6 +492,11 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
      */
     private function carveOutOfAncestorMove(string $source, string $destination, Config $config): void
     {
+        // A subfolder can be covered by several rows at once (literal writes into a pending target
+        // next to mapped content, or two moves onto the same target): carve out EVERY physical
+        // source, least specific first so the most specific row ends up with the highest id and
+        // keeps winning a same-name conflict at the destination.
+        $carveOuts = [];
         foreach ($this->repository->findCovering($this->storageName, $source) as $operation) {
             $physicalSource = $this->mapToSource($source, $operation);
             if ($operation->getTargetPrefix() === $source
@@ -531,11 +510,11 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
             // the destination: the ancestor row would carve out a second, identical row
             foreach ($this->repository->findCovering($this->storageName, $destination) as $existing) {
                 if ($existing->getSourcePrefix() === $physicalSource && $existing->getTargetPrefix() === $destination) {
-                    return;
+                    continue 2;
                 }
             }
 
-            $this->repository->add(new StorageOperation(
+            $carveOuts[$physicalSource] ??= new StorageOperation(
                 null,
                 $this->storageName,
                 StorageOperationType::Move,
@@ -543,9 +522,11 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
                 $destination,
                 $operation->getCreatedAt(),
                 $this->copyOptions($config) ?? $operation->getCopyOptions(),
-            ));
+            );
+        }
 
-            return;
+        foreach (array_reverse($carveOuts) as $carveOut) {
+            $this->repository->add($carveOut);
         }
     }
 
@@ -589,7 +570,7 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
             StorageOperationType::Delete,
             $prefix,
             null,
-            $this->freshCreatedAt($prefix),
+            new DateTimeImmutable(),
         ));
     }
 

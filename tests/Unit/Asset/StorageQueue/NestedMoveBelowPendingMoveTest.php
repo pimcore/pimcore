@@ -455,22 +455,43 @@ class NestedMoveBelowPendingMoveTest extends Unit
         $this->assertSame([], $this->queuedMoves());
     }
 
-    public function testARowQueuedBelowAPendingMoveIsStrictlyNewerAtSecondResolution(): void
+    public function testDeletingTheAncestorTargetKeepsTheCarvedOutSubfolder(): void
     {
         $this->seed('A/sub/x.jpg', 'x');
+        $this->seed('A/y.jpg', 'y');
         $this->adapter->move('A', 'B', new Config());
-        $parent = $this->repository->all()[0];
+        $this->adapter->move('B/sub', 'Z', new Config());
 
-        $this->adapter->write('A/sub/new.jpg', 'new', new Config());
-        $this->adapter->move('A/sub', 'Z', new Config());
-        $this->adapter->deleteDirectory('A/other');
+        // A -> B becomes a Delete of A while the carve-out A/sub -> Z is still pending
+        $this->adapter->deleteDirectory('B');
 
-        foreach (array_slice($this->repository->all(), 1) as $later) {
-            $this->assertGreaterThan(
-                $parent->getCreatedAt()->getTimestamp(),
-                $later->getCreatedAt()->getTimestamp(),
-                'created_at is stored with second resolution, a fresh row must not share the ancestor second'
-            );
-        }
+        $this->assertSame('x', $this->adapter->read('Z/x.jpg'), 'the carved-out subfolder survives the delete of its former parent');
+
+        $this->drainQueue();
+        $this->drainQueue();
+
+        $this->assertSame(['Z/x.jpg'], $this->physicalFiles(), 'the deleted part is gone, the carved-out part arrived');
+        $this->assertSame([], $this->queuedMoves());
+    }
+
+    public function testEveryMappedSourceOfAMixedSubfolderIsCarvedOutAgain(): void
+    {
+        $this->seed('A/sub/n/x.jpg', 'x');
+        $this->adapter->move('A', 'B', new Config());
+        $this->adapter->write('B/sub/n/new.jpg', 'new', new Config());
+        touch($this->tmpDir . '/B/sub/n/new.jpg', time() - 50); // not in the second of the rows below
+        $this->adapter->move('B/sub', 'Z', new Config());
+
+        // Z/n is covered by two rows now: the literal B/sub -> Z and the carve-out A/sub -> Z
+        $this->adapter->move('Z/n', 'Y', new Config());
+
+        $this->assertSame('x', $this->adapter->read('Y/x.jpg'), 'the mapped part follows the second move too');
+        $this->assertSame('new', $this->adapter->read('Y/new.jpg'));
+
+        $this->drainQueue();
+        $this->drainQueue();
+
+        $this->assertSame(['Y/new.jpg', 'Y/x.jpg'], $this->physicalFiles());
+        $this->assertSame([], $this->queuedMoves());
     }
 }

@@ -654,6 +654,10 @@ final class StorageOperationQueueProcessor
             return true; // nothing left - idempotent completion
         }
 
+        // Subfolders carved out of this prefix while it was still the target of a pending move (the
+        // move row became this Delete when its target was deleted) belong to their own Move rows:
+        // sweeping them here would delete content those rows still have to relocate.
+        $carvedOut = $this->carvedOutMoves($operation);
         $entriesSinceCheck = 0;
         foreach ($adapter->listContents($source, true) as $item) {
             if (++$entriesSinceCheck >= self::DEADLINE_CHECK_INTERVAL) {
@@ -671,12 +675,16 @@ final class StorageOperationQueueProcessor
 
                     return false;
                 }
+                $carvedOut = $this->carvedOutMoves($operation);
             }
             if (!$item->isFile()) {
                 continue;
             }
 
             $path = $item->path();
+            if ($this->isCarvedOut($path, $carvedOut)) {
+                continue;
+            }
             $lastModified = $item->lastModified() ?? $adapter->lastModified($path)->lastModified();
             if ($lastModified === null || $lastModified >= $cutoff) {
                 continue; // undated (never destructive), same-second write, or namespace-reuse content
@@ -687,6 +695,8 @@ final class StorageOperationQueueProcessor
 
         // completion check on a fresh listing, deadline-honoring (M5)
         $filesRemain = false;
+        $carvedOutRemains = false;
+        $carvedOut = $this->carvedOutMoves($operation);
         $entriesSinceCheck = 0;
         foreach ($adapter->listContents($source, true) as $item) {
             if ($deadline !== null && ++$entriesSinceCheck >= self::DEADLINE_CHECK_INTERVAL) {
@@ -699,6 +709,11 @@ final class StorageOperationQueueProcessor
             if (!$item->isFile()) {
                 continue;
             }
+            if ($this->isCarvedOut($item->path(), $carvedOut)) {
+                $carvedOutRemains = true;
+
+                continue;
+            }
             $lastModified = $item->lastModified() ?? $adapter->lastModified($item->path())->lastModified();
             if ($lastModified === null || $lastModified < $cutoff) {
                 return false; // undated or still-pending entries keep the row alive - equality is spared, so it must not block completion either
@@ -706,7 +721,7 @@ final class StorageOperationQueueProcessor
             $filesRemain = true;
         }
 
-        if (!$filesRemain) {
+        if (!$filesRemain && !$carvedOutRemains) {
             $adapter->deleteDirectory($source); // cleanup (empty dirs on local backends)
         }
 
@@ -838,9 +853,10 @@ final class StorageOperationQueueProcessor
      * The other pending rows nested below this row's source. Their content was carved out of this
      * move by a rename, move or delete of a subfolder while this row was pending, so it has to
      * reach the nested row's target (or be swept by it) instead of this row's. Only rows not newer
-     * than this move qualify: a carve-out, and a Delete converted from one, keeps its ancestor's
-     * creation time, while a Delete queued afterwards must not sweep content this move still has
-     * to relocate.
+     * than this operation qualify: a carve-out, and a Delete converted from one, keeps its
+     * ancestor's creation time, while a row queued afterwards is an ordinary operation on a reused
+     * source namespace. created_at is stored with second resolution, so a row queued in the very
+     * second of its ancestor cannot be told apart from a carve-out (known limitation).
      *
      * @return list<StorageOperation>
      */
@@ -857,6 +873,17 @@ final class StorageOperationQueueProcessor
         }
 
         return $rows;
+    }
+
+    /**
+     * @return list<StorageOperation>
+     */
+    private function carvedOutMoves(StorageOperation $operation): array
+    {
+        return array_values(array_filter(
+            $this->carvedOutRows($operation),
+            static fn (StorageOperation $nested) => $nested->getType() === StorageOperationType::Move
+        ));
     }
 
     /**
