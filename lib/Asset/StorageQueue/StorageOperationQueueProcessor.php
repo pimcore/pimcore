@@ -705,6 +705,8 @@ final class StorageOperationQueueProcessor
                 if (time() >= $deadline) {
                     return false;
                 }
+                // a carve-out may have been queued since this listing started
+                $carvedOut = $this->carvedOutMoves($operation);
             }
             if (!$item->isFile()) {
                 continue;
