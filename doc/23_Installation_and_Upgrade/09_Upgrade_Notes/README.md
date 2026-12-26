@@ -2,6 +2,17 @@
 
 ## Pimcore 2026.4.1
 
+### [Twig] Sandboxed templates cannot call static model methods
+
+Sandboxed templates (for example mail subjects and bodies) can no longer call static methods of models on a model
+instance, such as `getList()`, `getById()` or `getByPath()` on a document, asset or data object, also in allowlist
+mode. `getValueFromParent()` and `getRelationData()` of `Pimcore\Model\DataObject\Concrete` are now hard-blocked as
+well. Templates that used these calls fail with a sandbox security error; pass the needed elements or listings as
+template parameters instead. See [Twig Sandbox Object & Function Access](../../09_Development_Tools/03_Security_and_Authentication/07_Twig_Sandbox_Object_Access.md).
+
+The object types passed to data object listings (`getChildren()`, `getSiblings()`) and to `hasSiblings()` are now
+always treated as literal values in the database query.
+
 ### [Data Objects] Backslashes in paths of data object subtree queries
 
 The `LIKE` patterns that match the subtree of a data object (updating child paths after a rename or move,

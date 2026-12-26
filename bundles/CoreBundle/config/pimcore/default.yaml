@@ -427,6 +427,11 @@ pimcore:
                         - delete
                         - save
                         - saveVersion
+                    # these dispatch by a name built from their arguments or use an argument as an
+                    # SQL identifier; the policy always blocks them as well
+                    Pimcore\Model\DataObject\Concrete:
+                        - getValueFromParent
+                        - getRelationData
                     Pimcore\Model\Document:
                         - delete
                         - save

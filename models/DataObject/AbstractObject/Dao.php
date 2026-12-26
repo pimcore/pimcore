@@ -411,12 +411,13 @@ class Dao extends Model\Element\Dao
             return false;
         }
 
-        $sql = 'SELECT 1 FROM objects WHERE parentId = ?';
-        $params = [$this->model->getParentId()];
+        $sql = 'SELECT 1 FROM objects WHERE parentId = :parentId';
+        $params = ['parentId' => $this->model->getParentId()];
+        $types = [];
 
         if ($this->model->getId()) {
-            $sql .= ' AND id != ?';
-            $params[] = $this->model->getId();
+            $sql .= ' AND id != :id';
+            $params['id'] = $this->model->getId();
         }
 
         $includingUnpublished ??= !DataObject::doHideUnpublished();
@@ -425,12 +426,14 @@ class Dao extends Model\Element\Dao
         }
 
         if ($objectTypes) {
-            $sql .= " AND `type` IN ('" . implode("','", $objectTypes) . "')";
+            $sql .= ' AND `type` IN (:objectTypes)';
+            $params['objectTypes'] = array_values($objectTypes);
+            $types['objectTypes'] = ArrayParameterType::STRING;
         }
 
         $sql .= ' LIMIT 1';
 
-        $c = $this->db->fetchOne($sql, $params);
+        $c = $this->db->fetchOne($sql, $params, $types);
 
         return (bool)$c;
     }
