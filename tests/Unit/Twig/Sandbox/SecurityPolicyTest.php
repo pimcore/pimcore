@@ -1368,4 +1368,89 @@ final class SecurityPolicyTest extends TestCase
         $policy->checkMethodAllowed($editable, 'isEmpty');
         $this->addToAssertionCount(3);
     }
+
+    /**
+     * @return iterable<string, array{object, string}>
+     */
+    public static function staticModelMethodsProvider(): iterable
+    {
+        foreach (['getList', 'GETLIST', 'getById', 'getByPath'] as $method) {
+            yield "Page::{$method}" => [new Document\Page(), $method];
+            yield "Asset::{$method}" => [new Asset(), $method];
+            yield "Folder::{$method}" => [new Folder(), $method];
+            yield "Concrete::{$method}" => [new Concrete(), $method];
+        }
+    }
+
+    /**
+     * @dataProvider staticModelMethodsProvider
+     */
+    public function testStaticModelMethodsAreRefusedOnInstances(object $instance, string $method): void
+    {
+        $policy = new SecurityPolicy(hardBlockedMethods: self::defaultSandboxSecurityPolicyConfig()['hard_blocked_methods']);
+
+        $this->expectException(SecurityNotAllowedMethodError::class);
+        $policy->checkMethodAllowed($instance, $method);
+    }
+
+    /**
+     * @dataProvider staticModelMethodsProvider
+     */
+    public function testStaticModelMethodsAreRefusedInAllowlistMode(object $instance, string $method): void
+    {
+        $policy = new SecurityPolicy(allowedClasses: [$instance::class]);
+
+        $this->expectException(SecurityNotAllowedMethodError::class);
+        $policy->checkMethodAllowed($instance, $method);
+    }
+
+    public function testNonStaticModelGettersStayAllowed(): void
+    {
+        $policy = new SecurityPolicy(hardBlockedMethods: self::defaultSandboxSecurityPolicyConfig()['hard_blocked_methods']);
+
+        $policy->checkMethodAllowed(new Folder(), 'getChildren');
+        $policy->checkMethodAllowed(new Folder(), 'getFullPath');
+        $policy->checkMethodAllowed(new Asset(), 'getFilename');
+        $this->addToAssertionCount(3);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function dynamicDispatchMethodsProvider(): iterable
+    {
+        yield 'getValueFromParent' => ['getValueFromParent'];
+        yield 'getRelationData' => ['getRelationData'];
+    }
+
+    /**
+     * @dataProvider dynamicDispatchMethodsProvider
+     */
+    public function testDynamicDispatchMethodsAreRefusedWithoutConfiguration(string $method): void
+    {
+        $policy = new SecurityPolicy();
+
+        $this->expectException(SecurityNotAllowedMethodError::class);
+        $policy->checkMethodAllowed(new Concrete(), $method);
+    }
+
+    /**
+     * @dataProvider dynamicDispatchMethodsProvider
+     */
+    public function testDynamicDispatchMethodsAreRefusedInAllowlistMode(string $method): void
+    {
+        $policy = new SecurityPolicy(allowedClasses: [Concrete::class]);
+
+        $this->expectException(SecurityNotAllowedMethodError::class);
+        $policy->checkMethodAllowed(new Concrete(), $method);
+    }
+
+    public function testDefaultConfigHardBlocksDynamicDispatchMethods(): void
+    {
+        $blocked = self::defaultSandboxSecurityPolicyConfig()['hard_blocked_methods'];
+        $flat = array_map('strtolower', array_merge(...array_values($blocked)));
+
+        $this->assertContains('getvaluefromparent', $flat);
+        $this->assertContains('getrelationdata', $flat);
+    }
 }
