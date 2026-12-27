@@ -24,7 +24,7 @@ use Pimcore\Model\DataObject\Localizedfield;
 use Pimcore\Model\Element\StructuredValidationException;
 use Pimcore\Model\Element\ValidationMessageKey;
 
-class ReverseObjectRelation extends ManyToManyObjectRelation implements DerivedValueInterface
+class ReverseObjectRelation extends ManyToManyObjectRelation implements DerivedValueInterface, DataContainerAwareInterface
 {
     /**
      * @internal
@@ -118,6 +118,29 @@ class ReverseObjectRelation extends ManyToManyObjectRelation implements DerivedV
         }
 
         return $this->ownerClassId;
+    }
+
+    /**
+     * The owner class is selected by its name, but its relation table is addressed by the class id. An
+     * edited definition arrives without an id (new field) or with the id of the previous owner class
+     * (changed field), so the name decides. The id is kept if no class has that name, e.g. because the
+     * owner class was renamed after this field was configured.
+     */
+    public function preSave(mixed $containerDefinition, array $params = []): void
+    {
+        if (empty($this->ownerClassName)) {
+            return;
+        }
+
+        $ownerClass = DataObject\ClassDefinition::getByName($this->ownerClassName);
+        if ($ownerClass instanceof DataObject\ClassDefinition) {
+            $this->ownerClassId = $ownerClass->getId();
+        }
+    }
+
+    public function postSave(mixed $containerDefinition, array $params = []): void
+    {
+        // nothing to do
     }
 
     public function getOwnerFieldName(): string
