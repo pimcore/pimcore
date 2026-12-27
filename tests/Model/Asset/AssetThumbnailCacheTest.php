@@ -558,6 +558,30 @@ class AssetThumbnailCacheTest extends TestCase
      *
      * @return array{string, string} filename and storage path of the thumbnail
      */
+    public function testCachedThumbnailIsOnlyStreamedViaItsCanonicalPath(): void
+    {
+        /** @var Asset\Image $asset */
+        $asset = $this->testAsset;
+        [$filename, $storagePath] = $this->generateThumbnailWithoutStatusCacheRow();
+        $config = $this->buildThumbnailConfig($asset, $filename);
+        $prefix = (string) Config::getSystemConfiguration('assets')['frontend_prefixes']['thumbnail'];
+        $encode = static fn (string $path): string => implode('/', array_map('rawurlencode', explode('/', $path)));
+
+        $canonical = Asset\Service::getStreamedResponseForThumbnail($config, $prefix . $encode($storagePath));
+        $this->assertInstanceOf(StreamedResponse::class, $canonical);
+
+        $dir = dirname($storagePath);
+        $variants = [
+            'backslash separators' => str_replace('/', '\\', $storagePath),
+            'empty segment' => str_replace($dir, str_replace('/', '//', $dir), $storagePath),
+        ];
+        foreach ($variants as $name => $variant) {
+            $this->assertNotSame($storagePath, $variant, $name);
+            $response = Asset\Service::getStreamedResponseForThumbnail($config, $prefix . $encode($variant));
+            $this->assertNull($response, $name . ' must be rejected');
+        }
+    }
+
     private function generateThumbnailWithoutStatusCacheRow(): array
     {
         /** @var Asset\Image $asset */

@@ -216,6 +216,9 @@ class ServiceTest extends TestCase
             'encoded dot segments' => ['/image-thumb__1__thumb/%2e%2e/%2e%2e/config/system.yml'],
             'literal dot segments' => ['/image-thumb__1__thumb/../../../config/system.yml'],
             'backslash segments' => ['/image-thumb__1__thumb/..%5C..%5Cconfig%5Csystem.yml'],
+            'encoded backslash after folder' => ['/protected%5Cfolder/1/image-thumb__1__thumb/a.jpg'],
+            'literal backslash after folder' => ['/protected\folder/1/image-thumb__1__thumb/a.jpg'],
+            'empty interior segment' => ['/protected//folder/1/image-thumb__1__thumb/a.jpg'],
             'nul byte' => ['/image-thumb__1__thumb/foo.jpg%00.png'],
         ];
     }
