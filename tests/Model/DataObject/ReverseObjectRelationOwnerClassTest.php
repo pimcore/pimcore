@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace Pimcore\Tests\Model\DataObject;
 
 use Pimcore\Cache\RuntimeCache;
+use Pimcore\File;
 use Pimcore\Model\DataObject\ClassDefinition;
 use Pimcore\Model\DataObject\ClassDefinition\Data\ManyToManyObjectRelation;
 use Pimcore\Model\DataObject\ClassDefinition\Data\ReverseObjectRelation;
@@ -27,6 +28,8 @@ use Pimcore\Tests\Support\Util\TestHelper;
  * addressed by the class id. Class definition editors send the field back with the new name and
  * without an id (new field) or with the id of the previous owner class (changed field), so saving
  * the class definition has to bring the id in line with the name (pimcore/platform-version#957).
+ * A deployed definition file can contain the id the owner class has in another installation, so the
+ * name also decides when the relation is read.
  *
  * @group model.dataobject.reverseobjectrelation
  */
@@ -110,10 +113,39 @@ class ReverseObjectRelationOwnerClassTest extends ModelTestCase
     {
         $brandId = $this->classId(self::BRAND);
         $this->createProductClass($brandId);
+        $product = $this->createObject(self::PRODUCT, 'product');
+        $brand = $this->createObject(self::BRAND, 'brand', ['brandProducts' => [$product]]);
 
         $this->saveFieldLikeAnEditor(['ownerClassName' => 'ReverseOwnerUnknown']);
 
         $this->assertSame($brandId, $this->storedField()->ownerClassId);
+        $this->assertSame([$brand->getId()], $this->ownerIds($product));
+    }
+
+    /**
+     * @dataProvider deployedOwnerClassIds
+     */
+    public function testADeployedDefinitionReadsTheLocalOwnerClass(string $deployedId): void
+    {
+        $this->createProductClass($this->classId(self::BRAND));
+        $product = $this->createObject(self::PRODUCT, 'product');
+        $brand = $this->createObject(self::BRAND, 'brand', ['brandProducts' => [$product]]);
+
+        $this->deployProductClass($deployedId);
+
+        $this->assertSame($deployedId, $this->storedField()->ownerClassId, 'precondition: the rebuild keeps the file');
+        $this->assertSame([$brand->getId()], $this->ownerIds($product));
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function deployedOwnerClassIds(): array
+    {
+        return [
+            'id without a local class' => ['reverseownerremote'],
+            'id of another local class' => [strtolower(self::SUPPLIER)],
+        ];
     }
 
     private function createProductClass(?string $ownerClassId): void
@@ -155,6 +187,27 @@ class ReverseObjectRelationOwnerClassTest extends ModelTestCase
 
         $class->setLayoutDefinitions(ClassDefinition\Service::generateLayoutTreeFromArray($layout, true));
         $class->save();
+    }
+
+    /**
+     * Puts a definition file from another installation in place and rebuilds the class from it, as
+     * pimcore:deployment:classes-rebuild does.
+     */
+    private function deployProductClass(string $ownerClassId): void
+    {
+        $definitionFile = $this->loadClass(self::PRODUCT)->getDefinitionFile();
+        $definition = str_replace(
+            "'ownerClassId' => '" . $this->classId(self::BRAND) . "'",
+            "'ownerClassId' => '" . $ownerClassId . "'",
+            (string) file_get_contents($definitionFile),
+            $replacements
+        );
+        $this->assertSame(1, $replacements);
+        File::putPhpFile($definitionFile, $definition);
+        ClassDefinition\DefinitionFileCache::clear($definitionFile);
+
+        (new ClassDefinition\ClassDefinitionManager())->dumpClass($this->loadClass(self::PRODUCT), false, true, true);
+        ClassDefinition\DefinitionFileCache::clear($definitionFile);
     }
 
     /**
