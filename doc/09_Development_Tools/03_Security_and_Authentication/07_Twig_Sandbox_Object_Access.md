@@ -137,8 +137,9 @@ Static methods of models (for example the `getList()`, `getById()` and `getByPat
 called on a model instance from a sandboxed template either. This check does not depend on the method name
 and is always enforced, also in allowlist mode. Pass the elements or listings a template needs as template
 parameters instead. In addition, `getValueFromParent()` and `getRelationData()` of
-`Pimcore\Model\DataObject\Concrete` are always hard-blocked, also for a policy built without arguments: use the
-regular field getters, which already resolve inherited values.
+`Pimcore\Model\DataObject\Concrete` and of object brick data (`Pimcore\Model\DataObject\Objectbrick\Data\AbstractData`)
+are always hard-blocked, also for a policy built without arguments: use the regular field getters, which already
+resolve inherited values.
 
 Code that builds `Pimcore\Twig\Sandbox\SecurityPolicy` itself (for example a bundle with its own
 sandbox) gets the same patterns without passing anything: when the `hardBlockedMethodPatterns`
@@ -330,6 +331,9 @@ pimcore:
                         - save
                         - saveVersion
                     Pimcore\Model\DataObject\Concrete:
+                        - getValueFromParent
+                        - getRelationData
+                    Pimcore\Model\DataObject\Objectbrick\Data\AbstractData:
                         - getValueFromParent
                         - getRelationData
                     Pimcore\Model\Document:
