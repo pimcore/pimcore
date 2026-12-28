@@ -54,7 +54,7 @@ class Dao extends Model\Listing\Dao\AbstractDao
         }
 
         $types = [$this->model->getType(), $this->model->getType() . 'folder'];
-        $condition .= "id > 0 AND `type` IN ('" . implode("','", $types) . "')";
+        $condition .= 'id > 0 AND `type` IN (' . implode(',', array_map([$this->db, 'quote'], $types)) . ')';
 
         return $condition;
     }

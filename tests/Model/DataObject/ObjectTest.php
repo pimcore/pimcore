@@ -356,6 +356,71 @@ class ObjectTest extends ModelTestCase
     }
 
     /**
+     * Object types containing quotes must stay literal filter values.
+     */
+    public function testObjectTypesWithQuotesAreLiteralValues(): void
+    {
+        $parent = TestHelper::createEmptyObject();
+
+        $first = TestHelper::createEmptyObject('child-', false);
+        $first->setParentId($parent->getId());
+        $first->save();
+
+        $second = TestHelper::createEmptyObject('child-', false);
+        $second->setParentId($parent->getId());
+        $second->save();
+
+        $payloads = [
+            "object' OR 1=1 -- ",
+            "x') UNION SELECT id, 'object' FROM users -- ",
+        ];
+
+        foreach ($payloads as $payload) {
+            $this->assertCount(0, $parent->getChildren([$payload], true)->load());
+            $this->assertCount(0, $first->getSiblings([$payload], true)->load());
+            $this->assertFalse($first->hasSiblings([$payload], true));
+        }
+
+        // legitimate types still work
+        $this->assertCount(2, $parent->getChildren([DataObject::OBJECT_TYPE_OBJECT], true)->load());
+        $this->assertCount(1, $first->getSiblings([DataObject::OBJECT_TYPE_OBJECT], true)->load());
+        $this->assertTrue($first->hasSiblings([DataObject::OBJECT_TYPE_OBJECT], true));
+    }
+
+    /**
+     * A quote-bearing object type is one literal value in hasSiblings(), it must not alter the IN predicate.
+     */
+    public function testHasSiblingsTreatsQuoteBearingTypeAsLiteral(): void
+    {
+        $parent = TestHelper::createEmptyObject();
+
+        $first = TestHelper::createEmptyObject('child-', false);
+        $first->setParentId($parent->getId());
+        $first->save();
+
+        $second = TestHelper::createEmptyObject('child-', false);
+        $second->setParentId($parent->getId());
+        $second->save();
+
+        $this->assertTrue($first->hasSiblings([DataObject::OBJECT_TYPE_OBJECT], true));
+
+        $payloads = [
+            "x') OR 1=1 -- ",
+            "x') OR ('1'='1",
+            "object', 'object",
+            "x' OR type = 'object",
+        ];
+
+        foreach ($payloads as $payload) {
+            $this->assertFalse(
+                $first->hasSiblings([$payload], true),
+                'Object type must be a literal value: ' . $payload
+            );
+            $this->assertFalse($first->hasSiblings([$payload, 'folder'], true));
+        }
+    }
+
+    /**
      * Verifies that an object can be saved with custom user modification id.
      *
      */
