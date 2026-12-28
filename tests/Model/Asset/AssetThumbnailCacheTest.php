@@ -795,7 +795,8 @@ class AssetThumbnailCacheTest extends TestCase
         $thumbnail->getPath(['deferredAllowed' => false]);
         $storagePath = $thumbnail->getPathReference(true)['storagePath'];
 
-        $uri = sprintf('/image-thumb__%d__%s/%s', $asset->getId(), $this->thumbnailName, basename($storagePath));
+        //the canonical delivery uri is the thumbnail's real storage path
+        $uri = '/' . ltrim($storagePath, '/');
 
         return [$uri, $storagePath];
     }
