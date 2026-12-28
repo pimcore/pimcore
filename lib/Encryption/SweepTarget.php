@@ -23,6 +23,9 @@ final class SweepTarget
     /**
      * @param list<int> $keyIds restricts a classification store table to the keys that hold encrypted values
      * @param ?string $checksumColumn a column derived from the stored encoding, rewritten with it
+     * @param bool $jsonDocument whether the column holds a classification store document, whose encrypted
+     *                           entries are addressed through its structure rather than found by their
+     *                           ciphertext {@see PayloadRewriter::rewriteDocument()}
      */
     public function __construct(
         public readonly SweepContainer $container,
@@ -32,6 +35,7 @@ final class SweepTarget
         public readonly array $keyIds = [],
         public readonly ?string $skipReason = null,
         public readonly ?string $checksumColumn = null,
+        public readonly bool $jsonDocument = false,
     ) {
     }
 }

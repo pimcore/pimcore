@@ -20,6 +20,8 @@ use Pimcore\Bundle\CoreBundle\Command\RotateEncryptionKeyCommand;
 use Pimcore\Encryption\EncryptionKeyProvider;
 use Pimcore\Encryption\KeyFileReader;
 use Pimcore\Encryption\KeyRotationSweeper;
+use Pimcore\Encryption\SweepContainer;
+use Pimcore\Encryption\SweepReport;
 use Pimcore\Tests\Support\Test\TestCase;
 use Symfony\Component\Console\Tester\CommandTester;
 
@@ -66,7 +68,7 @@ class KeyHandlingTest extends TestCase
         $names = array_keys($definition->getOptions());
         sort($names);
         $this->assertSame(
-            ['batch-size', 'dry-run', 'journal', 'json', 'keys-file', 'retired-since', 'skip-payloads'],
+            ['allow-undeployed-key', 'batch-size', 'dry-run', 'journal', 'json', 'keys-file', 'retired-since', 'skip-payloads'],
             $names,
             'an option added to this command has to be judged against AC6 before this list grows'
         );
@@ -163,6 +165,105 @@ class KeyHandlingTest extends TestCase
         } catch (Exception $e) {
             $this->assertStringNotContainsString('not-a-defuse-key-material', $e->getMessage());
         }
+    }
+
+    /**
+     * `--keys-file` replaces the ring of this process only; the web and worker processes keep building
+     * theirs from the application configuration. A file whose current key that configuration does not
+     * hold would therefore have the sweep rewrite every value under a key normal requests cannot read,
+     * so it is refused before the sweep runs rather than reported afterwards.
+     */
+    public function testAKeyFileWhoseCurrentKeyIsNotDeployedIsRefusedWithoutSweeping(): void
+    {
+        $deployed = Key::createNewRandomKey()->saveToAsciiSafeString();
+        $undeployed = Key::createNewRandomKey()->saveToAsciiSafeString();
+        $path = $this->keyFile('undeployed.keys', $undeployed . "\n" . $deployed . "\n", 0600);
+
+        $sweeper = $this->createMock(KeyRotationSweeper::class);
+        $sweeper->expects($this->never())->method('sweep');
+
+        $tester = new CommandTester(
+            new RotateEncryptionKeyCommand($sweeper, new EncryptionKeyProvider($deployed))
+        );
+        $exit = $tester->execute(['--keys-file' => $path]);
+
+        $this->assertSame(1, $exit);
+        $this->assertStringContainsString('--allow-undeployed-key', $tester->getDisplay());
+        // the key is named by its id, never by its material
+        $this->assertStringNotContainsString($undeployed, $tester->getDisplay());
+    }
+
+    public function testAKeyFileWhoseCurrentKeyIsDeployedSweeps(): void
+    {
+        $deployed = Key::createNewRandomKey()->saveToAsciiSafeString();
+        $retired = Key::createNewRandomKey()->saveToAsciiSafeString();
+        $path = $this->keyFile('deployed.keys', $deployed . "\n" . $retired . "\n", 0600);
+
+        $sweeper = $this->createMock(KeyRotationSweeper::class);
+        $sweeper->expects($this->once())->method('sweep')->willReturn(new SweepReport(false));
+
+        $tester = new CommandTester(
+            new RotateEncryptionKeyCommand($sweeper, new EncryptionKeyProvider($deployed))
+        );
+
+        $this->assertSame(0, $tester->execute(['--keys-file' => $path, '--json' => true]));
+    }
+
+    /**
+     * The one way past the check: the operator asserts that the ring is deployed where this process
+     * cannot read it - a secret manager the console does not mount.
+     */
+    public function testAnUndeployedKeyFileSweepsWhenTheOperatorAssertsItIsDeployed(): void
+    {
+        $deployed = Key::createNewRandomKey()->saveToAsciiSafeString();
+        $path = $this->keyFile(
+            'elsewhere.keys',
+            Key::createNewRandomKey()->saveToAsciiSafeString() . "\n" . $deployed . "\n",
+            0600
+        );
+
+        $sweeper = $this->createMock(KeyRotationSweeper::class);
+        $sweeper->expects($this->once())->method('sweep')->willReturn(new SweepReport(false));
+
+        $tester = new CommandTester(
+            new RotateEncryptionKeyCommand($sweeper, new EncryptionKeyProvider($deployed))
+        );
+
+        $this->assertSame(0, $tester->execute([
+            '--keys-file' => $path,
+            '--allow-undeployed-key' => true,
+            '--json' => true,
+        ]));
+    }
+
+    /**
+     * The per-container summary of a run without `--json`: how many were left with an older key is the
+     * number a `--skip-payloads` run exists to produce and the number a key is retired on, so it is in
+     * the human-readable report and not only in the JSON one.
+     */
+    public function testThePlainSummaryNamesTheLeftCountOfEveryContainer(): void
+    {
+        $report = new SweepReport(false);
+        $report->currentKeyId = 'current';
+        $report->add('left', SweepContainer::Version, 3);
+
+        $sweeper = $this->createMock(KeyRotationSweeper::class);
+        $sweeper->method('sweep')->willReturn($report);
+
+        $tester = new CommandTester(new RotateEncryptionKeyCommand(
+            $sweeper,
+            new EncryptionKeyProvider(Key::createNewRandomKey()->saveToAsciiSafeString())
+        ));
+        $tester->execute([]);
+
+        $this->assertMatchesRegularExpression(
+            '/^version\s+rewritten 0, already current 0, left with an older key 3$/m',
+            $tester->getDisplay()
+        );
+        $this->assertMatchesRegularExpression(
+            '/^recyclebin\s+rewritten 0, already current 0, left with an older key 0$/m',
+            $tester->getDisplay()
+        );
     }
 
     public function testTheJournalIsNotMatchedByAnyGlobOfTheLogCleanup(): void

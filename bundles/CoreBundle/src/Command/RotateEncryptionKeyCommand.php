@@ -16,6 +16,7 @@ namespace Pimcore\Bundle\CoreBundle\Command;
 use Exception;
 use InvalidArgumentException;
 use Pimcore\Console\AbstractCommand;
+use Pimcore\Encryption\EncryptionKey;
 use Pimcore\Encryption\EncryptionKeyProvider;
 use Pimcore\Encryption\KeyFileReader;
 use Pimcore\Encryption\KeyRotationSweeper;
@@ -45,6 +46,7 @@ class RotateEncryptionKeyCommand extends AbstractCommand
     {
         $this
             ->addOption('keys-file', null, InputOption::VALUE_REQUIRED, 'Path of a file that holds the ring instead of the environment, owner-only')
+            ->addOption('allow-undeployed-key', null, InputOption::VALUE_NONE, 'Sweep under a --keys-file whose current key the application configuration does not hold')
             ->addOption('dry-run', null, InputOption::VALUE_NONE, 'Write nothing, report what a sweep would find')
             ->addOption('skip-payloads', null, InputOption::VALUE_NONE, 'Leave versions and recycle bin items as they are')
             ->addOption('batch-size', null, InputOption::VALUE_REQUIRED, 'Rows per batch', '500')
@@ -65,8 +67,13 @@ class RotateEncryptionKeyCommand extends AbstractCommand
             return 1;
         }
 
+        /** @var ?list<string> $deployed the ring of the application configuration, read before any override */
+        $deployed = null;
         $keysFile = $input->getOption('keys-file');
         if (is_string($keysFile)) {
+            // read BEFORE the file replaces the ring: this is the ring the application configuration
+            // gives every other process of this installation
+            $deployed = $this->deployedKeyIds();
             $this->provider->registerNamespace(EncryptionKeyProvider::CORE_NAMESPACE, $this->keyFileReader->read($keysFile));
         }
 
@@ -77,6 +84,29 @@ class RotateEncryptionKeyCommand extends AbstractCommand
             $output->writeln('<error>A key of the ring is not a valid Defuse key</error>');
 
             return 1;
+        }
+
+        // The file replaces the ring of THIS process only. The web and worker processes keep building
+        // their provider from the application configuration, so a file whose current key that
+        // configuration does not hold makes the sweep rewrite data under a key normal requests cannot
+        // read. Refused rather than warned about, because the damage is done by the time anything is
+        // read back; the operator who has deployed the ring somewhere this process cannot see it says
+        // so explicitly.
+        if (is_string($keysFile) && !(bool) $input->getOption('allow-undeployed-key')) {
+            $currentId = $this->provider->getCurrentKey()->getId();
+
+            if ($deployed === null || !in_array($currentId, $deployed, true)) {
+                $output->writeln(sprintf(
+                    '<error>The current key of %s (%s) is not in the ring the application configuration holds%s.'
+                    . ' Deploy it as PIMCORE_ENCRYPTION_DATA_KEYS first, or pass --allow-undeployed-key'
+                    . ' if it is already deployed where this process cannot see it.</error>',
+                    $keysFile,
+                    $currentId,
+                    $deployed === null ? ', which this process cannot read' : ''
+                ));
+
+                return 1;
+            }
         }
 
         $report = $this->sweeper->sweep(
@@ -92,8 +122,17 @@ class RotateEncryptionKeyCommand extends AbstractCommand
             $output->writeln(json_encode($summary, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
         } else {
             $output->writeln(sprintf('Current key %s, retired: %s', $summary['current_key_id'], implode(', ', $summary['retired_key_ids']) ?: 'none'));
+            // `left_with_older_key` is reported per container beside the other two, and not only under
+            // --json: it is the number a run with --skip-payloads exists to produce, and the number the
+            // decision to retire a key is taken on
             foreach ($summary['rewritten'] as $container => $count) {
-                $output->writeln(sprintf('%-20s rewritten %d, already current %d', $container, $count, $summary['already_current'][$container]));
+                $output->writeln(sprintf(
+                    '%-20s rewritten %d, already current %d, left with an older key %d',
+                    $container,
+                    $count,
+                    $summary['already_current'][$container],
+                    $summary['left_with_older_key'][$container]
+                ));
             }
             foreach ($summary['skipped'] as $skipped) {
                 $output->writeln(sprintf('<comment>skipped %s %s: %s</comment>', $skipped['container'], $skipped['name'], $skipped['reason']));
@@ -110,5 +149,25 @@ class RotateEncryptionKeyCommand extends AbstractCommand
         }
 
         return $report->hasFailures() ? 1 : 0;
+    }
+
+    /**
+     * The key ids the application configuration holds - what every other process of this installation
+     * reads and writes with.
+     *
+     * @return ?list<string> null when this process cannot read that ring at all, an instance whose
+     *                       secret is unset or malformed: nothing can then be said about what is
+     *                       deployed, which is not the same answer as a ring that does not hold the key
+     */
+    private function deployedKeyIds(): ?array
+    {
+        try {
+            return array_map(
+                static fn (EncryptionKey $key): string => $key->getId(),
+                $this->provider->getRing()
+            );
+        } catch (Exception) {
+            return null;
+        }
     }
 }

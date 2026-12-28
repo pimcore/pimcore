@@ -17,7 +17,9 @@ use Defuse\Crypto\Crypto;
 use Defuse\Crypto\Key;
 use Pimcore\Encryption\EncryptionKeyProvider;
 use Pimcore\Encryption\PayloadRewriter;
+use Pimcore\Model\DataObject\Classificationstore\Engine\DocumentEngine;
 use Pimcore\Tests\Support\Test\TestCase;
+use ReflectionClass;
 
 class PayloadRewriterTest extends TestCase
 {
@@ -112,5 +114,109 @@ class PayloadRewriterTest extends TestCase
         $this->assertNotNull($result->failure);
         $this->assertSame($foreign, $result->value);
         $this->assertSame(['unknown' => 1], $result->keysBefore);
+    }
+
+    /**
+     * The marker says the payload holds an encrypted field; a slot says where its ciphertext is. A
+     * marked field whose slot cannot be read must not come back as a payload that holds nothing: the
+     * sweep counts that as already current, adds no dependency for it, and an operator retires the key
+     * on a count that never looked at it.
+     */
+    public function testAMarkedFieldWithNoReadableSlotIsReportedRatherThanCountedAsCurrent(): void
+    {
+        $payload = 'a:1:{i:0;' . PayloadRewriter::MARKER . ':2:{s:5:"label";s:12:"'
+            . "\0*\0" . 'encrypted";s:5:"xxxxx";}}';
+        $result = (new PayloadRewriter($this->provider))->rewriteSerialized($payload);
+
+        $this->assertNotNull($result->failure);
+        $this->assertStringContainsString('no readable ciphertext slot', (string) $result->failure);
+        $this->assertSame($payload, $result->value);
+        $this->assertSame(0, $result->current);
+    }
+
+    /**
+     * And the case that is NOT that one: a field that held nothing is serialized as an object with zero
+     * properties ({@see \Pimcore\Model\DataObject\Data\EncryptedField::__sleep()} returns `[]`), which
+     * is the ordinary content of most payloads and carries no ciphertext at all.
+     */
+    public function testAnEmptyEncryptedFieldIsNotAFailure(): void
+    {
+        $payload = 'a:1:{i:0;' . PayloadRewriter::MARKER . ':0:{}}';
+        $result = (new PayloadRewriter($this->provider))->rewriteSerialized($payload);
+
+        $this->assertNull($result->failure);
+        $this->assertSame($payload, $result->value);
+        $this->assertSame(0, $result->rewritten);
+        $this->assertSame([], $result->keysBefore);
+    }
+
+    /**
+     * A classification store document carries the plain values of the group's other keys beside the
+     * encrypted ones, so a value that merely LOOKS like ciphertext - a user-controlled string beginning
+     * with `def50200` - must not be read as any: it is not the sweep's to rewrite, and handing it to the
+     * decryption fails a row that is perfectly valid.
+     */
+    public function testOnlyTheEncryptedEntriesOfADocumentAreRewritten(): void
+    {
+        $cipher = Crypto::encrypt('secret', $this->old);
+        $mimic = 'def50200' . str_repeat('ab', 120);
+        $document = (string) json_encode([
+            'v' => 1,
+            'k' => [
+                7 => [['d' => ['value' => $cipher, 'value2' => null]]],
+                9 => [['d' => $mimic]],
+            ],
+        ], JSON_THROW_ON_ERROR);
+
+        $rewriter = new PayloadRewriter($this->provider);
+        $result = $rewriter->rewriteDocument($document);
+
+        $this->assertNull($result->failure);
+        $this->assertSame(1, $result->rewritten);
+        $this->assertStringContainsString($mimic, $result->value, 'a plain value is not the sweep to rewrite');
+        $this->assertStringNotContainsString($cipher, $result->value);
+
+        // and the second run over the rewritten document finds it current and hands the bytes back
+        $again = $rewriter->rewriteDocument($result->value);
+        $this->assertSame(0, $again->rewritten);
+        $this->assertSame(1, $again->current);
+        $this->assertSame($result->value, $again->value);
+    }
+
+    public function testADocumentHoldingCiphertextOutsideItsStructureIsAFailure(): void
+    {
+        $document = (string) json_encode(['somethingElse' => Crypto::encrypt('secret', $this->old)], JSON_THROW_ON_ERROR);
+        $result = (new PayloadRewriter($this->provider))->rewriteDocument($document);
+
+        $this->assertNotNull($result->failure);
+        $this->assertSame($document, $result->value);
+    }
+
+    public function testAnEmptyDocumentNeedsNoKey(): void
+    {
+        $result = (new PayloadRewriter($this->provider))->rewriteDocument('{}');
+
+        $this->assertNull($result->failure);
+        $this->assertSame('{}', $result->value);
+        $this->assertSame([], $result->keysBefore);
+    }
+
+    /**
+     * The members this class addresses a document by are the engine's own, which are private there. A
+     * rename of one of them has to fail HERE: the sweep would otherwise walk a document and find no
+     * encrypted entry in it, and report every value of it as needing no key.
+     */
+    public function testTheDocumentMembersMatchTheDocumentEngine(): void
+    {
+        $engine = new ReflectionClass(DocumentEngine::class);
+        $rewriter = new ReflectionClass(PayloadRewriter::class);
+
+        $this->assertSame($engine->getConstant('KEYS_MEMBER'), $rewriter->getConstant('DOCUMENT_KEYS_MEMBER'));
+        $this->assertSame($engine->getConstant('VALUE_QUALIFIER'), $rewriter->getConstant('DOCUMENT_VALUE_QUALIFIER'));
+        $this->assertSame($engine->getConstant('ENVELOPE_QUALIFIER'), $rewriter->getConstant('DOCUMENT_ENVELOPE_QUALIFIER'));
+        $this->assertSame(
+            [$engine->getConstant('COLUMN_MEMBER'), $engine->getConstant('SECOND_COLUMN_MEMBER')],
+            $rewriter->getConstant('DOCUMENT_COLUMN_MEMBERS')
+        );
     }
 }

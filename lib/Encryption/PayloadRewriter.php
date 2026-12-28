@@ -34,6 +34,22 @@ class PayloadRewriter
 
     private const HEX_PATTERN = '/def50200[0-9a-f]+/';
 
+    /**
+     * The members of a classification store document this class addresses a value by. They mirror the
+     * private constants of {@see \Pimcore\Model\DataObject\Classificationstore\Engine\DocumentEngine},
+     * which are asserted against these in
+     * {@see \Pimcore\Tests\Unit\Encryption\PayloadRewriterTest::testTheDocumentMembersMatchTheDocumentEngine()}
+     * so that a rename there is a failing test here rather than a sweep that reads nothing.
+     */
+    private const DOCUMENT_KEYS_MEMBER = 'k';
+
+    private const DOCUMENT_VALUE_QUALIFIER = 'd';
+
+    private const DOCUMENT_ENVELOPE_QUALIFIER = 'j';
+
+    /** @var list<string> the two members a classificationstore marshaller packs ciphertext into */
+    private const DOCUMENT_COLUMN_MEMBERS = ['value', 'value2'];
+
     public function __construct(private readonly EncryptionKeyProvider $provider)
     {
     }
@@ -56,6 +72,26 @@ class PayloadRewriter
         // key". It is reported as a failure, never as already current.
         if ($slots === false) {
             return $this->failed($payload, $state, 'the payload could not be scanned: ' . preg_last_error_msg());
+        }
+
+        $unaccounted = $this->markedFieldsWithoutASlot($payload, $slots);
+        if ($unaccounted === null) {
+            return $this->failed($payload, $state, 'the payload could not be scanned: ' . preg_last_error_msg());
+        }
+
+        // The marker says the payload holds an EncryptedField; a slot is what says WHERE its ciphertext
+        // is. A marked field whose slot this scan cannot find is the one case that must not read as
+        // "holds nothing under an older key": `sweepPayload()` counts a payload with no slots as
+        // already current and adds no dependency, which is the number the retired key is dropped on.
+        // A field that was serialized EMPTY is not that case and is not failed here - it carries no
+        // ciphertext at all, and {@see \Pimcore\Model\DataObject\Data\EncryptedField::__sleep()} writes
+        // it as an object with zero properties, which is why the two are told apart by the property
+        // count rather than by the marker.
+        if ($unaccounted > 0) {
+            return $this->failed($payload, $state, sprintf(
+                '%d encrypted field(s) of the payload carry no readable ciphertext slot',
+                $unaccounted
+            ));
         }
 
         $patched = '';
@@ -92,6 +128,12 @@ class PayloadRewriter
     /**
      * Rewrites a stored column value: the ciphertext itself, or - for a hex encoded container - every
      * hex ciphertext inside it.
+     *
+     * A container whose structure says which of its members are encrypted is read through that
+     * structure instead, {@see self::rewriteDocument()}. A block column is not one of those: an
+     * encrypted field nested in a block's localized fields is stored as a bare value under its field
+     * key ({@see \Pimcore\DataObject\BlockDataMarshaller\Localizedfields::marshal()}), with nothing in
+     * the column that says which key that is, so the ciphertext itself is what finds it.
      */
     public function rewriteValue(
         string $stored,
@@ -121,6 +163,95 @@ class PayloadRewriter
         }
 
         return new RewriteResult($value, $state->rewritten, $state->current, $state->before, $state->after);
+    }
+
+    /**
+     * Rewrites the ciphertext a classification store DOCUMENT holds, and only that.
+     *
+     * The document carries every key of its group, and the keys that are not `encryptedField` store
+     * their ordinary normalized value beside the encrypted ones
+     * ({@see \Pimcore\Model\DataObject\Classificationstore\Engine\DocumentEngine}). A substring scan
+     * over the whole document therefore reads a user-controlled plain string that begins with
+     * `def50200` as ciphertext, which fails the row for a document that is perfectly valid. The
+     * structure says which entry is encrypted, so it is parsed rather than scanned: an entry is
+     * encrypted when it carries the envelope qualifier or when its value is the two-member pair a
+     * classificationstore marshaller packs ciphertext into
+     * ({@see \Pimcore\DataObject\ClassificationstoreDataMarshaller\EncryptedField::marshal()}), which
+     * is the same test the engine reads the document back with. Anything else is left untouched.
+     *
+     * A shape this version does not read is a FAILURE rather than a row with nothing in it: reporting
+     * it as current is what would let an operator retire a key a value still needs.
+     */
+    public function rewriteDocument(string $stored, string $namespace = EncryptionKeyProvider::CORE_NAMESPACE): RewriteResult
+    {
+        $state = new SlotCounts();
+        $document = json_decode($stored, true);
+
+        if (!is_array($document)) {
+            return $this->failed($stored, $state, 'the document could not be decoded as JSON: ' . json_last_error_msg());
+        }
+
+        $keys = $document[self::DOCUMENT_KEYS_MEMBER] ?? null;
+        if (!is_array($keys)) {
+            // an empty document ({}) holds no entry at all and needs no key; one that carries
+            // ciphertext without the member it is addressed through is a shape this cannot read
+            return preg_match(self::HEX_PATTERN, $stored) === 1
+                ? $this->failed($stored, $state, 'the document holds ciphertext outside the structure this version reads')
+                : new RewriteResult($stored, 0, 0, [], []);
+        }
+
+        foreach ($keys as $keyId => $entries) {
+            if (!is_array($entries)) {
+                return $this->failed($stored, $state, sprintf('the entries of key %s are not a list', (string) $keyId));
+            }
+
+            foreach ($entries as $index => $entry) {
+                if (!is_array($entry)) {
+                    return $this->failed($stored, $state, sprintf('an entry of key %s is not an object', (string) $keyId));
+                }
+
+                if (!$this->entryIsEncrypted($entry)) {
+                    continue;
+                }
+
+                $value = $entry[self::DOCUMENT_VALUE_QUALIFIER] ?? null;
+                if (!is_array($value)) {
+                    return $this->failed($stored, $state, sprintf(
+                        'an encrypted entry of key %s does not hold the two members its ciphertext is stored in',
+                        (string) $keyId
+                    ));
+                }
+
+                foreach (self::DOCUMENT_COLUMN_MEMBERS as $member) {
+                    if (!is_string($value[$member] ?? null) || $value[$member] === '') {
+                        continue;
+                    }
+
+                    try {
+                        $value[$member] = $this->rewriteCiphertext($value[$member], false, $namespace, $state);
+                    } catch (Exception $e) {
+                        return $this->failed($stored, $state, $e->getMessage());
+                    }
+                }
+
+                $document[self::DOCUMENT_KEYS_MEMBER][$keyId][$index][self::DOCUMENT_VALUE_QUALIFIER] = $value;
+            }
+        }
+
+        if ($state->rewritten === 0) {
+            // nothing moved, so the stored bytes are handed back as they are rather than re-encoded
+            return new RewriteResult($stored, 0, $state->current, $state->before, $state->after);
+        }
+
+        try {
+            // the shape the engine writes, so a document this rewrites still serializes to the one
+            // string that save compares against {@see DocumentEngine::encodeDocument()}
+            $encoded = json_encode($document, JSON_THROW_ON_ERROR);
+        } catch (Exception $e) {
+            return $this->failed($stored, $state, 'the rewritten document could not be encoded: ' . $e->getMessage());
+        }
+
+        return new RewriteResult($encoded, $state->rewritten, $state->current, $state->before, $state->after);
     }
 
     /**
@@ -164,6 +295,63 @@ class PayloadRewriter
         $state->after[$current->getId()] = ($state->after[$current->getId()] ?? 0) + 1;
 
         return $new;
+    }
+
+    /**
+     * Whether this entry holds ciphertext, by the test the engine reads it back with
+     * {@see \Pimcore\Model\DataObject\Classificationstore\Engine\DocumentEngine::wasEncrypted()}: the
+     * envelope qualifier, which only an `encryptedField` value ever carries, or the two-member pair no
+     * other field type in a document normalizes to.
+     *
+     * @param array<array-key, mixed> $entry
+     */
+    private function entryIsEncrypted(array $entry): bool
+    {
+        if (($entry[self::DOCUMENT_ENVELOPE_QUALIFIER] ?? false) === true) {
+            return true;
+        }
+
+        $value = $entry[self::DOCUMENT_VALUE_QUALIFIER] ?? null;
+        if (!is_array($value) || count($value) !== 2) {
+            return false;
+        }
+
+        foreach (self::DOCUMENT_COLUMN_MEMBERS as $member) {
+            if (!array_key_exists($member, $value) || !(is_string($value[$member]) || $value[$member] === null)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * How many EncryptedField objects of this payload were serialized WITH properties and still have no
+     * ciphertext slot the scan could read.
+     *
+     * An object serialized with zero properties is a field that held nothing
+     * ({@see \Pimcore\Model\DataObject\Data\EncryptedField::__sleep()} returns `[]` for an empty value),
+     * so it is not counted: it carries no ciphertext and needs no key. Only the other direction is
+     * reported - a slot the scan found in an object this does not recognise was rewritten and verified
+     * like any other and is not a payload anybody has to look at.
+     *
+     * @return ?int null when the payload could not be scanned
+     */
+    private function markedFieldsWithoutASlot(string $payload, int $slots): ?int
+    {
+        $found = preg_match_all('/' . preg_quote(self::MARKER, '/') . ':(\d+):\{/', $payload, $objects);
+        if ($found === false) {
+            return null;
+        }
+
+        $withProperties = 0;
+        foreach ($objects[1] as $properties) {
+            if ((int) $properties > 0) {
+                $withProperties++;
+            }
+        }
+
+        return max(0, $withProperties - $slots);
     }
 
     private function failed(string $value, SlotCounts $state, string $reason): RewriteResult

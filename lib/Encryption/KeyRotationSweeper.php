@@ -472,7 +472,8 @@ class KeyRotationSweeper
                 // the document carries every key of its group, so it is written as long as one of them
                 // is healthy; a document of malformed keys alone is read to be counted, like its EAV row
                 $healthy !== [] ? null : 'the key definition has no delegate',
-                'checksum'
+                'checksum',
+                true
             );
         }
 
@@ -568,7 +569,7 @@ class KeyRotationSweeper
         array $keyValues,
         string $stored
     ): void {
-        $result = $this->rewriter->rewriteValue($stored, $target->rawBinary);
+        $result = $this->rewriteStored($target, $stored);
         $id = $target->table . ' ' . json_encode(array_combine($primaryKey, $keyValues));
         $written = false;
         $failure = $result->failure;
@@ -663,7 +664,19 @@ class KeyRotationSweeper
             return null;
         }
 
-        return $this->rewriter->rewriteValue((string) $stored, $target->rawBinary);
+        return $this->rewriteStored($target, (string) $stored);
+    }
+
+    /**
+     * What a stored value is: a classification store document is read through its structure, everything
+     * else is the ciphertext or the container that holds it
+     * {@see PayloadRewriter::rewriteDocument()}.
+     */
+    private function rewriteStored(SweepTarget $target, string $stored): RewriteResult
+    {
+        return $target->jsonDocument
+            ? $this->rewriter->rewriteDocument($stored)
+            : $this->rewriter->rewriteValue($stored, $target->rawBinary);
     }
 
     private function hasColumn(string $table, string $column): bool
@@ -854,6 +867,11 @@ class KeyRotationSweeper
      * the previous first key rather than the original secret - it claims an exposure longer than
      * anything that was measured, which is the unsafe direction for the one question this journal is
      * kept to answer.
+     *
+     * The window is ONE window over every retired key of the ring, so its start is the EARLIEST such
+     * rotation and not the latest: a ring of `[C, B, A]` reporting B's start omits the whole period A
+     * was in use, and even a single retired key that was swept more than once has an entry per run -
+     * the last of those is when the sweep ran, not when the key became current.
      */
     private function retiredKeyInUseSince(SweepReport $report, string $path, ?string $retiredSince): ?string
     {
@@ -873,12 +891,15 @@ class KeyRotationSweeper
                 && array_intersect($entry['current_key_ids'], $report->retiredKeyIds) !== [];
             $date = $wasCurrent ? strtotime((string) ($entry['date'] ?? '')) : false;
 
-            if ($date !== false) {
-                // the last such entry, which is the most recent rotation that made this key current
-                $since = date('Y-m-d', $date);
+            // the earliest such entry: the first run made under the oldest key of the ring that is
+            // retired now, which is where the period every retired key could read begins. Compared
+            // rather than taken from the first line, so a journal whose entries are not in date order
+            // - a clock that moved, two machines appending - still reports the earliest of them.
+            if ($date !== false && ($since === null || $date < $since)) {
+                $since = $date;
             }
         }
 
-        return $since;
+        return $since === null ? null : date('Y-m-d', $since);
     }
 }

@@ -26,14 +26,19 @@ to the instance.
    skipped and counted, and the values under it keep needing their key.
 
 Keys are never passed on the command line. They come from the environment, or from a file given with `--keys-file`
-that only its owner may read (`chmod 600`); the file is refused by name otherwise. `--skip-payloads` leaves versions and
-recycle bin items as they are and reports how many of each still carry an older key.
+that only its owner may read (`chmod 600`); the file is refused by name otherwise. A file replaces the ring of the
+console process alone — the web and worker processes keep building theirs from the application configuration — so a
+file whose **first key** that configuration does not hold is refused as well: the sweep would otherwise write data
+normal requests cannot read. Pass `--allow-undeployed-key` when the ring is deployed somewhere this process cannot see
+it. `--skip-payloads` leaves versions and recycle bin items as they are and reports how many of each still carry an
+older key.
 
 Every run appends one entry to the journal (`var/log/encryption-key-rotation.journal`, or `--journal`): the date, the key ids
 that were current and retired, what was rewritten and skipped per container and the period the retired key was in use. That
 period starts at `--retired-since=<Y-m-d>` when you pass it — a value in any other form aborts the run before it writes
-anything — otherwise at the date of the rotation that made the retired key current,
-read back from this journal — and at `null` when the journal does not hold that rotation. The age of the oldest object is not
+anything — otherwise at the date of the rotation that made the retired key current, read back from this journal, and
+the earliest of them when the ring retires more than one key — and at `null` when the journal does not hold that
+rotation. The age of the oldest object is not
 evidence about when a key became current, so it is never used: for the first rotation of an instance, pass `--retired-since`.
 
 ## What stays readable with the retired key
