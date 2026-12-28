@@ -637,6 +637,14 @@ class Service extends Model\Element\Service
     public static function getStreamedResponseForThumbnail(array $config, string $uri): ?StreamedResponse
     {
         $storage = Storage::get('thumbnail');
+
+        // Pimcore emits thumbnail paths with literal slashes, an encoded one is another spelling of the path
+        if (preg_match('/%2f/i', $uri) === 1) {
+            Logger::debug('Rejected thumbnail request path with an encoded slash ' . $uri);
+
+            return null;
+        }
+
         $storagePath = urldecode($uri);
 
         $prefix = \Pimcore\Config::getSystemConfiguration('assets')['frontend_prefixes']['thumbnail'];
@@ -697,6 +705,17 @@ class Service extends Model\Element\Service
                 'Content-Length' => $fileSize,
                 AbstractSessionListener::NO_AUTO_CACHE_CONTROL_HEADER => true,
             ], $mime, [$storagePath]));
+        }
+
+        // a request path that names a thumbnail folder has to be the canonical one of the asset (a leading
+        // cache-buster is allowed), otherwise it is not served or generated either
+        if (str_contains($storagePath, '-thumb__')) {
+            $withoutCacheBuster = (string) preg_replace('@^/?cache-buster-\d+/@', '', $storagePath, 1);
+            if (!self::isCanonicalThumbnailStoragePath($config, $withoutCacheBuster)) {
+                Logger::debug('Rejected thumbnail storage path not matching its asset ' . $storagePath);
+
+                return null;
+            }
         }
 
         $thumbnail = Asset\Service::getImageThumbnailByArrayConfig($config);
