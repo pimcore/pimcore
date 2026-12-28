@@ -31,7 +31,11 @@ console process alone — the web and worker processes keep building theirs from
 file whose **first key** that configuration does not hold is refused as well: the sweep would otherwise write data
 normal requests cannot read. Pass `--allow-undeployed-key` when the ring is deployed somewhere this process cannot see
 it. `--skip-payloads` leaves versions and recycle bin items as they are and reports how many of each still carry an
-older key.
+older key. Payload rewrites are re-read-and-compare rather than atomic — the payload is read again immediately before it
+is written and left alone, named and counted, when it has changed, which narrows that window but does not close it — so
+an element saved into an existing version or recycle bin item at exactly that moment can lose its save to the sweep's
+rewrite, and an operator who cannot accept that runs `--skip-payloads` while editors are active and sweeps payloads in a
+quiet period.
 
 Every run appends one entry to the journal (`var/log/encryption-key-rotation.journal`, or `--journal`): the date, the key ids
 that were current and retired, what was rewritten and skipped per container and the period the retired key was in use. That
@@ -49,7 +53,7 @@ The sweep rewrites the live database, versions and the recycle bin. It cannot re
 - binary logs
 - replicas
 - filesystem snapshots
-- version payloads that were not swept (`--skip-payloads`, or reported as left)
+- version and recycle bin payloads that were not swept (`--skip-payloads`, or reported as left)
 
 Whoever holds the retired key and one of these can still read what was in them. Treat those copies as exposed until they
 are expired, and do not remove the retired key from your key management until you have decided that.
