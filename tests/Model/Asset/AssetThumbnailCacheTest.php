@@ -604,6 +604,38 @@ class AssetThumbnailCacheTest extends TestCase
         $this->assertNull(Asset\Service::getStreamedResponseForThumbnail($config, $variant));
     }
 
+    public function testCachedThumbnailIsNotStreamedViaAnotherEncodingOfThePath(): void
+    {
+        /** @var Asset\Image $asset */
+        $asset = $this->testAsset;
+        [$filename, $storagePath] = $this->generateThumbnailWithoutStatusCacheRow();
+        $config = $this->buildThumbnailConfig($asset, $filename);
+        $prefix = (string) Config::getSystemConfiguration('assets')['frontend_prefixes']['thumbnail'];
+        $encode = static fn (string $path): string => implode('/', array_map('rawurlencode', explode('/', $path)));
+
+        $canonicalUri = $prefix . $encode($storagePath);
+        $this->assertInstanceOf(
+            StreamedResponse::class,
+            Asset\Service::getStreamedResponseForThumbnail($config, $canonicalUri)
+        );
+
+        // each variant decodes to the canonical storage path, but is not the spelling Pimcore emits
+        $variants = [
+            'encoded hyphen' => str_replace('-thumb__', '%2Dthumb__', $canonicalUri),
+            'encoded letter' => str_replace('image-thumb__', '%69mage-thumb__', $canonicalUri),
+            'encoded digit of the asset id folder' => (string) preg_replace(
+                '#(^|/)' . $asset->getId() . '/#',
+                '${1}%3' . substr((string) $asset->getId(), 0, 1) . substr((string) $asset->getId(), 1) . '/',
+                $canonicalUri,
+                1
+            ),
+        ];
+        foreach ($variants as $name => $variant) {
+            $this->assertNotSame($canonicalUri, $variant, $name);
+            $this->assertNull(Asset\Service::getStreamedResponseForThumbnail($config, $variant), $name . ' must not be served');
+        }
+    }
+
     public function testCanonicalCacheBusterUriStillDeliversTheThumbnail(): void
     {
         /** @var Asset\Image $asset */

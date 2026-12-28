@@ -645,9 +645,23 @@ class Service extends Model\Element\Service
             return null;
         }
 
+        $prefix = \Pimcore\Config::getSystemConfiguration('assets')['frontend_prefixes']['thumbnail'];
+
+        // Pimcore emits the path behind the prefix encoded per segment (urlencode_ignore_slash()). Any other
+        // spelling that decodes to the same path (`+` for a space, encoded unreserved characters such as `%2D`
+        // or `%65`) is rejected, so web server rules written for the emitted spelling cannot be bypassed.
+        $encodedPath = $uri;
+        if ($prefix && str_starts_with($encodedPath, $prefix)) {
+            $encodedPath = substr($encodedPath, strlen($prefix));
+        }
+        if (urlencode_ignore_slash(rawurldecode($encodedPath)) !== $encodedPath) {
+            Logger::debug('Rejected thumbnail request path not spelled the way Pimcore emits it ' . $uri);
+
+            return null;
+        }
+
         $storagePath = urldecode($uri);
 
-        $prefix = \Pimcore\Config::getSystemConfiguration('assets')['frontend_prefixes']['thumbnail'];
         if ($prefix) {
             $storagePath = preg_replace('/^' . preg_quote($prefix, '/') . '/', '', $storagePath);
         }
