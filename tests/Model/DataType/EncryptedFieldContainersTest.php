@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace Pimcore\Tests\Model\DataType;
 
+use Pimcore;
 use Pimcore\Db;
 use Pimcore\Model\DataObject;
 use Pimcore\Model\DataObject\ClassDefinition;
@@ -302,7 +303,7 @@ class EncryptedFieldContainersTest extends ModelTestCase
         );
 
         $key = \Defuse\Crypto\Key::loadFromAsciiSafeString(
-            \Pimcore::getContainer()->getParameter('pimcore.encryption.secret')
+            Pimcore::getContainer()->getParameter('pimcore.encryption.secret')
         );
         $other = \Defuse\Crypto\Key::createNewRandomKey();
 
