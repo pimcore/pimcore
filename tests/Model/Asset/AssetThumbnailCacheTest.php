@@ -558,6 +558,134 @@ class AssetThumbnailCacheTest extends TestCase
      *
      * @return array{string, string} filename and storage path of the thumbnail
      */
+    public function testCachedThumbnailIsOnlyStreamedViaItsCanonicalPath(): void
+    {
+        /** @var Asset\Image $asset */
+        $asset = $this->testAsset;
+        [$filename, $storagePath] = $this->generateThumbnailWithoutStatusCacheRow();
+        $config = $this->buildThumbnailConfig($asset, $filename);
+        $prefix = (string) Config::getSystemConfiguration('assets')['frontend_prefixes']['thumbnail'];
+        $encode = static fn (string $path): string => implode('/', array_map('rawurlencode', explode('/', $path)));
+
+        $canonical = Asset\Service::getStreamedResponseForThumbnail($config, $prefix . $encode($storagePath));
+        $this->assertInstanceOf(StreamedResponse::class, $canonical);
+
+        $dir = dirname($storagePath);
+        $variants = [
+            'backslash separators' => str_replace('/', '\\', $storagePath),
+            'empty segment' => str_replace($dir, str_replace('/', '//', $dir), $storagePath),
+        ];
+        foreach ($variants as $name => $variant) {
+            $this->assertNotSame($storagePath, $variant, $name);
+            $response = Asset\Service::getStreamedResponseForThumbnail($config, $prefix . $encode($variant));
+            $this->assertNull($response, $name . ' must be rejected');
+        }
+    }
+
+    public function testCachedThumbnailIsNotStreamedViaEncodedSeparatorSpelling(): void
+    {
+        /** @var Asset\Image $asset */
+        $asset = $this->testAsset;
+        [$filename, $storagePath] = $this->generateThumbnailWithoutStatusCacheRow();
+        $config = $this->buildThumbnailConfig($asset, $filename);
+        $prefix = (string) Config::getSystemConfiguration('assets')['frontend_prefixes']['thumbnail'];
+        $encode = static fn (string $path): string => implode('/', array_map('rawurlencode', explode('/', $path)));
+
+        $canonicalUri = $prefix . $encode($storagePath);
+        $this->assertInstanceOf(
+            StreamedResponse::class,
+            Asset\Service::getStreamedResponseForThumbnail($config, $canonicalUri)
+        );
+
+        // the last separator written as %2F decodes to the canonical path, but is not the spelling Pimcore emits
+        $pos = (int) strrpos($canonicalUri, '/');
+        $variant = substr($canonicalUri, 0, $pos) . '%2F' . substr($canonicalUri, $pos + 1);
+        $this->assertNotSame($canonicalUri, $variant);
+        $this->assertNull(Asset\Service::getStreamedResponseForThumbnail($config, $variant));
+    }
+
+    public function testCachedThumbnailIsNotStreamedViaAnotherEncodingOfThePath(): void
+    {
+        /** @var Asset\Image $asset */
+        $asset = $this->testAsset;
+        [$filename, $storagePath] = $this->generateThumbnailWithoutStatusCacheRow();
+        $config = $this->buildThumbnailConfig($asset, $filename);
+        $prefix = (string) Config::getSystemConfiguration('assets')['frontend_prefixes']['thumbnail'];
+        $encode = static fn (string $path): string => implode('/', array_map('rawurlencode', explode('/', $path)));
+
+        $canonicalUri = $prefix . $encode($storagePath);
+        $this->assertInstanceOf(
+            StreamedResponse::class,
+            Asset\Service::getStreamedResponseForThumbnail($config, $canonicalUri)
+        );
+
+        // each variant decodes to the canonical storage path, but is not the spelling Pimcore emits
+        $variants = [
+            'encoded hyphen' => str_replace('-thumb__', '%2Dthumb__', $canonicalUri),
+            'encoded letter' => str_replace('image-thumb__', '%69mage-thumb__', $canonicalUri),
+            'encoded digit of the asset id folder' => (string) preg_replace(
+                '#(^|/)' . $asset->getId() . '/#',
+                '${1}%3' . substr((string) $asset->getId(), 0, 1) . substr((string) $asset->getId(), 1) . '/',
+                $canonicalUri,
+                1
+            ),
+        ];
+        foreach ($variants as $name => $variant) {
+            $this->assertNotSame($canonicalUri, $variant, $name);
+            $this->assertNull(Asset\Service::getStreamedResponseForThumbnail($config, $variant), $name . ' must not be served');
+        }
+    }
+
+    public function testCanonicalCacheBusterUriStillDeliversTheThumbnail(): void
+    {
+        /** @var Asset\Image $asset */
+        $asset = $this->testAsset;
+        [$filename, $storagePath] = $this->generateThumbnailWithoutStatusCacheRow();
+        $uri = '/cache-buster-' . $asset->getVersionCount() . '/' . ltrim($storagePath, '/');
+
+        $config = $this->buildCacheBusterConfig($asset, $filename, $uri);
+        $response = Asset\Service::getStreamedResponseForThumbnail($config, $uri);
+
+        $this->assertInstanceOf(StreamedResponse::class, $response);
+    }
+
+    public function testNonCanonicalCacheBusterUrisAreNotServed(): void
+    {
+        /** @var Asset\Image $asset */
+        $asset = $this->testAsset;
+        [$filename, $storagePath] = $this->generateThumbnailWithoutStatusCacheRow();
+        $canonical = ltrim($storagePath, '/');
+        $dir = dirname($canonical);
+        $buster = 'cache-buster-' . $asset->getVersionCount();
+
+        $variants = [
+            'backslash separators' => '/' . $buster . '/' . str_replace('/', '\\', $canonical),
+            'empty segment' => '/' . $buster . '/' . str_replace($dir, str_replace('/', '//', $dir), $canonical),
+            'other folder' => '/' . $buster . '/other-folder/' . $asset->getId() . '/' . basename($dir) . '/' . $filename,
+            'double slash after the cache buster' => '/' . $buster . '//' . $canonical,
+            'doubled cache buster' => '/' . $buster . '/' . $buster . '/' . $canonical,
+            'missing asset id folder' => '/' . $buster . '/' . preg_replace('#(^|/)' . $asset->getId() . '/#', '$1', $canonical, 1),
+        ];
+        foreach ($variants as $name => $uri) {
+            $config = $this->buildCacheBusterConfig($asset, $filename, $uri);
+            $response = Asset\Service::getStreamedResponseForThumbnail($config, $uri);
+            $this->assertNull($response, $name . ' must not be served');
+        }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function buildCacheBusterConfig(Asset $asset, string $filename, string $uri): array
+    {
+        $config = $this->buildThumbnailConfig($asset, $filename);
+        // what the thumbnail route captures as prefix: everything in front of "<type>-thumb__"
+        // (the route path is "/{prefix}...", so the captured prefix has no leading slash)
+        $config['prefix'] = substr($uri, 1, (int) strpos($uri, 'image-thumb__') - 1);
+
+        return $config;
+    }
+
     private function generateThumbnailWithoutStatusCacheRow(): array
     {
         /** @var Asset\Image $asset */
@@ -771,7 +899,8 @@ class AssetThumbnailCacheTest extends TestCase
         $thumbnail->getPath(['deferredAllowed' => false]);
         $storagePath = $thumbnail->getPathReference(true)['storagePath'];
 
-        $uri = sprintf('/image-thumb__%d__%s/%s', $asset->getId(), $this->thumbnailName, basename($storagePath));
+        //the canonical delivery uri is the thumbnail's real storage path
+        $uri = '/' . ltrim($storagePath, '/');
 
         return [$uri, $storagePath];
     }
