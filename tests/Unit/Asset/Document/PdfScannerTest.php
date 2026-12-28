@@ -448,7 +448,7 @@ class PdfScannerTest extends TestCase
 
     public function testLargeCompressedObjectStreamIsInspectedBeyondFirstMegabytes(): void
     {
-        $compressed = gzcompress('5 0 ' . str_repeat(' ', 9 * 1024 * 1024) . self::OBJECT_STREAM_WITH_JS);
+        $compressed = $this->compressRepeated('5 0 ', ' ', 9 * 1024 * 1024, self::OBJECT_STREAM_WITH_JS);
         $pdf = $this->objectStreamPdf('/Filter /FlateDecode /Length ' . strlen($compressed), $compressed);
 
         $this->assertTrue($this->scan($pdf));
@@ -458,7 +458,7 @@ class PdfScannerTest extends TestCase
     {
         // an object stream decompressing beyond the inspection bound can't be
         // cleared; legitimate object streams are orders of magnitude smaller
-        $compressed = gzcompress('5 0 ' . str_repeat("\0", 65 * 1024 * 1024) . '<< >>');
+        $compressed = $this->compressRepeated('5 0 ', "\0", 65 * 1024 * 1024, '<< >>');
         $pdf = $this->objectStreamPdf('/Filter /FlateDecode /Length ' . strlen($compressed), $compressed);
 
         $this->assertTrue($this->scan($pdf));
@@ -472,7 +472,7 @@ class PdfScannerTest extends TestCase
         // budget is spent, the rest of it can't be certified safe either
         $body = '';
         for ($n = 0; $n < 6; $n++) {
-            $compressed = gzcompress('5 0 ' . str_repeat(' ', 50 * 1024 * 1024) . '42');
+            $compressed = $this->compressRepeated('5 0 ', ' ', 50 * 1024 * 1024, '42');
             $body .= (2 + $n) . " 0 obj\n<< /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode /Length "
                 . strlen($compressed) . " >>\nstream\n" . $compressed . "\nendstream\nendobj\n";
         }
@@ -644,6 +644,23 @@ class PdfScannerTest extends TestCase
         fclose($stream);
 
         return $result;
+    }
+
+    /**
+     * Same result as gzcompress($prefix . str_repeat($byte, $length) . $suffix), but compressed in chunks, so the
+     * uncompressed payload (up to several hundred MB across the large-stream tests) is never held in memory and
+     * the suite stays below its memory limit.
+     */
+    private function compressRepeated(string $prefix, string $byte, int $length, string $suffix): string
+    {
+        $context = deflate_init(ZLIB_ENCODING_DEFLATE);
+        $chunk = str_repeat($byte, 1024 * 1024);
+        $compressed = deflate_add($context, $prefix, ZLIB_NO_FLUSH);
+        for ($remaining = $length; $remaining > 0; $remaining -= strlen($chunk)) {
+            $compressed .= deflate_add($context, substr($chunk, 0, min($remaining, strlen($chunk))), ZLIB_NO_FLUSH);
+        }
+
+        return $compressed . deflate_add($context, $suffix, ZLIB_FINISH);
     }
 
     private function objectStreamPdf(string $dictionaryEntries, string $payload): string
