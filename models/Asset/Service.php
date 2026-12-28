@@ -644,9 +644,9 @@ class Service extends Model\Element\Service
             $storagePath = preg_replace('/^' . preg_quote($prefix, '/') . '/', '', $storagePath);
         }
 
-        // Defence in depth: a canonical thumbnail path never contains NUL bytes or dot segments.
-        // Such paths are rejected before the storage is touched and must not fall back to thumbnail
-        // generation either, so the caller answers with its usual not-found handling.
+        // Defence in depth: a canonical thumbnail path never contains NUL bytes, dot segments, backslashes
+        // or empty segments. Such paths are rejected before the storage is touched and must not fall back
+        // to thumbnail generation either, so the caller answers with its usual not-found handling.
         if (!self::isSafeThumbnailStoragePath($storagePath)) {
             Logger::debug('Rejected non-canonical thumbnail storage path ' . $storagePath);
 
@@ -668,6 +668,15 @@ class Service extends Model\Element\Service
                 Logger::debug('Could not stream cached thumbnail ' . $storagePath . ': ' . $e->getMessage());
                 $stream = null;
             }
+        }
+
+        // the request URI is user input: a cached thumbnail is only delivered via the canonical path of the
+        // asset it belongs to, any other spelling of the same storage file is not served
+        if ($stream !== null && !self::isCanonicalThumbnailStoragePath($config, $storagePath)) {
+            Logger::debug('Rejected thumbnail storage path not matching its asset ' . $storagePath);
+            fclose($stream);
+
+            return null;
         }
 
         if ($stream !== null) {
@@ -738,6 +747,12 @@ class Service extends Model\Element\Service
             return false;
         }
 
+        // the storage treats a backslash as a separator and drops empty segments, so both would let
+        // another spelling of a path reach the same file
+        if (str_contains($storagePath, '\\') || str_contains($storagePath, '//')) {
+            return false;
+        }
+
         foreach (preg_split('#[/\\\\]#', $storagePath) as $segment) {
             if ($segment === '.' || $segment === '..') {
                 return false;
@@ -745,6 +760,38 @@ class Service extends Model\Element\Service
         }
 
         return true;
+    }
+
+    /**
+     * Checks that the storage path is the one the thumbnail of the asset in $config is stored under.
+     */
+    private static function isCanonicalThumbnailStoragePath(array $config, string $storagePath): bool
+    {
+        try {
+            $asset = Asset::getById((int) ($config['asset_id'] ?? 0));
+        } catch (Exception $e) {
+            Logger::warning('Could not load the asset of the thumbnail ' . $storagePath . ': ' . $e->getMessage());
+
+            return false;
+        }
+
+        if (!$asset instanceof Asset) {
+            return false;
+        }
+
+        return ltrim($storagePath, '/') === self::getExpectedThumbnailStoragePath($asset, $config, $storagePath);
+    }
+
+    /**
+     * Builds the storage path of a thumbnail the way the thumbnail processors do, without leading slash and
+     * with duplicate slashes collapsed (the video processor does not trim the trailing slash of the asset path).
+     */
+    private static function getExpectedThumbnailStoragePath(Asset $asset, array $config, string $storagePath): string
+    {
+        $expected = $asset->getRealPath() . '/' . $asset->getId() . '/' . ($config['type'] ?? '') . '-thumb__'
+            . $asset->getId() . '__' . ($config['thumbnail_name'] ?? '') . '/' . basename($storagePath);
+
+        return ltrim((string) preg_replace('#/{2,}#', '/', $expected), '/');
     }
 
     /**
@@ -783,9 +830,7 @@ class Service extends Model\Element\Service
         }
 
         // the thumbnail must belong to the asset it is registered for, the request URI is user input
-        $expectedStoragePath = rtrim($asset->getRealPath(), '/') . '/' . $asset->getId()
-            . '/image-thumb__' . $asset->getId() . '__' . $config['thumbnail_name'] . '/' . $filename;
-        if (ltrim($storagePath, '/') !== ltrim($expectedStoragePath, '/')) {
+        if (ltrim($storagePath, '/') !== self::getExpectedThumbnailStoragePath($asset, $config, $storagePath)) {
             return '';
         }
 
