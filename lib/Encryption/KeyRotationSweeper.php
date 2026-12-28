@@ -13,9 +13,11 @@ declare(strict_types=1);
 
 namespace Pimcore\Encryption;
 
+use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\ParameterType;
 use Exception;
+use InvalidArgumentException;
 use Pimcore\Cache;
 use Pimcore\Cache\RuntimeCache;
 use Pimcore\Model\DataObject\ClassDefinition;
@@ -50,6 +52,12 @@ class KeyRotationSweeper
     /** @var array<string, list<string>> the lower cased column names of a table */
     private array $columns = [];
 
+    /**
+     * @var list<string> the definitions counted by the walk that is running, by their identity: one
+     *                   definition reached twice is one definition
+     */
+    private array $countedDefinitions = [];
+
     public function __construct(
         private readonly Connection $db,
         private readonly EncryptionKeyProvider $provider,
@@ -64,6 +72,31 @@ class KeyRotationSweeper
     }
 
     /**
+     * `--retired-since` is the one value of this run that is written into the journal as the operator
+     * gave it, and the exposure window - the question the journal is kept to answer - is what reads it
+     * back. Nothing downstream parses it, so a typo would sit in the record unparseable for ever:
+     * it is a date of the form `Y-m-d`, the one format the option and the documentation name, and
+     * anything else aborts the run before it writes.
+     *
+     * @throws InvalidArgumentException
+     */
+    public static function assertRetiredSince(?string $retiredSince): void
+    {
+        if ($retiredSince === null) {
+            return;
+        }
+
+        // `!` resets the time fields, and the round trip is what rejects an overflowing date
+        // (`2026-13-45`), which createFromFormat() accepts and rolls over
+        $date = DateTimeImmutable::createFromFormat('!Y-m-d', $retiredSince);
+        if ($date === false || $date->format('Y-m-d') !== $retiredSince) {
+            throw new InvalidArgumentException(
+                sprintf('retired-since must be a date of the form Y-m-d, got "%s"', $retiredSince)
+            );
+        }
+    }
+
+    /**
      * @throws Exception
      */
     public function sweep(
@@ -73,6 +106,9 @@ class KeyRotationSweeper
         ?string $journalPath = null,
         ?string $retiredSince = null,
     ): SweepReport {
+        // before anything is read or written: a value that cannot be journalled is not swept
+        self::assertRetiredSince($retiredSince);
+
         $ring = $this->provider->getRing();
         $report = new SweepReport($dryRun);
         $report->currentKeyId = $ring[0]->getId();
@@ -107,6 +143,8 @@ class KeyRotationSweeper
     {
         $targets = [];
         $classificationStoreClassIds = [];
+        // reset per walk, so a second sweep over the same instance counts its definitions again
+        $this->countedDefinitions = [];
 
         foreach ((new ClassDefinition\Listing())->load() as $class) {
             $classId = $class->getId();
@@ -352,11 +390,22 @@ class KeyRotationSweeper
         ?string $column = null,
         bool $rawBinary = true,
     ): SweepTarget {
-        $report->add('definitions', $container);
-
+        // One DEFINITION is counted once, however many paths reach it. Two encrypted fields in one
+        // block are two definitions in one column and stay two, which is why the identity is the
+        // field and not the target {@see self::deduplicate()}; but one brick allowed by two
+        // `objectbricks` fields of the same class is one definition in one table, reached twice, and
+        // counting it twice over-reports AC16's definitions-per-container and names its one malformed
+        // definition twice in `skipped`.
+        $identity = implode("\0", [$container->value, $classId, $table, $field->getName()]);
         $skipReason = $field->getDelegate() instanceof ClassDefinition\Data ? null : 'the field definition has no delegate';
-        if ($skipReason !== null) {
-            $report->skip($container, $classId . '.' . $field->getName(), $skipReason);
+
+        if (!in_array($identity, $this->countedDefinitions, true)) {
+            $this->countedDefinitions[] = $identity;
+            $report->add('definitions', $container);
+
+            if ($skipReason !== null) {
+                $report->skip($container, $classId . '.' . $field->getName(), $skipReason);
+            }
         }
 
         return new SweepTarget($container, $table, $column ?? $field->getName(), $rawBinary, [], $skipReason);
@@ -432,16 +481,28 @@ class KeyRotationSweeper
 
     private function sweepTarget(SweepTarget $target, SweepReport $report, bool $write, int $batchSize): void
     {
+        // a table this instance does not have holds no values of it, and both classification store
+        // engines' tables are named for every class that declares a store while only one of them is
+        // ever created {@see self::classificationStoreTargets()}: silent on purpose
         if (!$this->db->createSchemaManager()->tablesExist([$target->table])) {
             return;
         }
 
-        // a column this instance does not have holds no values of it, like a table it does not have:
-        // the names here are derived from the class definitions, and the schema is what the last
-        // schema update left
-        if (!$this->hasColumn($target->table, $target->column)
-            || ($target->checksumColumn !== null && !$this->hasColumn($target->table, $target->checksumColumn))) {
-            return;
+        // A column that is missing from a table that EXISTS is a different answer from a table this
+        // instance does not have: the names here are derived from the class definitions, so the rows
+        // the sweep cannot read are rows it expected to find. Reported, because `requires_key` would
+        // otherwise read zero for a container nobody looked at - which is the number the retired key
+        // is dropped on. A document table written before `checksum` existed is exactly that case.
+        foreach ([$target->column, $target->checksumColumn] as $column) {
+            if ($column !== null && !$this->hasColumn($target->table, $column)) {
+                $report->skip(
+                    $target->container,
+                    $target->table . '.' . $column,
+                    'the table has no such column, so its values could not be read'
+                );
+
+                return;
+            }
         }
 
         $primaryKey = $this->getPrimaryKey($target->table);
@@ -763,7 +824,24 @@ class KeyRotationSweeper
             'exposure_window' => ['from' => $from, 'to' => date('Y-m-d')],
         ];
 
-        file_put_contents($path, json_encode($entry, JSON_THROW_ON_ERROR) . "\n", FILE_APPEND | LOCK_EX);
+        $line = json_encode($entry, JSON_THROW_ON_ERROR) . "\n";
+        // suppressed and judged by its return value: under the debug error handler a warning here is
+        // an ErrorException, which would throw away the report the operator needs precisely because
+        // the record of this run was not kept. The reason is reported below, with the path.
+        $written = @file_put_contents($path, $line, FILE_APPEND | LOCK_EX);
+
+        // The journal is the artefact the exposure window, the per-container counts and the next run's
+        // `retired_key_in_use_since` are all read back from, so a run whose entry did not reach the disk
+        // - an unwritable log directory under the console user, a full disk - has to say so and exit
+        // non-zero. Reported rather than thrown: what the sweep already rewrote is in the report, and
+        // the operator needs to read it precisely because the record of it was not kept.
+        if ($written !== strlen($line)) {
+            $report->journalError = sprintf(
+                'the journal entry could not be written to %s (%s)',
+                $path,
+                $written === false ? 'the write failed' : sprintf('%d of %d bytes written', $written, strlen($line))
+            );
+        }
     }
 
     /**
@@ -780,7 +858,8 @@ class KeyRotationSweeper
     private function retiredKeyInUseSince(SweepReport $report, string $path, ?string $retiredSince): ?string
     {
         if ($retiredSince !== null) {
-            return is_numeric($retiredSince) ? date('Y-m-d', (int) $retiredSince) : $retiredSince;
+            // validated as Y-m-d by sweep(), so it is written as given {@see self::assertRetiredSince()}
+            return $retiredSince;
         }
 
         if ($report->retiredKeyIds === [] || !is_readable($path)) {

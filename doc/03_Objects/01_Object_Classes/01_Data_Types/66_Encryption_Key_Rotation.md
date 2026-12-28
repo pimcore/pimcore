@@ -31,7 +31,8 @@ recycle bin items as they are and reports how many of each still carry an older 
 
 Every run appends one entry to the journal (`var/log/encryption-key-rotation.journal`, or `--journal`): the date, the key ids
 that were current and retired, what was rewritten and skipped per container and the period the retired key was in use. That
-period starts at `--retired-since` when you pass it, otherwise at the date of the rotation that made the retired key current,
+period starts at `--retired-since=<Y-m-d>` when you pass it — a value in any other form aborts the run before it writes
+anything — otherwise at the date of the rotation that made the retired key current,
 read back from this journal — and at `null` when the journal does not hold that rotation. The age of the oldest object is not
 evidence about when a key became current, so it is never used: for the first rotation of an instance, pass `--retired-since`.
 

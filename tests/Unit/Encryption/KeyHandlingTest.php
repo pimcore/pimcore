@@ -15,11 +15,13 @@ namespace Pimcore\Tests\Unit\Encryption;
 
 use Defuse\Crypto\Key;
 use Exception;
+use InvalidArgumentException;
 use Pimcore\Bundle\CoreBundle\Command\RotateEncryptionKeyCommand;
 use Pimcore\Encryption\EncryptionKeyProvider;
 use Pimcore\Encryption\KeyFileReader;
 use Pimcore\Encryption\KeyRotationSweeper;
 use Pimcore\Tests\Support\Test\TestCase;
+use Symfony\Component\Console\Tester\CommandTester;
 
 class KeyHandlingTest extends TestCase
 {
@@ -57,11 +59,80 @@ class KeyHandlingTest extends TestCase
         $definition = $command->getDefinition();
 
         $this->assertSame([], $definition->getArguments());
+
+        // The WHOLE option set, not a denylist of names somebody thought of: an added
+        // `--encryption-key` or `--new-data-key` is caught by this because it is an option, not
+        // because its name was guessed here.
+        $names = array_keys($definition->getOptions());
+        sort($names);
+        $this->assertSame(
+            ['batch-size', 'dry-run', 'journal', 'json', 'keys-file', 'retired-since', 'skip-payloads'],
+            $names,
+            'an option added to this command has to be judged against AC6 before this list grows'
+        );
+
+        // and what each option that takes a VALUE asks for, which is the half AC6 names explicitly:
+        // a path, a number or a date. A description rewritten to ask for key material - "the Defuse
+        // key to rotate to" - matches none of these and fails here.
+        $valueShapes = [
+            // the one option that names key material at all names a FILE holding the ring, which the
+            // reader refuses by its path before reading it
+            'keys-file' => '/^Path of a file that holds the ring\b/',
+            'batch-size' => '/^Rows per batch\b/',
+            'journal' => '/^Path of the journal\b/',
+            'retired-since' => '/^Date \(Y-m-d\) /',
+        ];
         foreach ($definition->getOptions() as $option) {
-            $this->assertNotContains($option->getName(), ['key', 'keys', 'old-key', 'new-key', 'secret']);
+            if (!$option->acceptValue()) {
+                continue;
+            }
+
+            $this->assertArrayHasKey($option->getName(), $valueShapes, $option->getName() . ' takes a value');
+            $this->assertMatchesRegularExpression(
+                $valueShapes[$option->getName()],
+                (string) $option->getDescription(),
+                $option->getName() . ' must keep saying what kind of value it takes'
+            );
         }
-        // the only path-shaped option names a file, which the reader checks before reading it
-        $this->assertTrue($definition->hasOption('keys-file'));
+    }
+
+    /**
+     * `--retired-since` is written into the journal's exposure window and read back from it by the next
+     * run, and nothing downstream parses it - so a value that is not a date has to stop the run here,
+     * before it rewrites anything it could not then record.
+     */
+    public function testARetiredSinceThatIsNotADateIsRefused(): void
+    {
+        // a unix timestamp among them: it was accepted silently and is named in no description
+        foreach (['last-tuesday', '1767139200', '2026-13-45', '28.12.2026', '2026-12-28 10:00', ''] as $value) {
+            try {
+                KeyRotationSweeper::assertRetiredSince($value);
+                $this->fail(sprintf('"%s" must be refused as a retired-since', $value));
+            } catch (InvalidArgumentException $e) {
+                $this->assertStringContainsString('Y-m-d', $e->getMessage());
+            }
+        }
+
+        // the one accepted form, and no value at all
+        KeyRotationSweeper::assertRetiredSince('2026-12-28');
+        KeyRotationSweeper::assertRetiredSince(null);
+        $this->addToAssertionCount(2);
+    }
+
+    public function testTheCommandAbortsOnARetiredSinceThatIsNotADateWithoutSweeping(): void
+    {
+        $sweeper = $this->createMock(KeyRotationSweeper::class);
+        $sweeper->expects($this->never())->method('sweep');
+
+        $command = new RotateEncryptionKeyCommand(
+            $sweeper,
+            new EncryptionKeyProvider(Key::createNewRandomKey()->saveToAsciiSafeString())
+        );
+        $tester = new CommandTester($command);
+        $exit = $tester->execute(['--retired-since' => 'last-tuesday']);
+
+        $this->assertSame(1, $exit);
+        $this->assertStringContainsString('Y-m-d', $tester->getDisplay());
     }
 
     public function testAKeyFileOthersCanReadIsRefusedByItsPath(): void

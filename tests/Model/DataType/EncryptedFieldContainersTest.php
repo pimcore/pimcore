@@ -417,8 +417,20 @@ class EncryptedFieldContainersTest extends ModelTestCase
     private function plains(int $id): array
     {
         RuntimeCache::clear();
+        /** @var DataObject\Concrete $object */
         $object = DataObject::getById($id, ['force' => true]);
 
+        return $this->plainsOf($object);
+    }
+
+    /**
+     * Every container's plaintext off an object in hand: the one a version or a restored recycle bin
+     * item carries as well as a stored one.
+     *
+     * @return array<string, string>
+     */
+    private function plainsOf(DataObject\Concrete $object): array
+    {
         return [
             'plain' => $this->plainOf($object->getPlainEncrypted()),
             'localized' => $this->plainOf($object->getLocalizedEncrypted('en')),
@@ -617,7 +629,11 @@ class EncryptedFieldContainersTest extends ModelTestCase
         $this->ring($this->new);
         $id = (int) Db::get()->fetchOne("SELECT MAX(id) FROM versions WHERE cid = ? AND ctype = 'object'", [$object->getId()]);
         $data = Version::getById($id)->getData();
-        $this->assertSame('plain-value', $this->plainOf($data->getPlainEncrypted()));
+
+        // every plaintext the payload carries, not one of the six: a rewriter that stopped matching
+        // five of the slots reports them as already current, never as skipped
+        $this->assertInstanceOf(DataObject\Concrete::class, $data);
+        $this->assertSame($this->expectedPlains(), $this->plainsOf($data));
     }
 
     public function testARecycleBinItemIsSweptByTheSameRewriterAndRestores(): void
@@ -844,6 +860,9 @@ class EncryptedFieldContainersTest extends ModelTestCase
     public function testADefinitionWithoutADelegateIsSkippedAndCountedWhileTheRestIsRewritten(): void
     {
         $this->ring($this->old);
+        // other suites leave classes behind whose encrypted fields carry no delegate; the sweep skips and
+        // counts those too, so what this test made is the difference to what was there before it
+        $baseline = $this->sweeper()->sweep(dryRun: true)->toArray()['skipped_count'];
         $object = $this->makeObject('malformed');
         $nullDelegate = $this->classWithANullDelegateField('encryptedNullDelegate');
         $broken = new Classificationstore\KeyConfig();
@@ -899,9 +918,12 @@ class EncryptedFieldContainersTest extends ModelTestCase
         $oldId = $report['retired_key_ids'][0];
 
         // two malformed definitions, each skipped, counted and named: the class field and the store key
-        $this->assertSame(2, $this->sumOf($report['skipped_count'], SweepContainer::cases()));
-        $this->assertSame(1, $report['skipped_count']['classificationstore']);
-        $this->assertSame(1, $report['skipped_count']['object']);
+        $this->assertSame(
+            2,
+            $this->sumOf($report['skipped_count'], SweepContainer::cases()) - $this->sumOf($baseline, SweepContainer::cases())
+        );
+        $this->assertSame(1, $report['skipped_count']['classificationstore'] - ($baseline['classificationstore'] ?? 0));
+        $this->assertSame(1, $report['skipped_count']['object'] - ($baseline['object'] ?? 0));
         $this->assertStringContainsString('csBroken', json_encode($report['skipped']));
         $this->assertStringContainsString('nullDelegateEncrypted', json_encode($report['skipped']));
 
@@ -912,6 +934,84 @@ class EncryptedFieldContainersTest extends ModelTestCase
 
         $this->ring($this->new);
         $this->assertSame($this->expectedPlains(), $this->plains($object->getId()));
+    }
+
+    /**
+     * Two `objectbricks` fields of one class that both allow the same brick reach that brick's encrypted
+     * field twice, each with its own `seen`, while deduplicate() collapses the two identical targets into
+     * the one column it is. `definitions` counts DEFINITIONS - two encrypted fields in one block are
+     * still two - so one definition reached twice has to stay one.
+     */
+    public function testABrickAllowedByTwoFieldsOfOneClassCountsItsDefinitionOnce(): void
+    {
+        $this->ring($this->old);
+        $before = $this->sweeper()->sweep(dryRun: true)->toArray();
+
+        $layout = new Panel('root');
+        foreach (['bricksOne', 'bricksTwo'] as $fieldName) {
+            $field = new ClassDefinition\Data\Objectbricks();
+            $field->setName($fieldName);
+            $field->setAllowedTypes(['EncryptedContainersBrick']);
+            $layout->addChild($field);
+        }
+        $class = new ClassDefinition();
+        $class->setName('encryptedBrickTwice');
+        $class->setLayoutDefinitions($layout);
+        $class->save();
+
+        try {
+            $after = $this->sweeper()->sweep(dryRun: true)->toArray();
+        } finally {
+            $class->delete();
+        }
+
+        $this->assertSame(
+            $before['definitions']['objectbrick'] + 1,
+            $after['definitions']['objectbrick'],
+            'the brick holds one encrypted field, however many fields of the class allow the brick'
+        );
+    }
+
+    /**
+     * A column missing from a table that EXISTS is a container the sweep could not read, and
+     * `requires_key` reading zero for it is the number the retired key is dropped on. A table this
+     * instance does not have stays silent - both classification store engines' tables are named for
+     * every class that declares a store and only one of them is ever created.
+     */
+    public function testAColumnMissingFromATableThatExistsIsReportedRatherThanCountedAsZero(): void
+    {
+        $this->ring($this->old);
+
+        $field = new ClassDefinition\Data\EncryptedField();
+        $field->setName('goneEncrypted');
+        $field->setDelegateDatatype('input');
+        $layout = new Panel('root');
+        $layout->addChild($field);
+
+        $class = new ClassDefinition();
+        $class->setName('encryptedColumnGone');
+        $class->setLayoutDefinitions($layout);
+        $class->save();
+        $table = 'object_store_' . $class->getId();
+
+        try {
+            // the schema an instance carries when a class definition changed and no schema update has
+            // run since, which is the shape a document table written before `checksum` existed has too
+            Db::get()->executeStatement(sprintf('ALTER TABLE %s DROP COLUMN goneEncrypted', $table));
+            $report = $this->sweeper()->sweep(dryRun: true)->toArray();
+        } finally {
+            $class->delete();
+        }
+
+        $missing = array_values(array_filter(
+            $report['skipped'],
+            static fn (array $skip): bool => str_contains($skip['reason'], 'no such column')
+                && $skip['name'] === $table . '.goneEncrypted'
+        ));
+
+        $this->assertCount(1, $missing);
+        $this->assertSame($table . '.goneEncrypted', $missing[0]['name']);
+        $this->assertSame('object', $missing[0]['container']);
     }
 
     public function testEachRunAppendsOneJournalEntry(): void
@@ -936,6 +1036,30 @@ class EncryptedFieldContainersTest extends ModelTestCase
         $this->assertCount(8, $entry['skipped']);
         $this->assertArrayHasKey('from', $entry['exposure_window']);
         $this->assertArrayHasKey('to', $entry['exposure_window']);
+    }
+
+    /**
+     * The journal is the artefact the per-container counts and the next run's exposure window are read
+     * back from, so a run that could not write its entry - an unwritable log directory under the console
+     * user is the ordinary way - has to say so and exit non-zero rather than report a clean sweep.
+     */
+    public function testARunWhoseJournalCouldNotBeWrittenSaysSoAndExitsNonZero(): void
+    {
+        $this->ring($this->old);
+        $this->makeObject('journal-unwritable');
+        $unwritable = sys_get_temp_dir() . '/rotation-no-such-dir-' . bin2hex(random_bytes(4)) . '/run.journal';
+
+        $this->ring($this->new, $this->old);
+        $tester = new CommandTester(new RotateEncryptionKeyCommand($this->sweeper(), $this->provider()));
+        $exit = $tester->execute(['--journal' => $unwritable, '--json' => true]);
+
+        $this->assertNotSame(0, $exit, 'a run that kept no record of itself must not exit 0');
+        $this->assertFileDoesNotExist($unwritable);
+        $summary = json_decode($tester->getDisplay(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertNotNull($summary['journal_error']);
+        $this->assertStringContainsString($unwritable, (string) $summary['journal_error']);
+        // and the report the operator now needs is still there, because the sweep did happen
+        $this->assertSame(6, $this->sumOf($summary['rewritten']));
     }
 
     /**

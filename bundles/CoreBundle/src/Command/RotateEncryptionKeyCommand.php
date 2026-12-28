@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace Pimcore\Bundle\CoreBundle\Command;
 
 use Exception;
+use InvalidArgumentException;
 use Pimcore\Console\AbstractCommand;
 use Pimcore\Encryption\EncryptionKeyProvider;
 use Pimcore\Encryption\KeyFileReader;
@@ -54,6 +55,16 @@ class RotateEncryptionKeyCommand extends AbstractCommand
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
+        $retiredSince = is_string($input->getOption('retired-since')) ? $input->getOption('retired-since') : null;
+
+        try {
+            KeyRotationSweeper::assertRetiredSince($retiredSince);
+        } catch (InvalidArgumentException $e) {
+            $output->writeln('<error>' . $e->getMessage() . '</error>');
+
+            return 1;
+        }
+
         $keysFile = $input->getOption('keys-file');
         if (is_string($keysFile)) {
             $this->provider->registerNamespace(EncryptionKeyProvider::CORE_NAMESPACE, $this->keyFileReader->read($keysFile));
@@ -73,7 +84,7 @@ class RotateEncryptionKeyCommand extends AbstractCommand
             (bool) $input->getOption('skip-payloads'),
             max(1, (int) $input->getOption('batch-size')),
             is_string($input->getOption('journal')) ? $input->getOption('journal') : null,
-            is_string($input->getOption('retired-since')) ? $input->getOption('retired-since') : null,
+            $retiredSince,
         );
 
         $summary = $report->toArray();
@@ -89,6 +100,9 @@ class RotateEncryptionKeyCommand extends AbstractCommand
             }
             foreach ($summary['failed'] as $failed) {
                 $output->writeln(sprintf('<error>left unchanged %s %s: %s</error>', $failed['container'], $failed['id'], $failed['reason']));
+            }
+            if ($summary['journal_error'] !== null) {
+                $output->writeln(sprintf('<error>%s</error>', $summary['journal_error']));
             }
             foreach ($summary['requires_key'] as $keyId => $counts) {
                 $output->writeln(sprintf('values still requiring key %s: %s', $keyId, json_encode($counts, JSON_THROW_ON_ERROR)));

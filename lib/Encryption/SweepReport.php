@@ -42,6 +42,13 @@ final class SweepReport
     /** @var list<array{container: string, id: string, reason: string}> */
     public array $failed = [];
 
+    /**
+     * Why the journal entry of this run could not be written, when it could not. The journal is the
+     * only record a later run - and a later auditor - has of what this one did, so a run that kept no
+     * record is a failed run, not a quiet one.
+     */
+    public ?string $journalError = null;
+
     /** @var array<string, array<string, int>> values still requiring a key: key id => container => count */
     public array $requires = [];
 
@@ -77,7 +84,7 @@ final class SweepReport
 
     public function hasFailures(): bool
     {
-        return $this->failed !== [];
+        return $this->failed !== [] || $this->journalError !== null;
     }
 
     /**
@@ -114,6 +121,7 @@ final class SweepReport
             'skipped_count' => $perContainer($this->skippedCount),
             'skipped' => $this->skipped,
             'failed' => $this->failed,
+            'journal_error' => $this->journalError,
             'requires_key' => $requires,
         ];
     }
