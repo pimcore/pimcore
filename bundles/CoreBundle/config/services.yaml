@@ -28,6 +28,19 @@ services:
     # INFRASTRUCTURE
     #
 
+    # without PIMCORE_ENCRYPTION_DATA_KEYS the ring is `pimcore.encryption.secret` alone
+    Pimcore\Encryption\EncryptionKeyProvider:
+        public: true
+        arguments:
+            $secret: '%pimcore.encryption.secret%'
+            $dataKeys: '%env(default::PIMCORE_ENCRYPTION_DATA_KEYS)%'
+
+    Pimcore\Encryption\PayloadRewriter:
+        public: true
+
+    Pimcore\Encryption\KeyRotationSweeper:
+        public: true
+
     # creates needed pimcore directories
     Pimcore\HttpKernel\CacheWarmer\MkdirCacheWarmer:
         tags:

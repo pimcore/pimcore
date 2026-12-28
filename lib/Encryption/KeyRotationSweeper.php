@@ -1,0 +1,805 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * This source file is available under the terms of the
+ * Pimcore Open Core License (POCL)
+ * Full copyright and license information is available in
+ * LICENSE.md which is distributed with this source code.
+ *
+ *  @copyright  Copyright (c) Pimcore GmbH (https://www.pimcore.com)
+ *  @license    Pimcore Open Core License (POCL)
+ */
+
+namespace Pimcore\Encryption;
+
+use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\ParameterType;
+use Exception;
+use Pimcore\Cache;
+use Pimcore\Cache\RuntimeCache;
+use Pimcore\Model\DataObject\ClassDefinition;
+use Pimcore\Model\DataObject\ClassDefinition\Data\Block;
+use Pimcore\Model\DataObject\ClassDefinition\Data\Classificationstore as ClassificationstoreField;
+use Pimcore\Model\DataObject\ClassDefinition\Data\EncryptedField;
+use Pimcore\Model\DataObject\ClassDefinition\Data\Fieldcollections;
+use Pimcore\Model\DataObject\ClassDefinition\Data\Localizedfields;
+use Pimcore\Model\DataObject\ClassDefinition\Data\Objectbricks;
+use Pimcore\Model\DataObject\Fieldcollection\Definition as FieldcollectionDefinition;
+use Pimcore\Model\DataObject\Objectbrick\Definition as ObjectbrickDefinition;
+use Pimcore\Model\Element\Recyclebin\Item as RecyclebinItem;
+use Pimcore\Model\Element\Service;
+use Pimcore\Model\Version;
+use Pimcore\Model\Version\Adapter\VersionStorageAdapterInterface;
+use Pimcore\Tool\Storage;
+
+/**
+ * Re-encrypts everything stored under a retired key of the ring under the current one, in place and without
+ * saving any element: no modification date moves, no version is added. It converges: a value already under
+ * the current key is left alone, so a run that stopped anywhere is finished by running it again.
+ *
+ * @internal
+ */
+class KeyRotationSweeper
+{
+    private const CS_KEY_TYPE = 'encryptedField';
+
+    /** @var array<string, list<string>> */
+    private array $primaryKeys = [];
+
+    /** @var array<string, list<string>> the lower cased column names of a table */
+    private array $columns = [];
+
+    public function __construct(
+        private readonly Connection $db,
+        private readonly EncryptionKeyProvider $provider,
+        private readonly PayloadRewriter $rewriter,
+        private readonly VersionStorageAdapterInterface $versionStorage,
+    ) {
+    }
+
+    public static function getDefaultJournalPath(): string
+    {
+        return PIMCORE_LOG_DIRECTORY . '/encryption-key-rotation.journal';
+    }
+
+    /**
+     * @throws Exception
+     */
+    public function sweep(
+        bool $dryRun = false,
+        bool $skipPayloads = false,
+        int $batchSize = 500,
+        ?string $journalPath = null,
+        ?string $retiredSince = null,
+    ): SweepReport {
+        $ring = $this->provider->getRing();
+        $report = new SweepReport($dryRun);
+        $report->currentKeyId = $ring[0]->getId();
+        $report->retiredKeyIds = array_map(static fn (EncryptionKey $key): string => $key->getId(), array_slice($ring, 1));
+
+        foreach ($this->discoverTargets($report) as $target) {
+            $this->sweepTarget($target, $report, !$dryRun, $batchSize);
+        }
+
+        $writePayloads = !$dryRun && !$skipPayloads;
+        $this->sweepVersions($report, $writePayloads, $batchSize);
+        $this->sweepRecycleBin($report, $writePayloads, $batchSize);
+
+        if (!$dryRun) {
+            $this->appendJournal($report, $journalPath ?? self::getDefaultJournalPath(), $retiredSince);
+        }
+
+        return $report;
+    }
+
+    /**
+     * Called after every batch, in every container; the place a run can be stopped at.
+     */
+    protected function afterBatch(SweepContainer $container): void
+    {
+    }
+
+    /**
+     * @return list<SweepTarget>
+     */
+    private function discoverTargets(SweepReport $report): array
+    {
+        $targets = [];
+        $classificationStoreClassIds = [];
+
+        foreach ((new ClassDefinition\Listing())->load() as $class) {
+            $classId = $class->getId();
+            foreach ($class->getFieldDefinitions() as $field) {
+                $this->collectField($field, $classId, $this->rootLocation($classId), $report, $targets, $classificationStoreClassIds);
+            }
+        }
+
+        return $this->deduplicate(
+            array_merge($targets, $this->classificationStoreTargets($classificationStoreClassIds, $report))
+        );
+    }
+
+    /**
+     * @return array{table: string, container: SweepContainer, blockColumn: ?string, containerType: ?string, containerKey: ?string, seen: list<string>}
+     */
+    private function rootLocation(string $classId): array
+    {
+        return [
+            'table' => 'object_store_' . $classId,
+            'container' => SweepContainer::Object,
+            'blockColumn' => null,
+            'containerType' => null,
+            'containerKey' => null,
+            'seen' => [],
+        ];
+    }
+
+    /**
+     * Walks one field definition down to the ciphertext it can hold, at ANY depth: an encrypted field
+     * two or more containers deep is stored in exactly the same places as one at the top, and a walk
+     * that stopped at the first level reported those values as not existing rather than as unswept.
+     *
+     * What a value is nested in decides its TABLE and its ENCODING, so both travel with the walk
+     * instead of being read off the field: localized fields of a brick are in that brick's own
+     * localized table ({@see \Pimcore\Model\DataObject\Localizedfield\Dao::getTableName()}), while
+     * everything under a block - its localized fields included - is hex inside the block's one column
+     * ({@see \Pimcore\DataObject\BlockDataMarshaller\Localizedfields}).
+     *
+     * @param array{table: string, container: SweepContainer, blockColumn: ?string, containerType: ?string, containerKey: ?string, seen: list<string>} $at
+     * @param list<SweepTarget> $targets
+     * @param list<string> $classificationStoreClassIds
+     */
+    private function collectField(
+        object $field,
+        string $classId,
+        array $at,
+        SweepReport $report,
+        array &$targets,
+        array &$classificationStoreClassIds
+    ): void {
+        if ($field instanceof EncryptedField) {
+            $targets[] = $at['blockColumn'] === null
+                ? $this->fieldTarget($field, $at['container'], $at['table'], $report, $classId)
+                : $this->fieldTarget($field, SweepContainer::Block, $at['table'], $report, $classId, $at['blockColumn'], false);
+
+            return;
+        }
+
+        if ($field instanceof Localizedfields) {
+            if ($at['blockColumn'] === null) {
+                $at['table'] = $this->localizedTable($classId, $at['containerType'], $at['containerKey']);
+                $at['container'] = SweepContainer::LocalizedField;
+            }
+            $this->collectChildren($field->getFieldDefinitions(), $classId, $at, $report, $targets, $classificationStoreClassIds);
+
+            return;
+        }
+
+        if ($field instanceof Block) {
+            // the whole block is one column, so its elements are found by their ciphertext; a block
+            // inside a block would still be that outer column
+            $at['blockColumn'] ??= $field->getName();
+            $at['container'] = SweepContainer::Block;
+            $this->collectChildren($field->getFieldDefinitions(), $classId, $at, $report, $targets, $classificationStoreClassIds);
+
+            return;
+        }
+
+        if ($field instanceof Fieldcollections) {
+            foreach ($field->getAllowedTypes() as $key) {
+                $this->collectContainer(
+                    FieldcollectionDefinition::getByKey($key),
+                    'fieldcollection',
+                    $key,
+                    sprintf('object_collection_%s_%s', $key, $classId),
+                    SweepContainer::FieldCollection,
+                    $classId,
+                    $at,
+                    $report,
+                    $targets,
+                    $classificationStoreClassIds
+                );
+            }
+
+            return;
+        }
+
+        if ($field instanceof Objectbricks) {
+            foreach ($field->getAllowedTypes() as $key) {
+                $this->collectContainer(
+                    ObjectbrickDefinition::getByKey($key),
+                    'objectbrick',
+                    $key,
+                    sprintf('object_brick_store_%s_%s', $key, $classId),
+                    SweepContainer::ObjectBrick,
+                    $classId,
+                    $at,
+                    $report,
+                    $targets,
+                    $classificationStoreClassIds
+                );
+            }
+
+            return;
+        }
+
+        if ($field instanceof ClassificationstoreField) {
+            // the store's values are in the class's own store tables wherever the field is declared,
+            // nested in localized fields included
+            $classificationStoreClassIds[] = $classId;
+        }
+    }
+
+    /**
+     * @param array<string, object> $children
+     * @param array{table: string, container: SweepContainer, blockColumn: ?string, containerType: ?string, containerKey: ?string, seen: list<string>} $at
+     * @param list<SweepTarget> $targets
+     * @param list<string> $classificationStoreClassIds
+     */
+    private function collectChildren(
+        array $children,
+        string $classId,
+        array $at,
+        SweepReport $report,
+        array &$targets,
+        array &$classificationStoreClassIds
+    ): void {
+        foreach ($children as $child) {
+            $this->collectField($child, $classId, $at, $report, $targets, $classificationStoreClassIds);
+        }
+    }
+
+    /**
+     * A field collection or an object brick: its values are in its own table whatever it was reached
+     * through, so the walk enters it with a fresh location rather than the one it came from.
+     *
+     * `seen` is what keeps the walk finite. No core container can nest itself today, and this is the
+     * guard that makes that a fact of this method rather than an assumption about every definition an
+     * instance might hold.
+     *
+     * @param array{table: string, container: SweepContainer, blockColumn: ?string, containerType: ?string, containerKey: ?string, seen: list<string>} $at
+     * @param list<SweepTarget> $targets
+     * @param list<string> $classificationStoreClassIds
+     */
+    private function collectContainer(
+        FieldcollectionDefinition|ObjectbrickDefinition|null $definition,
+        string $containerType,
+        string $key,
+        string $table,
+        SweepContainer $container,
+        string $classId,
+        array $at,
+        SweepReport $report,
+        array &$targets,
+        array &$classificationStoreClassIds
+    ): void {
+        $marker = $containerType . ':' . $key;
+        if ($definition === null || in_array($marker, $at['seen'], true)) {
+            return;
+        }
+
+        $this->collectChildren(
+            $definition->getFieldDefinitions(),
+            $classId,
+            [
+                'table' => $table,
+                'container' => $container,
+                'blockColumn' => null,
+                'containerType' => $containerType,
+                'containerKey' => $key,
+                'seen' => [...$at['seen'], $marker],
+            ],
+            $report,
+            $targets,
+            $classificationStoreClassIds
+        );
+    }
+
+    /**
+     * {@see \Pimcore\Model\DataObject\Localizedfield\Dao::getTableName()}
+     */
+    private function localizedTable(string $classId, ?string $containerType, ?string $containerKey): string
+    {
+        return match ($containerType) {
+            'fieldcollection' => sprintf('object_collection_%s_localized_%s', $containerKey, $classId),
+            'objectbrick' => sprintf('object_brick_localized_%s_%s', $containerKey, $classId),
+            default => 'object_localized_data_' . $classId,
+        };
+    }
+
+    /**
+     * One column is visited once. A block holding two encrypted fields is two DEFINITIONS in one
+     * column: both are counted as definitions, above, and the column is swept once - otherwise the
+     * first visit rewrites every ciphertext in it and the second counts the same values again as
+     * already current, multiplying the container's numbers by the number of encrypted children.
+     *
+     * The key ids stay part of the identity: a classification store table is visited once per group
+     * of keys, and the group a malformed key defines is read and never written.
+     *
+     * @param list<SweepTarget> $targets
+     *
+     * @return list<SweepTarget>
+     */
+    private function deduplicate(array $targets): array
+    {
+        $unique = [];
+        foreach ($targets as $target) {
+            $id = implode("\0", [
+                $target->container->value,
+                $target->table,
+                $target->column,
+                $target->rawBinary ? '1' : '0',
+                implode(',', $target->keyIds),
+            ]);
+
+            // rewriting ciphertext under the current key needs no delegate, so one healthy definition
+            // in a shared column is enough to write it
+            if (!isset($unique[$id]) || ($unique[$id]->skipReason !== null && $target->skipReason === null)) {
+                $unique[$id] = $target;
+            }
+        }
+
+        return array_values($unique);
+    }
+
+    private function fieldTarget(
+        EncryptedField $field,
+        SweepContainer $container,
+        string $table,
+        SweepReport $report,
+        string $classId,
+        ?string $column = null,
+        bool $rawBinary = true,
+    ): SweepTarget {
+        $report->add('definitions', $container);
+
+        $skipReason = $field->getDelegate() instanceof ClassDefinition\Data ? null : 'the field definition has no delegate';
+        if ($skipReason !== null) {
+            $report->skip($container, $classId . '.' . $field->getName(), $skipReason);
+        }
+
+        return new SweepTarget($container, $table, $column ?? $field->getName(), $rawBinary, [], $skipReason);
+    }
+
+    /**
+     * Every table a classification store keeps encrypted values in, for every class that declares one.
+     *
+     * Two engines, two shapes. The EAV engine stores one row per value, in `value` and - for a delegate
+     * whose marshaller packs a value into two columns - in `value2` as well
+     * ({@see \Pimcore\DataObject\ClassificationstoreDataMarshaller\EncryptedField::marshal()}), both
+     * filtered to the keys that are encrypted. The document engine stores one JSON document per object,
+     * field and group, with the ciphertext of every key inside it and no `keyId` column to filter on,
+     * so the document is visited whole and its derived `checksum` moves with it
+     * ({@see \Pimcore\Model\DataObject\Classificationstore\Engine\DocumentEngine}). A table that this
+     * instance does not have is skipped by {@see self::sweepTarget()}, so naming both costs nothing on
+     * a class that only ever used one.
+     *
+     * @param list<string> $classIds
+     *
+     * @return list<SweepTarget>
+     */
+    private function classificationStoreTargets(array $classIds, SweepReport $report): array
+    {
+        $healthy = [];
+        $broken = [];
+        foreach ($this->db->fetchAllAssociative('SELECT id, name, definition FROM classificationstore_keys WHERE type = ?', [self::CS_KEY_TYPE]) as $row) {
+            $report->add('definitions', SweepContainer::ClassificationStore);
+            $definition = json_decode((string) $row['definition'], true);
+            $hasDelegate = is_array($definition) && is_array($definition['delegate'] ?? null) && $definition['delegate'] !== [];
+
+            if ($hasDelegate) {
+                $healthy[] = (int) $row['id'];
+
+                continue;
+            }
+
+            $broken[] = (int) $row['id'];
+            $report->skip(SweepContainer::ClassificationStore, 'key ' . $row['id'] . ' ' . $row['name'], 'the key definition has no delegate');
+        }
+
+        $targets = [];
+        foreach (array_unique($classIds) as $classId) {
+            $eavTable = 'object_classificationstore_data_' . $classId;
+            foreach (['value', 'value2'] as $column) {
+                if ($healthy !== []) {
+                    $targets[] = new SweepTarget(SweepContainer::ClassificationStore, $eavTable, $column, false, $healthy);
+                }
+                if ($broken !== []) {
+                    $targets[] = new SweepTarget(SweepContainer::ClassificationStore, $eavTable, $column, false, $broken, 'the key definition has no delegate');
+                }
+            }
+
+            if ($healthy === [] && $broken === []) {
+                continue;
+            }
+
+            $targets[] = new SweepTarget(
+                SweepContainer::ClassificationStore,
+                'object_classificationstore_doc_' . $classId,
+                'values',
+                false,
+                [],
+                // the document carries every key of its group, so it is written as long as one of them
+                // is healthy; a document of malformed keys alone is read to be counted, like its EAV row
+                $healthy !== [] ? null : 'the key definition has no delegate',
+                'checksum'
+            );
+        }
+
+        return $targets;
+    }
+
+    private function sweepTarget(SweepTarget $target, SweepReport $report, bool $write, int $batchSize): void
+    {
+        if (!$this->db->createSchemaManager()->tablesExist([$target->table])) {
+            return;
+        }
+
+        // a column this instance does not have holds no values of it, like a table it does not have:
+        // the names here are derived from the class definitions, and the schema is what the last
+        // schema update left
+        if (!$this->hasColumn($target->table, $target->column)
+            || ($target->checksumColumn !== null && !$this->hasColumn($target->table, $target->checksumColumn))) {
+            return;
+        }
+
+        $primaryKey = $this->getPrimaryKey($target->table);
+        if ($primaryKey === []) {
+            $report->fail($target->container, $target->table, 'the table has no primary key');
+
+            return;
+        }
+
+        $canWrite = $write && $target->skipReason === null;
+        $quote = fn (string $name): string => $this->db->quoteIdentifier($name);
+        $select = implode(', ', array_map($quote, [...$primaryKey, $target->column]));
+        $order = implode(', ', array_map($quote, $primaryKey));
+        $cursor = null;
+
+        do {
+            $where = $quote($target->column) . ' IS NOT NULL AND ' . $quote($target->column) . " <> ''";
+            $params = [];
+            if ($target->keyIds !== []) {
+                $where .= ' AND ' . $quote('keyId') . ' IN (' . implode(', ', array_fill(0, count($target->keyIds), '?')) . ')';
+                $params = $target->keyIds;
+            }
+            if ($cursor !== null) {
+                $where .= ' AND (' . $order . ') > (' . implode(', ', array_fill(0, count($primaryKey), '?')) . ')';
+                $params = [...$params, ...$cursor];
+            }
+
+            $rows = $this->db->fetchAllAssociative(
+                sprintf('SELECT %s FROM %s WHERE %s ORDER BY %s LIMIT %d', $select, $quote($target->table), $where, $order, $batchSize),
+                $params
+            );
+
+            $visited = [];
+            foreach ($rows as $row) {
+                $keyValues = array_map(static fn (string $name): mixed => $row[$name], $primaryKey);
+                // the first column of the primary key is the object id in every table swept here
+                $visited[(string) $keyValues[0]] = true;
+                $this->sweepRow($target, $report, $canWrite, $primaryKey, $keyValues, (string) $row[$target->column]);
+                $cursor = $keyValues;
+            }
+
+            // as the batch completes, and for every id it VISITED rather than the ids it wrote: a run
+            // that is interrupted clears nothing at its end, and the run that finishes it finds those
+            // rows current and writes nothing - so a cached copy holding only the retired key's
+            // ciphertext would outlive a pair of runs that together report a converged sweep
+            if ($write) {
+                $this->clearCaches(array_keys($visited));
+            }
+
+            $this->afterBatch($target->container);
+        } while (count($rows) === $batchSize);
+    }
+
+    /**
+     * @param list<string> $primaryKey
+     * @param list<mixed> $keyValues
+     */
+    private function sweepRow(
+        SweepTarget $target,
+        SweepReport $report,
+        bool $canWrite,
+        array $primaryKey,
+        array $keyValues,
+        string $stored
+    ): void {
+        $result = $this->rewriter->rewriteValue($stored, $target->rawBinary);
+        $id = $target->table . ' ' . json_encode(array_combine($primaryKey, $keyValues));
+        $written = false;
+        $failure = $result->failure;
+
+        if ($failure === null && $canWrite && $result->rewritten > 0) {
+            $written = $this->compareAndSwap($target, $primaryKey, $keyValues, $stored, $result->value);
+
+            if (!$written) {
+                // The bytes moved between the SELECT and the UPDATE, which on a live instance is an
+                // ordinary save: encryption is randomized, so any save of this row changes them. What
+                // the sweep answers is whether the row needs a retired key NOW, so it is read again and
+                // judged on what it holds - a value the application has just written is under the
+                // current key and is current, not a payload that could not be verified.
+                $fresh = $this->rereadRow($target, $primaryKey, $keyValues);
+                $failure = $fresh !== null && ($fresh->failure !== null || $fresh->rewritten > 0)
+                    ? 'the value changed while the sweep ran'
+                    : null;
+                // the row is counted as it stands now; a value that is gone is counted under no key
+                $result = $fresh ?? new RewriteResult('', 0, 0, [], []);
+            }
+        }
+
+        if ($failure !== null) {
+            $report->fail($target->container, $id, $failure);
+        }
+
+        $report->add('values', $target->container, array_sum($result->keysBefore));
+        $report->add('current', $target->container, $result->current);
+        $report->add('rewritten', $target->container, $written ? $result->rewritten : 0);
+        foreach ($written ? $result->keysAfter : $result->keysBefore as $keyId => $count) {
+            $report->require((string) $keyId, $target->container, $count);
+        }
+    }
+
+    /**
+     * @param list<string> $primaryKey
+     * @param list<mixed> $keyValues
+     */
+    private function compareAndSwap(SweepTarget $target, array $primaryKey, array $keyValues, string $old, string $new): bool
+    {
+        $quote = fn (string $name): string => $this->db->quoteIdentifier($name);
+        $type = $target->rawBinary ? ParameterType::BINARY : ParameterType::STRING;
+
+        $set = $quote($target->column) . ' = ?';
+        $values = [$new];
+        $types = [$type];
+
+        if ($target->checksumColumn !== null) {
+            // a column derived from the stored encoding has to move with it, or the owner of the table
+            // reads the row as one that was written behind its back
+            // {@see \Pimcore\Model\DataObject\Classificationstore\Engine\DocumentEngine::rewriteDocument()}
+            $set .= ', ' . $quote($target->checksumColumn) . ' = ?';
+            $values[] = sha1($new);
+            $types[] = ParameterType::STRING;
+        }
+
+        $sql = sprintf(
+            'UPDATE %s SET %s WHERE %s AND %s = ?',
+            $quote($target->table),
+            $set,
+            implode(' AND ', array_map(static fn (string $name): string => $quote($name) . ' = ?', $primaryKey)),
+            $quote($target->column)
+        );
+        $types = [...$types, ...array_fill(0, count($keyValues), ParameterType::STRING), $type];
+
+        return $this->db->executeStatement($sql, [...$values, ...$keyValues, $old], $types) === 1;
+    }
+
+    /**
+     * The stored value as it is now, rewrite-checked but not written: what a row that lost the
+     * compare-and-swap actually holds.
+     *
+     * @param list<string> $primaryKey
+     * @param list<mixed> $keyValues
+     *
+     * @return ?RewriteResult null when the row, or its value, is gone
+     */
+    private function rereadRow(SweepTarget $target, array $primaryKey, array $keyValues): ?RewriteResult
+    {
+        $quote = fn (string $name): string => $this->db->quoteIdentifier($name);
+        $stored = $this->db->fetchOne(
+            sprintf(
+                'SELECT %s FROM %s WHERE %s',
+                $quote($target->column),
+                $quote($target->table),
+                implode(' AND ', array_map(static fn (string $name): string => $quote($name) . ' = ?', $primaryKey))
+            ),
+            $keyValues
+        );
+
+        if ($stored === false || $stored === null || $stored === '') {
+            return null;
+        }
+
+        return $this->rewriter->rewriteValue((string) $stored, $target->rawBinary);
+    }
+
+    private function hasColumn(string $table, string $column): bool
+    {
+        $this->columns[$table] ??= array_keys($this->db->createSchemaManager()->listTableColumns($table));
+
+        return in_array(strtolower($column), $this->columns[$table], true);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function getPrimaryKey(string $table): array
+    {
+        return $this->primaryKeys[$table] ??= $this->db->fetchFirstColumn(
+            "SELECT COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND CONSTRAINT_NAME = 'PRIMARY'
+             ORDER BY ORDINAL_POSITION",
+            [$table]
+        );
+    }
+
+    private function sweepVersions(SweepReport $report, bool $write, int $batchSize): void
+    {
+        $last = 0;
+        do {
+            $rows = $this->db->fetchAllAssociative(
+                sprintf('SELECT id FROM versions WHERE ctype = ? AND id > ? ORDER BY id LIMIT %d', $batchSize),
+                ['object', $last]
+            );
+
+            foreach ($rows as $row) {
+                $last = (int) $row['id'];
+                $version = Version::getById($last);
+                $payload = $version === null ? null : $this->versionStorage->loadMetaData($version);
+                if ($version === null || $payload === null || !$this->rewriter->hasMarker($payload)) {
+                    continue;
+                }
+
+                $this->sweepPayload(
+                    $report,
+                    SweepContainer::Version,
+                    'version ' . $last,
+                    $payload,
+                    $write,
+                    fn (): string => (string) $this->versionStorage->loadMetaData($version),
+                    fn (string $new) => $this->versionStorage->save($version, $new, null)
+                );
+            }
+
+            $this->afterBatch(SweepContainer::Version);
+        } while (count($rows) === $batchSize);
+    }
+
+    private function sweepRecycleBin(SweepReport $report, bool $write, int $batchSize): void
+    {
+        $storage = Storage::get('recycle_bin');
+        $last = 0;
+        do {
+            $rows = $this->db->fetchAllAssociative(
+                sprintf('SELECT id FROM recyclebin WHERE id > ? ORDER BY id LIMIT %d', $batchSize),
+                [$last]
+            );
+
+            foreach ($rows as $row) {
+                $last = (int) $row['id'];
+                $item = RecyclebinItem::getById($last);
+                $file = $item?->getStorageFile();
+                if ($file === null || !$storage->fileExists($file)) {
+                    continue;
+                }
+
+                $payload = $storage->read($file);
+                if (!$this->rewriter->hasMarker($payload)) {
+                    continue;
+                }
+
+                $this->sweepPayload(
+                    $report,
+                    SweepContainer::RecycleBin,
+                    'recyclebin ' . $file,
+                    $payload,
+                    $write,
+                    static fn (): string => $storage->read($file),
+                    static fn (string $new) => $storage->write($file, $new)
+                );
+            }
+
+            $this->afterBatch(SweepContainer::RecycleBin);
+        } while (count($rows) === $batchSize);
+    }
+
+    private function sweepPayload(
+        SweepReport $report,
+        SweepContainer $container,
+        string $name,
+        string $payload,
+        bool $write,
+        callable $reread,
+        callable $store
+    ): void {
+        $result = $this->rewriter->rewriteSerialized($payload);
+        $failure = $result->failure;
+        $written = false;
+
+        if ($failure === null && $write && $result->rewritten > 0) {
+            // the payload is stored only if nobody wrote it since it was read
+            if ($reread() === $payload) {
+                $store($result->value);
+                $written = true;
+            } else {
+                $failure = 'the payload changed while the sweep ran';
+            }
+        }
+
+        if ($failure !== null) {
+            $report->fail($container, $name, $failure);
+        }
+        if ($failure !== null || (!$written && $result->rewritten > 0)) {
+            $report->add('left', $container);
+        }
+
+        $report->add('values', $container);
+        $report->add('rewritten', $container, $written ? 1 : 0);
+        $report->add('current', $container, $result->rewritten === 0 && $failure === null ? 1 : 0);
+        foreach (array_keys($written ? $result->keysAfter : $result->keysBefore) as $keyId) {
+            $report->require((string) $keyId, $container);
+        }
+    }
+
+    /**
+     * @param list<int|string> $objectIds
+     */
+    private function clearCaches(array $objectIds): void
+    {
+        if ($objectIds === []) {
+            return;
+        }
+
+        RuntimeCache::clear();
+        foreach (array_chunk($objectIds, 500) as $chunk) {
+            Cache::clearTags(array_map(static fn (int|string $id): string => Service::getElementCacheTag('object', $id), $chunk));
+        }
+    }
+
+    private function appendJournal(SweepReport $report, string $path, ?string $retiredSince): void
+    {
+        $from = $this->retiredKeyInUseSince($report, $path, $retiredSince);
+        $summary = $report->toArray();
+
+        $entry = [
+            'date' => date(DATE_ATOM),
+            'current_key_ids' => [$report->currentKeyId],
+            'retired_key_ids' => $report->retiredKeyIds,
+            'rewritten' => $summary['rewritten'],
+            'skipped' => $summary['skipped_count'],
+            'failed' => $report->failed,
+            'exposure_window' => ['from' => $from, 'to' => date('Y-m-d')],
+        ];
+
+        file_put_contents($path, json_encode($entry, JSON_THROW_ON_ERROR) . "\n", FILE_APPEND | LOCK_EX);
+    }
+
+    /**
+     * The date the retired key became the current one, which is where what it could read begins.
+     *
+     * `--retired-since` is the operator's answer and wins. Otherwise the only dated fact this instance
+     * holds about that key is the journal entry of the rotation that made it current, so the journal is
+     * read back for it; when there is none the window has no start and says so. The age of the oldest
+     * object is not a fact about the key: for every rotation after the first - where the retired key is
+     * the previous first key rather than the original secret - it claims an exposure longer than
+     * anything that was measured, which is the unsafe direction for the one question this journal is
+     * kept to answer.
+     */
+    private function retiredKeyInUseSince(SweepReport $report, string $path, ?string $retiredSince): ?string
+    {
+        if ($retiredSince !== null) {
+            return is_numeric($retiredSince) ? date('Y-m-d', (int) $retiredSince) : $retiredSince;
+        }
+
+        if ($report->retiredKeyIds === [] || !is_readable($path)) {
+            return null;
+        }
+
+        $since = null;
+        foreach (file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
+            $entry = json_decode($line, true);
+            $wasCurrent = is_array($entry) && is_array($entry['current_key_ids'] ?? null)
+                && array_intersect($entry['current_key_ids'], $report->retiredKeyIds) !== [];
+            $date = $wasCurrent ? strtotime((string) ($entry['date'] ?? '')) : false;
+
+            if ($date !== false) {
+                // the last such entry, which is the most recent rotation that made this key current
+                $since = date('Y-m-d', $date);
+            }
+        }
+
+        return $since;
+    }
+}

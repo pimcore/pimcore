@@ -13,14 +13,33 @@ declare(strict_types=1);
 
 namespace Pimcore\Tests\Model\DataType;
 
+use Closure;
+use Defuse\Crypto\Crypto;
+use Defuse\Crypto\Exception\CryptoException;
+use Defuse\Crypto\Key;
 use Pimcore;
+use Pimcore\Bundle\CoreBundle\Command\RotateEncryptionKeyCommand;
+use Pimcore\Cache;
+use Pimcore\Cache\RuntimeCache;
 use Pimcore\Db;
+use Pimcore\Encryption\EncryptionKeyProvider;
+use Pimcore\Encryption\KeyRotationSweeper;
+use Pimcore\Encryption\PayloadRewriter;
+use Pimcore\Encryption\SweepContainer;
 use Pimcore\Model\DataObject;
 use Pimcore\Model\DataObject\ClassDefinition;
+use Pimcore\Model\DataObject\ClassDefinition\Layout\Panel;
 use Pimcore\Model\DataObject\Classificationstore;
 use Pimcore\Model\DataObject\Data\BlockElement;
 use Pimcore\Model\DataObject\Data\EncryptedField as EncryptedValue;
+use Pimcore\Model\Element\Recyclebin\Item as RecyclebinItem;
+use Pimcore\Model\Element\Service as ElementService;
+use Pimcore\Model\Version;
+use Pimcore\Model\Version\Adapter\VersionStorageAdapterInterface;
 use Pimcore\Tests\Support\Test\ModelTestCase;
+use Pimcore\Tool\Storage;
+use RuntimeException;
+use Symfony\Component\Console\Tester\CommandTester;
 
 /**
  * An encrypted field in every container that can hold one.
@@ -115,7 +134,7 @@ class EncryptedFieldContainersTest extends ModelTestCase
         $this->tester->setupObjectbrick_EncryptedContainers();
     }
 
-    private function makeObject(string $key): DataObject\Concrete
+    private function makeObject(string $key, string $plain = 'plain-value'): DataObject\Concrete
     {
         /** @var DataObject\Concrete $object */
         $object = new DataObject\EncryptedContainers();
@@ -126,7 +145,7 @@ class EncryptedFieldContainersTest extends ModelTestCase
         $delegate = $this->blockDelegate();
 
         // Four containers take a plain string: the generated setter wraps it.
-        $object->setPlainEncrypted('plain-value');
+        $object->setPlainEncrypted($plain);
         $object->setLocalizedEncrypted('localized-value', 'en');
 
         $items = new DataObject\Fieldcollection();
@@ -178,9 +197,9 @@ class EncryptedFieldContainersTest extends ModelTestCase
         return $inner->getDelegate();
     }
 
-    private function csDelegate(): ClassDefinition\Data
+    private function csDelegate(?int $keyId = null): ClassDefinition\Data
     {
-        $key = Classificationstore\KeyConfig::getById($this->keyId);
+        $key = Classificationstore\KeyConfig::getById($keyId ?? $this->keyId);
         /** @var ClassDefinition\Data\EncryptedField $definition */
         $definition = Classificationstore\Service::getFieldDefinitionFromKeyConfig($key);
 
@@ -318,6 +337,694 @@ class EncryptedFieldContainersTest extends ModelTestCase
         $this->assertSame(
             $plain,
             \Defuse\Crypto\Crypto::decrypt($underOtherKey, $other, true)
+        );
+    }
+
+    // ---- key rotation -------------------------------------------------------------------------
+
+    private const SIX = [
+        SweepContainer::Object,
+        SweepContainer::LocalizedField,
+        SweepContainer::FieldCollection,
+        SweepContainer::ObjectBrick,
+        SweepContainer::Block,
+        SweepContainer::ClassificationStore,
+    ];
+
+    private string $old;
+
+    private string $new;
+
+    /** @var list<string> */
+    private array $tmpFiles = [];
+
+    /** @var list<string> */
+    private array $usedKeys = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->old = (string) Pimcore::getContainer()->getParameter('pimcore.encryption.secret');
+        $this->new = Key::createNewRandomKey()->saveToAsciiSafeString();
+    }
+
+    // every test writes under its own keys, so what it leaves would be unreadable to the next one
+    private function purge(): void
+    {
+        $this->ring(...array_unique([$this->new, $this->old, ...$this->usedKeys]));
+        foreach ((new DataObject\EncryptedContainers\Listing())->load() as $leftover) {
+            $leftover->delete();
+        }
+        foreach (Db::get()->fetchFirstColumn("SELECT id FROM versions WHERE ctype = 'object'") as $versionId) {
+            Version::getById((int) $versionId)?->delete();
+        }
+        foreach ((new RecyclebinItem\Listing())->load() as $item) {
+            $item->delete();
+        }
+    }
+
+    protected function tearDown(): void
+    {
+        $this->purge();
+        $this->provider()->resetNamespace(EncryptionKeyProvider::CORE_NAMESPACE);
+        array_map('unlink', array_filter($this->tmpFiles, 'file_exists'));
+        parent::tearDown();
+    }
+
+    private function provider(): EncryptionKeyProvider
+    {
+        return Pimcore::getContainer()->get(EncryptionKeyProvider::class);
+    }
+
+    private function ring(string ...$keys): void
+    {
+        $this->usedKeys = [...$this->usedKeys, ...$keys];
+        $this->provider()->registerNamespace(EncryptionKeyProvider::CORE_NAMESPACE, array_values($keys));
+        RuntimeCache::clear();
+    }
+
+    private function journal(): string
+    {
+        $path = sys_get_temp_dir() . '/rotation-' . bin2hex(random_bytes(4)) . '.journal';
+        $this->tmpFiles[] = $path;
+
+        return $path;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function plains(int $id): array
+    {
+        RuntimeCache::clear();
+        $object = DataObject::getById($id, ['force' => true]);
+
+        return [
+            'plain' => $this->plainOf($object->getPlainEncrypted()),
+            'localized' => $this->plainOf($object->getLocalizedEncrypted('en')),
+            'block' => $this->plainOf($object->getBlockEncrypted()[0]['inBlockEncrypted']->getData()),
+            'fieldcollection' => $this->plainOf($object->getFcsEncrypted()->get(0)->getFcEncryptedValue()),
+            'brick' => $this->plainOf($object->getBricksEncrypted()->getEncryptedContainersBrick()->getBrickEncryptedValue()),
+            'cs' => $this->plainOf($object->getCsEncrypted()->getLocalizedKeyValue($this->groupId, $this->keyId, 'en')),
+        ];
+    }
+
+    private function expectedPlains(string $plain = 'plain-value'): array
+    {
+        return [
+            'plain' => $plain,
+            'localized' => 'localized-value',
+            'block' => 'block-value',
+            'fieldcollection' => 'fieldcollection-value',
+            'brick' => 'brick-value',
+            'cs' => 'classificationstore-value',
+        ];
+    }
+
+    /**
+     * @return array<string, string> the stored bytes of the six data containers
+     */
+    private function storedBytes(int $id): array
+    {
+        $classId = ClassDefinition::getByName('encryptedContainers')->getId();
+        $db = Db::get();
+
+        return [
+            'plain' => (string) $db->fetchOne("SELECT plainEncrypted FROM object_store_{$classId} WHERE oo_id = ?", [$id]),
+            'block' => (string) $db->fetchOne("SELECT blockEncrypted FROM object_store_{$classId} WHERE oo_id = ?", [$id]),
+            'localized' => (string) $db->fetchOne("SELECT localizedEncrypted FROM object_localized_data_{$classId} WHERE ooo_id = ? AND language = 'en'", [$id]),
+            'fieldcollection' => (string) $db->fetchOne("SELECT fcEncryptedValue FROM object_collection_EncryptedContainersFc_{$classId} WHERE id = ?", [$id]),
+            'brick' => (string) $db->fetchOne("SELECT brickEncryptedValue FROM object_brick_store_EncryptedContainersBrick_{$classId} WHERE id = ?", [$id]),
+            'cs' => (string) $db->fetchOne("SELECT value FROM object_classificationstore_data_{$classId} WHERE id = ? AND keyId = ?", [$id, $this->keyId]),
+        ];
+    }
+
+    private function sweeper(?Closure $afterBatch = null, ?PayloadRewriter $rewriter = null): KeyRotationSweeper
+    {
+        $container = Pimcore::getContainer();
+
+        return new class(Db::get(), $this->provider(), $rewriter ?? $container->get(PayloadRewriter::class), $container->get(VersionStorageAdapterInterface::class), $afterBatch) extends KeyRotationSweeper {
+            public function __construct($db, $provider, $rewriter, $versions, private readonly ?Closure $hook)
+            {
+                parent::__construct($db, $provider, $rewriter, $versions);
+            }
+
+            protected function afterBatch(SweepContainer $container): void
+            {
+                if ($this->hook !== null) {
+                    ($this->hook)($container);
+                }
+            }
+        };
+    }
+
+    private function recycle(DataObject\AbstractObject $object): RecyclebinItem
+    {
+        RecyclebinItem::create($object);
+
+        return RecyclebinItem::getById((int) Db::get()->fetchOne('SELECT MAX(id) FROM recyclebin'));
+    }
+
+    private function versionPayload(int $objectId): string
+    {
+        $id = (int) Db::get()->fetchOne("SELECT MAX(id) FROM versions WHERE cid = ? AND ctype = 'object'", [$objectId]);
+
+        return (string) Pimcore::getContainer()->get(VersionStorageAdapterInterface::class)->loadMetaData(Version::getById($id));
+    }
+
+    private function sumOf(array $perContainer, array $containers = self::SIX): int
+    {
+        return array_sum(array_map(static fn (SweepContainer $c): int => $perContainer[$c->value], $containers));
+    }
+
+    public function testEveryValueWrittenUnderARetiredKeyStillReadsWhileItIsInTheRing(): void
+    {
+        $this->ring($this->old);
+        $object = $this->makeObject('ring-reads');
+
+        $this->ring($this->new, $this->old);
+
+        $this->assertSame($this->expectedPlains(), $this->plains($object->getId()));
+    }
+
+    /**
+     * The default instance: no data-key variable set anywhere. The ring the container hands out is the
+     * instance secret alone, which is what makes this change invisible to an instance that configures
+     * nothing.
+     */
+    public function testWithoutTheDataKeysVariableTheCoreRingIsTheInstanceSecretAlone(): void
+    {
+        $this->provider()->resetNamespace(EncryptionKeyProvider::CORE_NAMESPACE);
+        $ring = $this->provider()->getRing();
+
+        $this->assertCount(1, $ring);
+        $this->assertSame($this->old, $ring[0]->getKey()->saveToAsciiSafeString());
+        $this->assertSame($ring[0]->getId(), $this->provider()->getCurrentKey()->getId());
+
+        // and a value still round-trips with nothing registered at all
+        $object = $this->makeObject('default-ring');
+        $this->assertSame($this->expectedPlains(), $this->plains($object->getId()));
+    }
+
+    public function testASaveUnderARingOfTwoIsStoredUnderTheNewKeyOnly(): void
+    {
+        $this->ring($this->new, $this->old);
+        $object = $this->makeObject('written-under-new');
+
+        $this->assertStoredUnderTheNewKeyAlone($object->getId());
+    }
+
+    /**
+     * Every stored value of the six containers reads under the new key and under no other. Asserted
+     * both of a fresh save under a ring of two and of what a sweep left behind, because they are the
+     * same claim about the same bytes.
+     */
+    private function assertStoredUnderTheNewKeyAlone(int $id): void
+    {
+        foreach ($this->storedBytes($id) as $container => $stored) {
+            // the stored plaintext is the delegate's resource form; for the inputs here it is the string itself
+            $hex = in_array($container, ['block', 'cs'], true);
+            if ($hex) {
+                preg_match('/' . self::DEFUSE_HEADER_HEX . '[0-9a-f]+/', $stored, $m);
+                $stored = (string) $m[0];
+            }
+            $this->assertSame(
+                $this->expectedPlains()[$container],
+                Crypto::decrypt($stored, Key::loadFromAsciiSafeString($this->new), !$hex),
+                $container
+            );
+
+            try {
+                Crypto::decrypt($stored, Key::loadFromAsciiSafeString($this->old), !$hex);
+                $this->fail($container . ' must not decrypt with the old key');
+            } catch (CryptoException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    public function testASweepRewritesAllSixContainersAndTheyReadUnderTheNewKeyAlone(): void
+    {
+        $this->ring($this->old);
+        $object = $this->makeObject('sweep-six');
+        $id = $object->getId();
+        // recycled, not deleted: the recyclebin row is what makes the date assertion below bite
+        $this->recycle($object);
+        $before = $this->storedBytes($id);
+        $modified = Db::get()->fetchOne('SELECT modificationDate FROM objects WHERE id = ?', [$id]);
+        $versions = Db::get()->fetchOne('SELECT COUNT(*) FROM versions');
+        $recycle = Db::get()->fetchAllAssociative('SELECT id, date FROM recyclebin');
+        $this->assertNotSame([], $recycle);
+
+        $this->ring($this->new, $this->old);
+        $report = $this->sweeper()->sweep(journalPath: $this->journal())->toArray();
+        $oldId = $report['retired_key_ids'][0];
+
+        $this->assertSame(6, $this->sumOf($report['rewritten']));
+        $this->assertSame(1, $report['rewritten']['block']);
+        $this->assertSame(1, $report['rewritten']['classificationstore']);
+        $this->assertSame($modified, Db::get()->fetchOne('SELECT modificationDate FROM objects WHERE id = ?', [$id]));
+        $this->assertSame($versions, Db::get()->fetchOne('SELECT COUNT(*) FROM versions'));
+        $this->assertSame($recycle, Db::get()->fetchAllAssociative('SELECT id, date FROM recyclebin'));
+        $this->assertNotSame($before, $this->storedBytes($id));
+
+        // the retirement answer: every container, not the six data ones alone
+        $this->assertSame(
+            array_fill_keys(array_map(static fn (SweepContainer $c): string => $c->value, SweepContainer::cases()), 0),
+            $report['requires_key'][$oldId],
+            'after a clean sweep nothing in any container still needs the retired key'
+        );
+
+        $this->assertStoredUnderTheNewKeyAlone($id);
+
+        $this->ring($this->new);
+        $this->assertSame($this->expectedPlains(), $this->plains($id));
+    }
+
+    public function testAVersionSweptUnderANewKeyKeepsItsLengthAndReadsUnderItAlone(): void
+    {
+        $this->ring($this->old);
+        $object = $this->makeObject('sweep-version');
+        $length = strlen($this->versionPayload($object->getId()));
+        $this->assertStringContainsString(PayloadRewriter::MARKER, $this->versionPayload($object->getId()));
+
+        $this->ring($this->new, $this->old);
+        $report = $this->sweeper()->sweep(journalPath: $this->journal())->toArray();
+
+        $this->assertGreaterThanOrEqual(1, $report['rewritten']['version']);
+        $this->assertSame($length, strlen($this->versionPayload($object->getId())));
+
+        $this->ring($this->new);
+        $id = (int) Db::get()->fetchOne("SELECT MAX(id) FROM versions WHERE cid = ? AND ctype = 'object'", [$object->getId()]);
+        $data = Version::getById($id)->getData();
+        $this->assertSame('plain-value', $this->plainOf($data->getPlainEncrypted()));
+    }
+
+    public function testARecycleBinItemIsSweptByTheSameRewriterAndRestores(): void
+    {
+        $this->ring($this->old);
+        $object = $this->makeObject('sweep-recycle');
+        $id = $object->getId();
+        $item = $this->recycle($object);
+        $file = $item->getStorageFile();
+        $storage = Storage::get('recycle_bin');
+        $length = strlen($storage->read($file));
+        $object->delete();
+
+        // a second item holding no encrypted field: its payload carries no marker and must be left alone
+        $plain = new DataObject\Folder();
+        $plain->setParentId(1);
+        $plain->setKey('recycle-without-encryption');
+        $plain->save();
+        $plainFile = $this->recycle($plain)->getStorageFile();
+        $plainBefore = $storage->read($plainFile);
+        $plain->delete();
+
+        $this->ring($this->new, $this->old);
+        $report = $this->sweeper()->sweep(journalPath: $this->journal())->toArray();
+
+        $this->assertSame(1, $report['rewritten']['recyclebin']);
+        $this->assertSame($length, strlen($storage->read($file)));
+        $this->assertSame($plainBefore, $storage->read($plainFile), 'a payload with no marker must be byte-identical');
+        // the six-container field count is the data tables' alone
+        $this->assertSame(0, $this->sumOf($report['rewritten']));
+
+        $this->ring($this->new);
+        RecyclebinItem::getById($item->getId())->restore();
+        $this->assertSame($this->expectedPlains(), $this->plains($id));
+    }
+
+    public function testAPayloadWhoseSlotDoesNotReadBackIsLeftIdenticalAndTheCommandExitsNonZero(): void
+    {
+        $this->ring($this->old);
+        $first = $this->makeObject('payload-a', 'plain-a');
+        $second = $this->makeObject('payload-b', 'plain-poison');
+        $third = $this->makeObject('payload-c', 'plain-c');
+        $untouched = $this->versionPayload($second->getId());
+
+        $this->ring($this->new, $this->old);
+        $rewriter = new class($this->provider()) extends PayloadRewriter {
+            protected function encryptUnderCurrentKey(string $plain, bool $rawBinary, string $namespace): string
+            {
+                return parent::encryptUnderCurrentKey(
+                    str_contains($plain, 'plain-poison') ? str_repeat('x', strlen($plain)) : $plain,
+                    $rawBinary,
+                    $namespace
+                );
+            }
+        };
+        $journal = $this->journal();
+        $command = new RotateEncryptionKeyCommand($this->sweeper(null, $rewriter), $this->provider());
+        $tester = new CommandTester($command);
+        $exit = $tester->execute(['--journal' => $journal, '--json' => true]);
+
+        $this->assertNotSame(0, $exit);
+        $this->assertSame($untouched, $this->versionPayload($second->getId()));
+        $this->assertStringContainsString('"version', $tester->getDisplay());
+        $this->assertStringContainsString('does not decrypt back', $tester->getDisplay());
+        $this->assertStringContainsString('failed', (string) file_get_contents($journal));
+        $this->assertStringNotContainsString(PayloadRewriter::MARKER . 'x', $this->versionPayload($first->getId()));
+
+        $this->ring($this->new);
+        $this->assertSame('plain-a', $this->plains($first->getId())['plain']);
+        $this->assertSame('plain-c', $this->plains($third->getId())['plain']);
+    }
+
+    /**
+     * The same read-back check over the other payload container, so that "one rewriter serves both" is
+     * pinned rather than asserted of versions alone.
+     */
+    public function testACorruptRecycleBinPayloadIsLeftIdenticalWhileTheOthersAreRewritten(): void
+    {
+        $this->ring($this->old);
+        $storage = Storage::get('recycle_bin');
+        $files = [];
+        foreach (['plain-a', 'plain-poison', 'plain-c'] as $plain) {
+            $object = $this->makeObject('recycle-' . $plain, $plain);
+            $files[$plain] = $this->recycle($object)->getStorageFile();
+            // deleted, so the only thing left carrying the marker is the recycle bin payload
+            $object->delete();
+        }
+        $before = array_map(static fn (string $file): string => $storage->read($file), $files);
+
+        $this->ring($this->new, $this->old);
+        $journal = $this->journal();
+        $command = new RotateEncryptionKeyCommand($this->sweeper(null, $this->poisoningRewriter()), $this->provider());
+        $tester = new CommandTester($command);
+        $exit = $tester->execute(['--journal' => $journal, '--json' => true]);
+
+        $this->assertNotSame(0, $exit);
+        $this->assertSame($before['plain-poison'], $storage->read($files['plain-poison']));
+        $this->assertNotSame($before['plain-a'], $storage->read($files['plain-a']));
+        $this->assertNotSame($before['plain-c'], $storage->read($files['plain-c']));
+        $summary = json_decode($tester->getDisplay(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame(2, $summary['rewritten']['recyclebin']);
+        $this->assertSame(1, $summary['left_with_older_key']['recyclebin']);
+        // the failing payload is named by its own storage file, in the output and in the journal
+        $this->assertStringContainsString(basename($files['plain-poison']), $tester->getDisplay());
+        $this->assertStringContainsString('does not decrypt back', $tester->getDisplay());
+        $this->assertStringContainsString('recyclebin', (string) file_get_contents($journal));
+    }
+
+    private function poisoningRewriter(): PayloadRewriter
+    {
+        return new class($this->provider()) extends PayloadRewriter {
+            protected function encryptUnderCurrentKey(string $plain, bool $rawBinary, string $namespace): string
+            {
+                return parent::encryptUnderCurrentKey(
+                    str_contains($plain, 'plain-poison') ? str_repeat('x', strlen($plain)) : $plain,
+                    $rawBinary,
+                    $namespace
+                );
+            }
+        };
+    }
+
+    public function testSweepingWithoutPayloadsLeavesThemAndReportsHowManyWereLeft(): void
+    {
+        $this->ring($this->old);
+        $object = $this->makeObject('skip-payloads');
+        $item = $this->recycle($object);
+        $version = $this->versionPayload($object->getId());
+        $recycle = Storage::get('recycle_bin')->read($item->getStorageFile());
+
+        $this->ring($this->new, $this->old);
+        $report = $this->sweeper()->sweep(skipPayloads: true, journalPath: $this->journal())->toArray();
+        $oldId = $report['retired_key_ids'][0];
+
+        $this->assertSame($version, $this->versionPayload($object->getId()));
+        $this->assertSame($recycle, Storage::get('recycle_bin')->read($item->getStorageFile()));
+        $this->assertGreaterThanOrEqual(1, $report['left_with_older_key']['version']);
+        $this->assertGreaterThanOrEqual(1, $report['left_with_older_key']['recyclebin']);
+        $this->assertSame(6, $this->sumOf($report['rewritten']));
+        $this->assertSame(0, $this->sumOf($report['requires_key'][$oldId]));
+        $this->assertGreaterThanOrEqual(1, $report['requires_key'][$oldId]['version']);
+        $this->assertGreaterThanOrEqual(1, $report['requires_key'][$oldId]['recyclebin']);
+    }
+
+    public function testASweepInterruptedAfterABatchIsFinishedByRunningItAgain(): void
+    {
+        $this->ring($this->old);
+        $object = $this->makeObject('interrupted');
+
+        $this->ring($this->new, $this->old);
+        $seen = 0;
+
+        try {
+            $this->sweeper(function () use (&$seen): void {
+                if (++$seen === 1) {
+                    throw new RuntimeException('stop after the first batch');
+                }
+            })->sweep(batchSize: 1, journalPath: $this->journal());
+            $this->fail('the hook must stop the sweep');
+        } catch (RuntimeException) {
+            $this->addToAssertionCount(1);
+        }
+        $this->assertSame($this->expectedPlains(), $this->plains($object->getId()));
+
+        $this->sweeper()->sweep(batchSize: 1, journalPath: $this->journal());
+        $stored = $this->storedBytes($object->getId());
+        $again = $this->sweeper()->sweep(batchSize: 1, journalPath: $this->journal())->toArray();
+
+        $this->assertSame(0, $this->sumOf($again['rewritten']));
+        $this->assertSame(0, $again['rewritten']['version']);
+        $this->assertSame(1, $again['already_current']['block']);
+        $this->assertSame($stored, $this->storedBytes($object->getId()));
+    }
+
+    public function testADryRunWritesNothingAndReportsTheInstanceCounts(): void
+    {
+        $this->ring($this->old);
+        $object = $this->makeObject('dry-run');
+        $before = $this->storedBytes($object->getId());
+        $version = $this->versionPayload($object->getId());
+        $recycleFile = $this->recycle($object)->getStorageFile();
+        $recycle = Storage::get('recycle_bin')->read($recycleFile);
+        $journal = $this->journal();
+
+        $this->ring($this->new, $this->old);
+        $report = $this->sweeper()->sweep(dryRun: true, journalPath: $journal)->toArray();
+
+        $this->assertFileDoesNotExist($journal);
+        $this->assertSame($before, $this->storedBytes($object->getId()));
+        $this->assertSame($version, $this->versionPayload($object->getId()));
+        $this->assertSame($recycle, Storage::get('recycle_bin')->read($recycleFile));
+        $this->assertSame(0, $this->sumOf($report['rewritten'], SweepContainer::cases()));
+        $this->assertGreaterThanOrEqual(6, $this->sumOf($report['definitions']));
+        $this->assertGreaterThanOrEqual(6, $this->sumOf($report['values']));
+        $this->assertGreaterThanOrEqual(1, $report['values']['version']);
+        $this->assertGreaterThanOrEqual(1, $report['values']['recyclebin']);
+        // the dependency report is what the dry run is read for: both payload containers still need the old key
+        $this->assertGreaterThanOrEqual(1, $report['requires_key'][$report['retired_key_ids'][0]]['recyclebin']);
+    }
+
+    /**
+     * A class field saved straight from PHP objects persists `delegate => NULL` — the import path is the
+     * only thing that wires a delegate — so this is the shape a real instance carries, not an invented one.
+     */
+    private function classWithANullDelegateField(string $name): ClassDefinition
+    {
+        $field = new ClassDefinition\Data\EncryptedField();
+        $field->setName('nullDelegateEncrypted');
+        $field->setDelegateDatatype('input');
+
+        $layout = new Panel('root');
+        $layout->addChild($field);
+
+        $class = new ClassDefinition();
+        $class->setName($name);
+        $class->setLayoutDefinitions($layout);
+        $class->save();
+
+        $this->assertNull($class->getFieldDefinition('nullDelegateEncrypted')->getDelegate());
+
+        return $class;
+    }
+
+    public function testADefinitionWithoutADelegateIsSkippedAndCountedWhileTheRestIsRewritten(): void
+    {
+        $this->ring($this->old);
+        $object = $this->makeObject('malformed');
+        $nullDelegate = $this->classWithANullDelegateField('encryptedNullDelegate');
+        $broken = new Classificationstore\KeyConfig();
+        $broken->setStoreId($this->storeId);
+        $broken->setName('csBroken');
+        $broken->setEnabled(true);
+        $broken->setType('encryptedField');
+        $definition = new ClassDefinition\Data\EncryptedField();
+        $definition->setName('csBroken');
+        $definition->setDelegateDatatype('input');
+        $delegate = new ClassDefinition\Data\Input();
+        $delegate->setName('csBroken');
+        $definition->setDelegate($delegate);
+        $broken->setDefinition(json_encode($definition));
+        $broken->save();
+
+        $relation = new Classificationstore\KeyGroupRelation();
+        $relation->setGroupId($this->groupId);
+        $relation->setKeyId($broken->getId());
+        $relation->setSorter(2);
+        $relation->save();
+
+        // a value written while the definition was still healthy: this is what goes on needing the old key
+        $store = $object->getCsEncrypted();
+        $store->setLocalizedKeyValue(
+            $this->groupId,
+            $broken->getId(),
+            new EncryptedValue($this->csDelegate($broken->getId()), 'broken-key-value'),
+            'en'
+        );
+        $object->setCsEncrypted($store);
+        $object->save();
+
+        Db::get()->executeStatement("UPDATE classificationstore_keys SET definition = JSON_REMOVE(definition, '$.delegate') WHERE id = ?", [$broken->getId()]);
+        $storedBefore = json_decode((string) Db::get()->fetchOne('SELECT definition FROM classificationstore_keys WHERE id = ?', [$broken->getId()]), true);
+        $this->assertArrayNotHasKey('delegate', $storedBefore);
+        $classId = ClassDefinition::getByName('encryptedContainers')->getId();
+
+        try {
+            $this->ring($this->new, $this->old);
+            $report = $this->sweeper()->sweep(journalPath: $this->journal())->toArray();
+        } finally {
+            // the row goes before the key, so nothing later reads a value whose key config is gone
+            Db::get()->executeStatement(
+                sprintf('DELETE FROM object_classificationstore_data_%s WHERE keyId = ?', $classId),
+                [$broken->getId()]
+            );
+            $relation->delete();
+            $broken->delete();
+            $nullDelegate->delete();
+        }
+
+        $oldId = $report['retired_key_ids'][0];
+
+        // two malformed definitions, each skipped, counted and named: the class field and the store key
+        $this->assertSame(2, $this->sumOf($report['skipped_count'], SweepContainer::cases()));
+        $this->assertSame(1, $report['skipped_count']['classificationstore']);
+        $this->assertSame(1, $report['skipped_count']['object']);
+        $this->assertStringContainsString('csBroken', json_encode($report['skipped']));
+        $this->assertStringContainsString('nullDelegateEncrypted', json_encode($report['skipped']));
+
+        $this->assertSame(6, $this->sumOf($report['rewritten']));
+        $this->assertSame([], $report['failed']);
+        // and the value under the skipped definition is still counted against the retired key
+        $this->assertGreaterThanOrEqual(1, $report['requires_key'][$oldId]['classificationstore']);
+
+        $this->ring($this->new);
+        $this->assertSame($this->expectedPlains(), $this->plains($object->getId()));
+    }
+
+    public function testEachRunAppendsOneJournalEntry(): void
+    {
+        $this->ring($this->old);
+        $this->makeObject('journal');
+        $journal = $this->journal();
+
+        $this->ring($this->new, $this->old);
+        $this->sweeper()->sweep(journalPath: $journal);
+        $first = file($journal, FILE_IGNORE_NEW_LINES);
+        $this->sweeper()->sweep(journalPath: $journal);
+        $lines = file($journal, FILE_IGNORE_NEW_LINES);
+
+        $this->assertCount(2, $lines);
+        $this->assertSame($first[0], $lines[0]);
+        $entry = json_decode($lines[1], true);
+        $this->assertNotFalse(strtotime($entry['date']));
+        $this->assertCount(1, $entry['current_key_ids']);
+        $this->assertCount(1, $entry['retired_key_ids']);
+        $this->assertCount(8, $entry['rewritten']);
+        $this->assertCount(8, $entry['skipped']);
+        $this->assertArrayHasKey('from', $entry['exposure_window']);
+        $this->assertArrayHasKey('to', $entry['exposure_window']);
+    }
+
+    /**
+     * The persistent element cache is disabled for model tests, so it is turned on around this one
+     * deliberately: with it off nothing is ever cached and the eviction below could not fail.
+     */
+    public function testASweepClearsTheElementCacheOfTheObjectsItRewrote(): void
+    {
+        $this->ring($this->old);
+        $object = $this->makeObject('cached');
+        $cacheKey = ElementService::getElementCacheTag('object', $object->getId());
+
+        $this->forceSavingAndLoadingFromCache($object, function () use ($cacheKey): void {
+            $this->assertNotFalse(Cache::load($cacheKey), 'the object must be cached before the sweep');
+
+            $this->ring($this->new, $this->old);
+            $this->sweeper()->sweep(journalPath: $this->journal());
+
+            $this->assertFalse(
+                Cache::load($cacheKey),
+                'a cached copy carrying only old-key ciphertext must not outlive the sweep'
+            );
+        });
+
+        $this->ring($this->new);
+        $this->assertSame($this->expectedPlains(), $this->plains($object->getId()));
+    }
+
+    /**
+     * A run that writes nothing still has to evict what it read. This is the second half of the
+     * interrupted run: the run that died clears nothing at its end, and the run that finishes it finds
+     * every row already current — so with eviction driven by what a run WROTE, a cached copy holding
+     * only the retired key's ciphertext outlives the pair of runs that together report a clean sweep.
+     */
+    public function testARunThatRewroteNothingStillEvictsTheObjectsItVisited(): void
+    {
+        $this->ring($this->old);
+        $object = $this->makeObject('cached-converged');
+        $cacheKey = ElementService::getElementCacheTag('object', $object->getId());
+
+        $this->ring($this->new, $this->old);
+        $this->sweeper()->sweep(journalPath: $this->journal());
+
+        $this->forceSavingAndLoadingFromCache($object, function () use ($cacheKey): void {
+            $this->assertNotFalse(Cache::load($cacheKey), 'the object must be cached before the second run');
+
+            $report = $this->sweeper()->sweep(journalPath: $this->journal())->toArray();
+
+            $this->assertSame(0, $this->sumOf($report['rewritten']), 'the sweep has converged, so this run writes nothing');
+            $this->assertFalse(
+                Cache::load($cacheKey),
+                'a run that found everything current must still evict the copies it visited'
+            );
+        });
+
+        $this->ring($this->new);
+        $this->assertSame($this->expectedPlains(), $this->plains($object->getId()));
+    }
+
+    /**
+     * The window the journal claims for a retired key starts where this instance can show it started:
+     * the rotation that made that key current, which is the entry the previous run wrote. Nothing here
+     * dates the key the FIRST rotation retires, so that entry carries no start at all — the age of the
+     * oldest object is not a fact about a key.
+     */
+    public function testTheExposureWindowStartsAtTheRotationThatMadeTheRetiredKeyCurrent(): void
+    {
+        $journal = $this->journal();
+        $third = Key::createNewRandomKey()->saveToAsciiSafeString();
+
+        $this->ring($this->old);
+        $this->makeObject('exposure-window');
+
+        $this->ring($this->new, $this->old);
+        $this->sweeper()->sweep(journalPath: $journal);
+
+        $this->ring($third, $this->new);
+        $this->sweeper()->sweep(journalPath: $journal);
+
+        [$first, $second] = array_map(
+            static fn (string $line): array => json_decode($line, true, 512, JSON_THROW_ON_ERROR),
+            file($journal, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES)
+        );
+
+        $this->assertNull($first['exposure_window']['from'], 'nothing dates the key the first rotation retires');
+        $this->assertSame(
+            date('Y-m-d', (int) strtotime($first['date'])),
+            $second['exposure_window']['from'],
+            'the retired key became current with the rotation the first entry records'
         );
     }
 }

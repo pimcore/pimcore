@@ -1,0 +1,49 @@
+# Rotating the Data Key of Encrypted Fields
+
+Encrypted fields are encrypted with a *data key*. By default that is `pimcore.encryption.secret`. To rotate it,
+set `PIMCORE_ENCRYPTION_DATA_KEYS` to a ring of Defuse keys, separated by commas. The **first key writes**, every key in the
+ring **reads**. The instance secret itself is not changed by this: it stays what it is and keeps binding the product key
+to the instance.
+
+## Procedure
+
+> Rotation does not undo a leak. A key that was exposed has decrypted everything it ever could have. Rotating only
+> limits what a key obtained *later* can read. Before you start, read
+> [what stays readable with the retired key](#what-stays-readable-with-the-retired-key).
+
+1. Generate the new key with `vendor/bin/generate-defuse-key`.
+2. Set `PIMCORE_ENCRYPTION_DATA_KEYS=<new>,<old>` (the old key is `pimcore.encryption.secret` or the previous first key). From
+   now on everything is written under the new key and everything written under the old one still reads.
+3. Look first: `bin/console pimcore:encryption:rotate --dry-run --json` writes nothing and reports the encrypted-field
+   definitions, the values and payloads that hold ciphertext and, per key and container, how many values still need it.
+4. Run `bin/console pimcore:encryption:rotate`. It rewrites in place, without saving any element: no modification date moves
+   and no version is added. It can be stopped and started again at any point; a value that is under the new key already is
+   left alone.
+5. Read the report. The old key can be removed from the ring once its count is zero for **every** container: `object`,
+   `localizedfield`, `fieldcollection`, `objectbrick`, `block`, `classificationstore`, `version` and `recyclebin`.
+   A payload the sweep could not verify is left untouched, named in the output and in the journal, and makes the command exit
+   non-zero. A definition that is malformed (a field without a delegate, a Classification Store key without a delegate) is
+   skipped and counted, and the values under it keep needing their key.
+
+Keys are never passed on the command line. They come from the environment, or from a file given with `--keys-file`
+that only its owner may read (`chmod 600`); the file is refused by name otherwise. `--skip-payloads` leaves versions and
+recycle bin items as they are and reports how many of each still carry an older key.
+
+Every run appends one entry to the journal (`var/log/encryption-key-rotation.journal`, or `--journal`): the date, the key ids
+that were current and retired, what was rewritten and skipped per container and the period the retired key was in use. That
+period starts at `--retired-since` when you pass it, otherwise at the date of the rotation that made the retired key current,
+read back from this journal — and at `null` when the journal does not hold that rotation. The age of the oldest object is not
+evidence about when a key became current, so it is never used: for the first rotation of an instance, pass `--retired-since`.
+
+## What stays readable with the retired key
+
+The sweep rewrites the live database, versions and the recycle bin. It cannot reach anything that is a copy:
+
+- backups
+- binary logs
+- replicas
+- filesystem snapshots
+- version payloads that were not swept (`--skip-payloads`, or reported as left)
+
+Whoever holds the retired key and one of these can still read what was in them. Treat those copies as exposed until they
+are expired, and do not remove the retired key from your key management until you have decided that.

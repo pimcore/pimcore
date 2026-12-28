@@ -114,7 +114,7 @@ Key generation:
 
 #### Strict Mode
 
-In strict mode (which is the default) an exception is thrown if existing data cannot be decrypted (e.g. because of a key change).
+In strict mode (which is the default) an exception is thrown if existing data cannot be decrypted, e.g. because the key it was written with is no longer in the key ring. A key change does not cause this as long as the previous key stays in the ring, see [Rotating the data key](66_Encryption_Key_Rotation.md).
 You can switch this off by calling
 
 ```php
