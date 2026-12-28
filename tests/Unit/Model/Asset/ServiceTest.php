@@ -15,8 +15,10 @@ namespace Pimcore\Tests\Unit\Model\Asset;
 
 use League\Flysystem\FilesystemOperator;
 use Pimcore;
+use Pimcore\Cache\RuntimeCache;
 use Pimcore\Model\Asset\Image\ThumbnailInterface;
 use Pimcore\Model\Asset\Service;
+use Pimcore\Model\Asset\Video;
 use Pimcore\Tests\Support\Test\TestCase;
 use Pimcore\Tool\Storage;
 use Psr\Container\ContainerInterface;
@@ -216,6 +218,9 @@ class ServiceTest extends TestCase
             'encoded dot segments' => ['/image-thumb__1__thumb/%2e%2e/%2e%2e/config/system.yml'],
             'literal dot segments' => ['/image-thumb__1__thumb/../../../config/system.yml'],
             'backslash segments' => ['/image-thumb__1__thumb/..%5C..%5Cconfig%5Csystem.yml'],
+            'encoded backslash after folder' => ['/protected%5Cfolder/1/image-thumb__1__thumb/a.jpg'],
+            'literal backslash after folder' => ['/protected\folder/1/image-thumb__1__thumb/a.jpg'],
+            'empty interior segment' => ['/protected//folder/1/image-thumb__1__thumb/a.jpg'],
             'nul byte' => ['/image-thumb__1__thumb/foo.jpg%00.png'],
         ];
     }
@@ -223,7 +228,8 @@ class ServiceTest extends TestCase
     public function testGetStreamedResponseForThumbnailStillStreamsEncodedFilename(): void
     {
         $prefix = (string) Pimcore\Config::getSystemConfiguration('assets')['frontend_prefixes']['thumbnail'];
-        $path = '/1/image-thumb__1__thumb/my file ä.jpg';
+        $this->registerRootVideoAsset(987001);
+        $path = '/987001/video-thumb__987001__thumb/my file ä.jpg';
         $uri = $prefix . implode('/', array_map('rawurlencode', explode('/', $path)));
 
         $stream = fopen('php://memory', 'r+');
@@ -239,6 +245,8 @@ class ServiceTest extends TestCase
         $response = $this->withThumbnailStorage($storageMock, fn () => Service::getStreamedResponseForThumbnail([
             'type' => 'video',
             'asset' => null,
+            'asset_id' => 987001,
+            'thumbnail_name' => 'thumb',
         ], $uri));
 
         $this->assertInstanceOf(StreamedResponse::class, $response);
@@ -290,7 +298,8 @@ class ServiceTest extends TestCase
     {
         foreach (['image/svg+xml', 'text/xml', 'text/plain'] as $mime) {
             $prefix = (string) Pimcore\Config::getSystemConfiguration('assets')['frontend_prefixes']['thumbnail'];
-            $path = '/1/image-thumb__1__thumb/vector.svg';
+            $this->registerRootVideoAsset(987002);
+            $path = '/987002/video-thumb__987002__thumb/vector.svg';
             $stream = fopen('php://memory', 'r+');
             fwrite($stream, '<svg/>');
             rewind($stream);
@@ -303,12 +312,22 @@ class ServiceTest extends TestCase
             $response = $this->withThumbnailStorage($storageMock, fn () => Service::getStreamedResponseForThumbnail([
                 'type' => 'video',
                 'asset' => null,
+                'asset_id' => 987002,
+                'thumbnail_name' => 'thumb',
             ], $prefix . $path));
 
             $this->assertInstanceOf(StreamedResponse::class, $response);
             $this->assertStringContainsString('sandbox', (string) $response->headers->get('Content-Security-Policy'));
             $this->assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));
         }
+    }
+
+    private function registerRootVideoAsset(int $id): void
+    {
+        $asset = new Video();
+        $asset->setId($id);
+        $asset->setPath('/');
+        RuntimeCache::set('asset_' . $id, $asset);
     }
 
     /**

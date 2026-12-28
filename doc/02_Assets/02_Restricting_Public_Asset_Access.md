@@ -73,6 +73,10 @@ are no longer delivered via the web server. As a consequence, direct download li
 Pimcore-generated img tags for thumbnails cannot be used. All delivery of these assets
 must be done manually via a custom controller action.
 
+The web server rules above match the canonical spelling of the path. Pimcore itself only delivers a
+cached thumbnail when the request path is the canonical storage path of the thumbnail's asset, and
+rejects non-canonical thumbnail request paths.
+
 
 ## Option 2 - Checking Permissions Before Delivery
 
