@@ -217,6 +217,34 @@ class DocumentEngineKeyRotationTest extends AbstractBatchedRelationTest
     }
 
     /**
+     * The precondition both tests below rest on, and that neither of them could state: the write
+     * actually put the wrapped secret in the document, encrypted.
+     *
+     * `assertStringNotContainsString(SECRET, ...)` cannot say it alone. A document that never
+     * received the value contains the secret exactly as little as one that encrypted it, and
+     * {@see self::storedDocument()} answers `''` for an object carrying no document row at all - so
+     * a write that stored nothing passes that assertion, and the sweep assertions then report zero
+     * without saying which half of the test is at fault: the store that was asked to hold the
+     * value, or the sweep that was asked to find it.
+     *
+     * So the value is read back through the store first, under the key that wrote it - still the
+     * current key at this point - and only then is the stored form required to hold no plaintext.
+     */
+    private function assertWrappedSecretIsStored(Classificationstore\KeyConfig $key): void
+    {
+        $values = $this->reloadStore()->getKeyValues($this->group->getId(), $key->getId());
+
+        $this->assertCount(1, $values, 'the wrapped secret reached the store');
+        $this->assertInstanceOf(EncryptedField::class, $values[0]);
+        $this->assertSame(self::SECRET, $values[0]->getPlain(), 'and reads back under the key that wrote it');
+
+        $document = $this->storedDocument();
+
+        $this->assertNotSame('', $document, 'the store it reached is a document row');
+        $this->assertStringNotContainsString(self::SECRET, $document, 'the secret is stored encrypted');
+    }
+
+    /**
      * A `multiValue` key declares the variants its values may carry and nothing about the values
      * themselves - what a slot holds is a value of the inner type - so a key wrapping an
      * `encryptedField` stores ciphertext while its own type is `multiValue`. A discovery reading the
@@ -232,7 +260,7 @@ class DocumentEngineKeyRotationTest extends AbstractBatchedRelationTest
 
         [$key, $delegate] = $this->createWrappedEncryptedKey('rotation_wrapped');
         $this->storeSecret($key, $delegate, self::SECRET);
-        $this->assertStringNotContainsString(self::SECRET, $this->storedDocument(), 'the secret is stored encrypted');
+        $this->assertWrappedSecretIsStored($key);
 
         $this->ring($this->new, $this->old);
         $dryRun = $this->sweeper()->sweep(dryRun: true)->toArray();
@@ -279,6 +307,7 @@ class DocumentEngineKeyRotationTest extends AbstractBatchedRelationTest
         $this->ring($this->old);
         [$key, $delegate] = $this->createWrappedEncryptedKey('rotation_race');
         $this->storeSecret($key, $delegate, self::SECRET);
+        $this->assertWrappedSecretIsStored($key);
 
         $this->ring($this->new, $this->old);
         $concurrent = function (): void {
