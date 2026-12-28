@@ -21,6 +21,8 @@ use Pimcore\Model\User;
 use Pimcore\Workflow\Notification\PimcoreNotificationService;
 use Pimcore\Workflow\Transition;
 use Symfony\Component\Translation\Loader\YamlFileLoader;
+use Symfony\Component\Translation\MessageCatalogue;
+use Symfony\Component\Translation\TranslatorBagInterface;
 use Symfony\Component\Translation\Translator;
 use Symfony\Component\Workflow\WorkflowInterface;
 use Symfony\Contracts\Translation\TranslatorInterface;
@@ -81,6 +83,27 @@ class PimcoreNotificationServiceTest extends TestCase
 
         $this->assertStringContainsString('submit_label[admin]', $sent[0][2]);
         $this->assertStringNotContainsString('[studio]', $sent[0][2]);
+    }
+
+    public function testAdminTranslationEqualToItsKeyWinsOverTheStudioDomain(): void
+    {
+        $translator = $this->createStubForIntersectionOfInterfaces([TranslatorInterface::class, TranslatorBagInterface::class]);
+        $translator->method('trans')->willReturnCallback(
+            static function (string $id, array $parameters = [], ?string $domain = null, ?string $locale = null): string {
+                if ($id === 'workflow_change_email_notification_text') {
+                    return implode('|', $parameters);
+                }
+
+                return $domain === 'studio' ? $id . '[studio]' : $id;
+            }
+        );
+        $translator->method('getCatalogue')->willReturn(
+            new MessageCatalogue('fr', ['admin' => ['submit_label' => 'submit_label']])
+        );
+
+        $sent = $this->sendNotification($translator);
+
+        $this->assertStringContainsString('|42|submit_label|workflow_label[studio]', $sent[0][2]);
     }
 
     /**
