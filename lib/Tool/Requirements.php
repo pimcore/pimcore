@@ -30,6 +30,54 @@ use Symfony\Component\Filesystem\Filesystem;
  */
 final class Requirements
 {
+    private const MINIMUM_MARIADB_VERSION = '10.11';
+
+    private const MINIMUM_MYSQL_VERSION = '8.4';
+
+    /**
+     * Reports a warning (never an error) for a database server below the minimum supported version, so that
+     * existing installations on an older server are not blocked.
+     */
+    private static function checkServerVersion(Connection $db): Check
+    {
+        $name = 'Database Server Version (MariaDB >= ' . self::MINIMUM_MARIADB_VERSION
+            . ' / MySQL >= ' . self::MINIMUM_MYSQL_VERSION . ')';
+
+        $serverVersion = (string) $db->fetchOne('SELECT VERSION()');
+        $isMariaDb = stripos($serverVersion, 'mariadb') !== false;
+
+        // MariaDB may prefix its version with "5.5.5-" (replication compatibility), e.g. "5.5.5-10.11.6-MariaDB"
+        $versionString = $isMariaDb ? (string) preg_replace('/^5\.5\.5-/', '', $serverVersion) : $serverVersion;
+
+        if (preg_match('/^\d+(?:\.\d+)*/', $versionString, $matches) !== 1) {
+            return new Check([
+                'name' => $name,
+                'state' => Check::STATE_WARNING,
+                'message' => 'The database server version could not be determined ("' . $serverVersion . '").',
+            ]);
+        }
+
+        $minimum = $isMariaDb ? self::MINIMUM_MARIADB_VERSION : self::MINIMUM_MYSQL_VERSION;
+
+        if (version_compare($matches[0], $minimum, '>=')) {
+            return new Check([
+                'name' => $name,
+                'state' => Check::STATE_OK,
+            ]);
+        }
+
+        return new Check([
+            'name' => $name,
+            'state' => Check::STATE_WARNING,
+            'message' => sprintf(
+                '%s %s is older than the minimum supported version %s.',
+                $isMariaDb ? 'MariaDB' : 'MySQL',
+                $matches[0],
+                $minimum
+            ),
+        ]);
+    }
+
     /**
      * @return Check[]
      */
@@ -79,6 +127,8 @@ final class Requirements
     {
         $checks = [];
 
+        $checks[] = self::checkServerVersion($db);
+
         // storage engines
         $engines = $db->fetchFirstColumn(
             'SELECT Engine FROM information_schema.ENGINES WHERE Support IN (\'YES\',\'DEFAULT\')'
@@ -101,19 +151,6 @@ final class Requirements
         $checks[] = new Check([
             'name' => 'Database Charset utf8mb4',
             'state' => ($result && (strtolower($result['Value']) == 'utf8mb4')) ? Check::STATE_OK : Check::STATE_ERROR,
-        ]);
-
-        // empty values are provided by MariaDB => 10.3
-        $largePrefix = $db->fetchAssociative("SHOW GLOBAL VARIABLES LIKE 'innodb\_large\_prefix';");
-        $checks[] = new Check([
-            'name' => 'innodb_large_prefix = ON ',
-            'state' => ($largePrefix && !in_arrayi(strtolower((string) $largePrefix['Value']), ['on', '1', ''])) ? Check::STATE_ERROR : Check::STATE_OK,
-        ]);
-
-        $fileFormat = $db->fetchAssociative("SHOW GLOBAL VARIABLES LIKE 'innodb\_file\_format';");
-        $checks[] = new Check([
-            'name' => 'innodb_file_format = Barracuda',
-            'state' => ($fileFormat && (!empty($fileFormat['Value']) && strtolower($fileFormat['Value']) != 'barracuda')) ? Check::STATE_ERROR : Check::STATE_OK,
         ]);
 
         $fileFilePerTable = $db->fetchAssociative("SHOW GLOBAL VARIABLES LIKE 'innodb\_file\_per\_table';");
@@ -368,12 +405,14 @@ final class Requirements
         $checks[] = new Check([
             'name' => 'PHP',
             'state' => $phpCliBin ? Check::STATE_OK : Check::STATE_ERROR,
+            'message' => 'PHP CLI binary. Required to run console commands, maintenance tasks and message queue workers.',
         ]);
 
         // Composer
         $checks[] = new Check([
             'name' => 'Composer',
             'state' => (bool) \Pimcore\Tool\Console::getExecutable('composer') ? Check::STATE_OK : Check::STATE_ERROR,
+            'message' => 'Dependency manager. Required to install and update Pimcore and its bundles.',
         ]);
 
         // FFMPEG BIN
@@ -386,6 +425,7 @@ final class Requirements
         $checks[] = new Check([
             'name' => 'FFMPEG',
             'state' => $ffmpegBin ? Check::STATE_OK : Check::STATE_WARNING,
+            'message' => 'Transcodes video assets to web formats, extracts their preview image, duration and dimensions. Without it, video assets cannot be converted or previewed.',
         ]);
 
         // Gotenberg
@@ -398,6 +438,7 @@ final class Requirements
         $checks[] = new Check([
             'name' => 'Gotenberg/Chromium',
             'state' => $htmlToImage ? Check::STATE_OK : Check::STATE_WARNING,
+            'message' => 'Renders an HTML page to a screenshot image (Pimcore\Image\HtmlToImage). There is no fallback for this feature.',
         ]);
 
         // ghostscript BIN
@@ -410,6 +451,7 @@ final class Requirements
         $checks[] = new Check([
             'name' => 'Ghostscript',
             'state' => $ghostscriptBin ? Check::STATE_OK : Check::STATE_WARNING,
+            'message' => 'Renders a page of a PDF to an image and counts its pages, which is what asset document thumbnails are built from. Also used as the fallback text extractor when pdftotext is missing.',
         ]);
 
         // LibreOffice BIN
@@ -425,19 +467,29 @@ final class Requirements
         $checks[] = new Check([
             'name' => 'Gotenberg / LibreOffice',
             'state' => $libreofficeGotenberg ? Check::STATE_OK : Check::STATE_WARNING,
+            'message' => 'Converts office documents (DOC(X), XLS(X), PPT(X), ODT, ...) to PDF, so that Ghostscript can render and index them. Without it, those assets can still be stored and downloaded, but get no thumbnail, page count or extracted text.',
         ]);
 
-        // image optimizer
-        foreach (['jpegoptim', 'pngquant', 'optipng', 'exiftool'] as $optimizerName) {
+        // image optimizers & metadata extraction
+        $externalTools = [
+            'jpegoptim' => 'Recompresses generated JPEG thumbnails to reduce their file size. Only this step of the optimizer chain is skipped when it is missing.',
+            'pngquant' => 'Recompresses generated PNG thumbnails (lossy). Only this step of the optimizer chain is skipped when it is missing, optipng still runs.',
+            'optipng' => 'Recompresses generated PNG thumbnails (lossless). Only this step of the optimizer chain is skipped when it is missing, pngquant still runs.',
+            'cwebp' => 'Recompresses generated WebP thumbnails, and encodes WebP for ImageMagick if it is configured with a cwebp delegate.',
+            'exiftool' => 'Reads embedded metadata (EXIF, IPTC, XMP, ...) from uploaded assets. Without it, Pimcore falls back to the PHP built-in readers, which cover fewer tags.',
+        ];
+
+        foreach ($externalTools as $toolName => $toolMessage) {
             try {
-                $optimizerAvailable = \Pimcore\Tool\Console::getExecutable($optimizerName);
+                $toolAvailable = \Pimcore\Tool\Console::getExecutable($toolName);
             } catch (Exception $e) {
-                $optimizerAvailable = false;
+                $toolAvailable = false;
             }
 
             $checks[] = new Check([
-                'name' => $optimizerName,
-                'state' => $optimizerAvailable ? Check::STATE_OK : Check::STATE_WARNING,
+                'name' => $toolName,
+                'state' => $toolAvailable ? Check::STATE_OK : Check::STATE_WARNING,
+                'message' => $toolMessage,
             ]);
         }
 
@@ -451,6 +503,7 @@ final class Requirements
         $checks[] = new Check([
             'name' => 'timeout - (GNU coreutils)',
             'state' => $timeoutBin ? Check::STATE_OK : Check::STATE_WARNING,
+            'message' => 'Used to bound the runtime of external commands. Not invoked by the core framework itself; only relevant if your own scripts or bundles rely on it.',
         ]);
 
         // pdftotext binary
@@ -463,6 +516,7 @@ final class Requirements
         $checks[] = new Check([
             'name' => 'pdftotext - (part of poppler-utils)',
             'state' => $pdftotextBin ? Check::STATE_OK : Check::STATE_WARNING,
+            'message' => 'Extracts plain text from PDF pages for search indexing (Asset\Document::getText()). It is not involved in generating PDFs or thumbnails. Without it, Ghostscript extracts the text instead, with less accurate results.',
         ]);
 
         try {
@@ -474,6 +528,7 @@ final class Requirements
         $checks[] = new Check([
             'name' => 'Graphviz',
             'state' => $graphvizAvailable ? Check::STATE_OK : Check::STATE_WARNING,
+            'message' => 'Renders workflow graphs from the DOT source generated by Pimcore (see the pimcore:workflow:dump command). The workflow overview in the classic admin UI needs it to display the graph.',
         ]);
 
         return $checks;
@@ -504,12 +559,19 @@ final class Requirements
             }
         }
 
-        $checks[] = new Check([
+        $memoryLimitCheck = [
             'name' => 'memory_limit (in php.ini)',
             'link' => 'https://www.php.net/manual/en/ini.core.php#ini.memory-limit',
             'state' => $memoryLimitState,
-            'message' => $memoryLimitMessage,
-        ]);
+        ];
+
+        // only set the message if there is something to report, an empty message makes
+        // Check::getMessage() fall back to its "... is required." default
+        if ($memoryLimitMessage !== '') {
+            $memoryLimitCheck['message'] = $memoryLimitMessage;
+        }
+
+        $checks[] = new Check($memoryLimitCheck);
 
         // pdo_mysql
         $checks[] = new Check([

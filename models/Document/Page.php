@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace Pimcore\Model\Document;
 
 use Pimcore;
+use Pimcore\Logger;
 use Pimcore\Messenger\GeneratePagePreviewMessage;
 
 /**
@@ -78,6 +79,11 @@ class Page extends PageSnippet
             // check for a pretty url
             $prettyUrl = $this->getPrettyUrl();
             if (!empty($prettyUrl) && strlen($prettyUrl) > 1) {
+                // a link to a site from outside of it is absolute: keep the domain of the site
+                if (preg_match('@^https?://[^/]+@i', $path, $origin)) {
+                    return $origin[0] . $prettyUrl;
+                }
+
                 return $prettyUrl;
             }
         }
@@ -116,9 +122,18 @@ class Page extends PageSnippet
         // Dispatch page preview message, if preview is enabled.
         $documentsConfig = \Pimcore\Config::getSystemConfiguration('documents');
         if ($documentsConfig['generate_preview'] ?? false) {
-            Pimcore::getContainer()->get('messenger.bus.pimcore-core')->dispatch(
-                new GeneratePagePreviewMessage($this->getId(), \Pimcore\Tool::getHostUrl())
-            );
+            // the preview host comes from the configuration only, never from the current request
+            $hostUrl = Service::getPagePreviewHostUrl();
+            if ($hostUrl === '') {
+                Logger::warning(
+                    'Page preview not generated: set "pimcore.documents.preview_url_prefix" or the main domain'
+                    . ' in the system settings.'
+                );
+            } else {
+                Pimcore::getContainer()->get('messenger.bus.pimcore-core')->dispatch(
+                    new GeneratePagePreviewMessage($this->getId(), $hostUrl)
+                );
+            }
         }
 
         return $page;

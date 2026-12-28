@@ -12,17 +12,20 @@ backend event subscribers. The Studio UI renders these customizations automatica
 
 The `CustomAttributes` schema on every tree response supports these fields:
 
-| Field | Type | Rendered in tree? |
-|-------|------|:-----------------:|
+| Field | Type | Rendered? |
+|-------|------|:---------:|
 | `icon` | `ElementIcon` (type + value) | Yes |
 | `tooltip` | `string` (HTML) | Yes (on hover) |
+| `key` | `string` | Yes (as display label) |
 | `additionalIcons` | `string[]` | Not yet |
-| `key` | `string` | Not yet |
 | `additionalCssClasses` | `string[]` | Not yet |
 
 The `icon` field accepts an `ElementIcon` with two properties:
 - **`type`**: Either `'name'` (a named icon from the Studio icon set) or `'path'` (URL path to a custom SVG/image).
 - **`value`**: The icon name or path.
+
+The `key` field overrides the label that is displayed for the element in the tree, in the editor title and in the
+editor tab. It only changes what is shown: the element's real key is not modified and is still used for renaming.
 
 ## How to Override: Backend Event Subscriber
 

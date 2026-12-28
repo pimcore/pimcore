@@ -19,6 +19,7 @@ use Pimcore\Config;
 use Pimcore\Document\Renderer\DocumentRendererInterface;
 use Pimcore\Event\DocumentEvents;
 use Pimcore\Event\Model\DocumentEvent;
+use Pimcore\File;
 use Pimcore\Image\HtmlToImage;
 use Pimcore\Model;
 use Pimcore\Model\Document;
@@ -27,7 +28,7 @@ use Pimcore\Model\Document\Editable\LazyLoadingInterface;
 use Pimcore\Model\Element;
 use Pimcore\Model\Element\ElementInterface;
 use Pimcore\Model\Element\ValidationException;
-use Pimcore\Tool;
+use Pimcore\SystemSettingsConfig;
 use Pimcore\Tool\Serialize;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpFoundation\Request;
@@ -307,7 +308,16 @@ class Service extends Model\Element\Service
             $document = new Document();
             // validate path
             if (self::isValidPath($path, 'document')) {
-                $document->getDao()->getByPath($path);
+                try {
+                    Element\Service::getByPathWithNfcFallback(
+                        fn (string $candidate) => $document->getDao()->getByExactPath($candidate),
+                        $path
+                    );
+                } catch (Model\Exception\NotFoundException) {
+                    // none of the exact-path candidates matched - fall back to a pretty URL
+                    // match against the original requested path only, same as getByPath()
+                    $document->getDao()->getByPrettyUrl($path);
+                }
 
                 return true;
             }
@@ -367,6 +377,14 @@ class Service extends Model\Element\Service
                         $editable->rewriteIds($rewriteConfig);
                     }
                 }
+
+                // a copied document inheriting from a copied document has to inherit from the copy;
+                // a copy inheriting from its own source is mapped to itself and keeps its source
+                $contentMainId = $document->getContentMainDocumentId();
+                $newContentMainId = $contentMainId ? ($rewriteConfig['document'][$contentMainId] ?? null) : null;
+                if ($newContentMainId && self::canInheritFrom($document, (int) $newContentMainId)) {
+                    $document->setContentMainDocumentId($newContentMainId);
+                }
             }
 
             $document->setEditables($editables);
@@ -388,6 +406,34 @@ class Service extends Model\Element\Service
         $document->setProperties($properties);
 
         return $document;
+    }
+
+    /**
+     * The document has to support a content main document, and the new one has to be a page or
+     * snippet whose own chain of content main documents does not lead back to the document.
+     */
+    private static function canInheritFrom(Document\PageSnippet $document, int $contentMainId): bool
+    {
+        if (!$document->supportsContentMain()) {
+            return false;
+        }
+
+        $contentMain = Document\PageSnippet::getById($contentMainId);
+        if (!$contentMain instanceof Document\PageSnippet) {
+            return false;
+        }
+
+        // the chain must neither reach the document nor loop in itself
+        $visitedIds = [$document->getId() => true];
+        while ($contentMain instanceof Document\PageSnippet) {
+            if (isset($visitedIds[$contentMain->getId()])) {
+                return false;
+            }
+            $visitedIds[$contentMain->getId()] = true;
+            $contentMain = $contentMain->getContentMainDocument();
+        }
+
+        return true;
     }
 
     /**
@@ -523,6 +569,29 @@ class Service extends Model\Element\Service
     }
 
     /**
+     * Returns the base URL Gotenberg's Chromium loads page previews from. It is resolved from the
+     * operator configuration only (documents.preview_url_prefix, then the main domain of the system
+     * settings), never from the current request, whose Host header is client-controlled.
+     * Returns an empty string when neither is configured.
+     *
+     * @internal
+     */
+    public static function getPagePreviewHostUrl(): string
+    {
+        $previewUrlPrefix = Config::getSystemConfiguration('documents')['preview_url_prefix'] ?? '';
+        if (is_string($previewUrlPrefix) && $previewUrlPrefix !== '') {
+            return $previewUrlPrefix;
+        }
+
+        $domain = SystemSettingsConfig::get()['general']['domain'] ?? '';
+        if (is_string($domain) && $domain !== '') {
+            return 'https://' . $domain;
+        }
+
+        return '';
+    }
+
+    /**
      * @throws Exception
      *
      * @internal
@@ -535,17 +604,16 @@ class Service extends Model\Element\Service
             return false;
         }
         if (!$hostUrl) {
-            $hostUrl = Config::getSystemConfiguration('documents')['preview_url_prefix'];
-            if (empty($hostUrl)) {
-                $hostUrl = Tool::getHostUrl(null, $request);
-            }
+            // resolved from the configuration only, never from the host of the current request
+            $hostUrl = self::getPagePreviewHostUrl();
+        }
+        if ($hostUrl === '') {
+            return false;
         }
 
         $url = $hostUrl . $doc->getRealFullPath();
         $tmpFile = PIMCORE_SYSTEM_TEMP_DIRECTORY . '/screenshot_tmp_' . $doc->getId() . '.png';
         $file = $doc->getPreviewImageFilesystemPath();
-
-        $filesystem->mkdir(dirname($file), 0775);
 
         if (HtmlToImage::convert($url, $tmpFile)) {
             $im = \Pimcore\Image::getInstance();
@@ -555,9 +623,35 @@ class Service extends Model\Element\Service
                 return false;
             }
             $im->scaleByWidth(800);
-            $im->save($file, 'jpeg', 85);
 
+            // Rendered into the temp root and published with rename() rather than saved
+            // straight into the preview directory. That directory is shared and long-lived,
+            // so mkdir() is a no-op that does not refresh its timestamps when it already
+            // exists, and anything reaping stale empty directories under var/tmp -
+            // housekeeping, systemd-tmpfiles, an operator - can remove it between mkdir()
+            // and the write. A save into the vanished directory throws with Imagick and
+            // silently produces no file with GD; rename() fails visibly instead, so the
+            // directory is recreated and the move retried. The bound keeps a directory
+            // that genuinely cannot be written from turning into a loop.
+            //
+            // The temp path is unique per invocation, not per document: concurrent preview
+            // jobs for the same page would otherwise rename each other's render away (or
+            // publish it) while the other is still between save() and rename().
+            $previewTmpFile = File::getLocalTempFilePath('jpg');
+            $im->save($previewTmpFile, 'jpeg', 85);
             unlink($tmpFile);
+
+            $published = false;
+            for ($attempt = 0; $attempt < 3 && !$published; $attempt++) {
+                $filesystem->mkdir(dirname($file), 0775);
+                $published = @rename($previewTmpFile, $file);
+            }
+
+            if (!$published) {
+                @unlink($previewTmpFile);
+
+                return false;
+            }
 
             return true;
         }

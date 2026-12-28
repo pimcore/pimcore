@@ -32,6 +32,36 @@ class Configuration implements ConfigurationInterface
                 ->info('Specifies how errors should be handled for all job run executions.')
                 ->defaultValue(ErrorHandlingMode::CONTINUE_ON_ERROR->value)
             ->end()
+            ->arrayNode('cleanup')
+                ->addDefaultsIfNotSet()
+                ->info('Opt-in deletion of old job runs. The newest run of every job name is always kept.')
+                ->children()
+                    ->booleanNode('enabled')
+                        ->info('Runs the cleanup with the maintenance task.')
+                        ->defaultFalse()
+                    ->end()
+                    ->scalarNode('older_than_days')
+                        ->info(
+                            'Deletes runs in a final state (finished, finished with errors, failed, cancelled)'
+                            . ' older than this many days. Null or 0 means no age limit.'
+                        )
+                        ->defaultNull()
+                        ->validate()
+                            ->ifTrue(self::isInvalidLimit(...))
+                            ->thenInvalid('older_than_days must be null or an integer of 0 or higher.')
+                        ->end()
+                    ->end()
+                    ->scalarNode('max_entries')
+                        ->info('Deletes the oldest runs in a final state while there are more runs than this.'
+                            . ' Null or 0 means no count limit.')
+                        ->defaultNull()
+                        ->validate()
+                            ->ifTrue(self::isInvalidLimit(...))
+                            ->thenInvalid('max_entries must be null or an integer of 0 or higher.')
+                        ->end()
+                    ->end()
+                ->end()
+            ->end()
             ->arrayNode('execution_context')
                 ->prototype('array')
                     ->children()
@@ -56,5 +86,10 @@ class Configuration implements ConfigurationInterface
             ->end();
 
         return $treeBuilder;
+    }
+
+    private static function isInvalidLimit(mixed $value): bool
+    {
+        return $value !== null && (!is_int($value) || $value < 0);
     }
 }

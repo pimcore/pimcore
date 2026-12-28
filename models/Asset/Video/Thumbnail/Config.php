@@ -14,8 +14,10 @@ declare(strict_types=1);
 namespace Pimcore\Model\Asset\Video\Thumbnail;
 
 use Exception;
+use InvalidArgumentException;
 use Pimcore\Cache\RuntimeCache;
 use Pimcore\Model;
+use Pimcore\Video\Adapter\Ffmpeg;
 
 /**
  * @method bool isWriteable()
@@ -166,6 +168,8 @@ final class Config extends Model\AbstractModel
      */
     public function addItem(string $name, array $parameters, ?string $media = null): bool
     {
+        $this->validateItem($name, $parameters);
+
         $item = [
             'method' => $name,
             'arguments' => $parameters,
@@ -188,6 +192,8 @@ final class Config extends Model\AbstractModel
      */
     public function addItemAt(int $position, string $name, array $parameters, ?string $media = null): bool
     {
+        $this->validateItem($name, $parameters);
+
         if (!$media || $media == 'default') {
             $itemContainer = &$this->items;
         } else {
@@ -201,6 +207,51 @@ final class Config extends Model\AbstractModel
         ]]);
 
         return true;
+    }
+
+    /**
+     * Validates all items of the default media and of all named medias, used at the save boundary.
+     *
+     * @internal
+     *
+     * @throws InvalidArgumentException
+     */
+    public function validateItems(): void
+    {
+        $containers = [$this->items];
+        foreach ($this->medias as $mediaItems) {
+            $containers[] = is_array($mediaItems) ? $mediaItems : [];
+        }
+
+        foreach ($containers as $container) {
+            foreach ($container as $item) {
+                if (!is_array($item) || !is_string($item['method'] ?? null)) {
+                    continue;
+                }
+
+                $arguments = $item['arguments'] ?? [];
+                $this->validateItem($item['method'], is_array($arguments) ? $arguments : []);
+            }
+        }
+    }
+
+    /**
+     * @throws InvalidArgumentException
+     */
+    private function validateItem(string $name, array $parameters): void
+    {
+        if ($name !== 'colorChannelMixer') {
+            return;
+        }
+
+        $effect = $parameters['effect'] ?? null;
+        if ($effect === null || $effect === '') {
+            return;
+        }
+
+        if (!is_string($effect) || !Ffmpeg::isValidColorChannelMixerEffect($effect)) {
+            throw new InvalidArgumentException('Invalid colorChannelMixer effect, expected numbers separated by ":"');
+        }
     }
 
     public function selectMedia(string $name): bool

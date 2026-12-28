@@ -5,11 +5,11 @@ CREATE TABLE `assets` (
   `id` int(11) unsigned NOT NULL AUTO_INCREMENT,
   `parentId` int(11) unsigned DEFAULT NULL,
   `type` varchar(20) DEFAULT NULL,
-  `filename` varchar(255) CHARACTER SET utf8 COLLATE utf8_bin DEFAULT '',
-  `path` varchar(765) CHARACTER SET utf8 COLLATE utf8_bin DEFAULT NULL, /* path in utf8 (3-byte) using the full key length of 3072 bytes */
+  `filename` varchar(255) CHARACTER SET utf8mb3 COLLATE utf8mb3_bin DEFAULT '',
+  `path` varchar(765) CHARACTER SET utf8mb3 COLLATE utf8mb3_bin DEFAULT NULL, /* utf8mb3 is also deprecated by MySQL, but the composite `fullpath` unique key (path+filename) already uses the full 3072-byte InnoDB index-prefix budget at 3 bytes/char; widening to utf8mb4 (4 bytes/char) would overflow it. Needs an index/schema redesign, tracked separately - not a target state. */
   `mimetype` varchar(190) DEFAULT NULL,
-  `creationDate` INT(11) UNSIGNED DEFAULT '0',
-  `modificationDate` INT(11) UNSIGNED DEFAULT '0',
+  `creationDate` INT(11) UNSIGNED NOT NULL DEFAULT '0',
+  `modificationDate` INT(11) UNSIGNED NOT NULL DEFAULT '0',
   `dataModificationDate` INT(11) UNSIGNED DEFAULT NULL,
   `userOwner` int(11) unsigned DEFAULT NULL,
   `userModification` int(11) unsigned DEFAULT NULL,
@@ -40,8 +40,8 @@ DROP TABLE IF EXISTS `assets_image_thumbnail_cache`;
 CREATE TABLE `assets_image_thumbnail_cache` (
     `cid` int(11) unsigned NOT NULL,
     `name` varchar(190) CHARACTER SET ascii COLLATE ascii_general_ci NOT NULL,
-    `filename` varchar(190) CHARACTER SET utf8 COLLATE utf8_bin NOT NULL,
-    `modificationDate` INT(11) UNSIGNED DEFAULT '0',
+    `filename` varchar(190) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+    `modificationDate` INT(11) UNSIGNED NOT NULL DEFAULT '0',
     `filesize` INT(11) UNSIGNED DEFAULT NULL,
     `width` SMALLINT UNSIGNED DEFAULT NULL,
     `height` SMALLINT UNSIGNED DEFAULT NULL,
@@ -77,12 +77,12 @@ CREATE TABLE `documents` (
   `id` int(11) unsigned NOT NULL AUTO_INCREMENT,
   `parentId` int(11) unsigned DEFAULT NULL,
   `type` enum('page','link','snippet','folder','hardlink','email') DEFAULT NULL,
-  `key` varchar(255) CHARACTER SET utf8 COLLATE utf8_bin DEFAULT '',
-  `path` varchar(765) CHARACTER SET utf8 COLLATE utf8_bin DEFAULT NULL, /* path in utf8 (3-byte) using the full key length of 3072 bytes */
+  `key` varchar(255) CHARACTER SET utf8mb3 COLLATE utf8mb3_bin DEFAULT '',
+  `path` varchar(765) CHARACTER SET utf8mb3 COLLATE utf8mb3_bin DEFAULT NULL, /* utf8mb3 is also deprecated by MySQL, but the composite `fullpath` unique key (path+key) already uses the full 3072-byte InnoDB index-prefix budget at 3 bytes/char; widening to utf8mb4 (4 bytes/char) would overflow it. Needs an index/schema redesign, tracked separately - not a target state. */
   `index` int(11) unsigned DEFAULT '0',
   `published` tinyint(1) unsigned DEFAULT '1',
-  `creationDate` INT(11) UNSIGNED DEFAULT '0',
-  `modificationDate` INT(11) UNSIGNED DEFAULT '0',
+  `creationDate` INT(11) UNSIGNED NOT NULL DEFAULT '0',
+  `modificationDate` INT(11) UNSIGNED NOT NULL DEFAULT '0',
   `userOwner` int(11) unsigned DEFAULT NULL,
   `userModification` int(11) unsigned DEFAULT NULL,
   `versionCount` INT UNSIGNED NOT NULL DEFAULT '0',
@@ -201,8 +201,8 @@ CREATE TABLE `edit_lock` (
 DROP TABLE IF EXISTS `email_blocklist`;
 CREATE TABLE `email_blocklist` (
   `address` varchar(190) NOT NULL DEFAULT '',
-  `creationDate` INT(11) UNSIGNED DEFAULT '0',
-  `modificationDate` INT(11) UNSIGNED DEFAULT '0',
+  `creationDate` INT(11) UNSIGNED NOT NULL DEFAULT '0',
+  `modificationDate` INT(11) UNSIGNED NOT NULL DEFAULT '0',
   PRIMARY KEY (`address`)
 ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_520_ci;
 
@@ -234,7 +234,7 @@ CREATE TABLE `lock_keys` (
   `key_token` varchar(44) NOT NULL,
   `key_expiration` int(10) unsigned NOT NULL,
   PRIMARY KEY (`key_id`)
-) DEFAULT CHARSET=utf8;
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_520_ci;
 
 DROP TABLE IF EXISTS `migration_versions`; /* table is created using doctrine:migrations:sync-metadata-storage command */
 
@@ -271,12 +271,12 @@ CREATE TABLE `objects` (
   `id` int(11) unsigned NOT NULL AUTO_INCREMENT,
   `parentId` int(11) unsigned DEFAULT NULL,
   `type` enum('object','folder','variant') DEFAULT NULL,
-  `key` varchar(255) CHARACTER SET utf8 COLLATE utf8_bin default '',
-  `path` varchar(765) CHARACTER SET utf8 COLLATE utf8_bin DEFAULT NULL, /* path in utf8 (3-byte) using the full key length of 3072 bytes */
+  `key` varchar(255) CHARACTER SET utf8mb3 COLLATE utf8mb3_bin default '',
+  `path` varchar(765) CHARACTER SET utf8mb3 COLLATE utf8mb3_bin DEFAULT NULL, /* utf8mb3 is also deprecated by MySQL, but the composite `fullpath` unique key (path+key) already uses the full 3072-byte InnoDB index-prefix budget at 3 bytes/char; widening to utf8mb4 (4 bytes/char) would overflow it. Needs an index/schema redesign, tracked separately - not a target state. */
   `index` int(11) unsigned DEFAULT '0',
   `published` tinyint(1) unsigned DEFAULT '1',
-  `creationDate` INT(11) UNSIGNED DEFAULT '0',
-  `modificationDate` INT(11) UNSIGNED DEFAULT '0',
+  `creationDate` INT(11) UNSIGNED NOT NULL DEFAULT '0',
+  `modificationDate` INT(11) UNSIGNED NOT NULL DEFAULT '0',
   `userOwner` int(11) unsigned DEFAULT NULL,
   `userModification` int(11) unsigned DEFAULT NULL,
   `classId` VARCHAR(50) NULL DEFAULT NULL,
@@ -284,6 +284,7 @@ CREATE TABLE `objects` (
   `childrenSortBy` ENUM('key','index') NULL DEFAULT NULL,
   `childrenSortOrder` ENUM('ASC','DESC') NULL DEFAULT NULL,
   `versionCount` INT UNSIGNED NOT NULL DEFAULT '0',
+  `changeToken` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
   PRIMARY KEY (`id`),
   UNIQUE KEY `fullpath` (`path`,`key`),
   KEY `key` (`key`),
@@ -300,9 +301,9 @@ DROP TABLE IF EXISTS `properties`;
 CREATE TABLE `properties` (
   `cid` int(11) unsigned NOT NULL DEFAULT '0',
   `ctype` enum('document','asset','object') NOT NULL DEFAULT 'document',
-  `cpath` varchar(765) CHARACTER SET utf8 COLLATE utf8_general_ci DEFAULT NULL, /* path in utf8 (3-byte) using the full key length of 3072 bytes */
+  `cpath` varchar(765) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL, /* verified to fit within the 3072-byte InnoDB index-prefix limit for `getall` (cpath+ctype+inheritable) at 4 bytes/char */
   `name` varchar(190) NOT NULL DEFAULT '',
-  `type` enum('text','document','asset','object','bool','select') DEFAULT NULL,
+  `type` enum('text','document','asset','object','bool','select','date') DEFAULT NULL,
   `data` text,
   `inheritable` tinyint(1) unsigned DEFAULT '1',
   PRIMARY KEY (`cid`,`ctype`,`name`),
@@ -333,8 +334,7 @@ CREATE TABLE `schedule_tasks` (
   `active` tinyint(1) unsigned DEFAULT '0',
   `userId` int(11) unsigned DEFAULT NULL,
   PRIMARY KEY (`id`),
-  KEY `cid` (`cid`),
-  KEY `ctype` (`ctype`),
+  KEY `cid_ctype` (`cid`,`ctype`),
   KEY `active` (`active`),
   KEY `version` (`version`)
 ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_520_ci;
@@ -360,7 +360,7 @@ CREATE TABLE `tags` (
   `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
   `parentId` int(10) unsigned DEFAULT NULL,
   `idPath` varchar(190) DEFAULT NULL,
-  `name` varchar(255) DEFAULT NULL COLLATE utf8_bin,
+  `name` varchar(255) DEFAULT NULL COLLATE utf8mb4_bin,
   PRIMARY KEY (`id`),
   KEY `idpath` (`idPath`),
   KEY `parentid` (`parentId`),
@@ -402,14 +402,29 @@ CREATE TABLE `settings_store` (
   KEY `scope` (`scope`)
 ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_520_ci;
 
+DROP TABLE IF EXISTS `telemetry_spool`;
+CREATE TABLE `telemetry_spool` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `event_uid` varchar(36) NOT NULL,
+  `created_at` datetime NOT NULL,
+  `payload` longtext NOT NULL,
+  `claimed_at` datetime NULL DEFAULT NULL,
+  `claim_nonce` varchar(32) NULL DEFAULT NULL,
+  `attempts` SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uniq_telemetry_spool_event_uid` (`event_uid`),
+  KEY `idx_telemetry_spool_claim_nonce` (`claim_nonce`),
+  KEY `idx_telemetry_spool_created_at` (`created_at`)
+) DEFAULT CHARSET=utf8mb4;
+
 DROP TABLE IF EXISTS `translations_messages`;
 CREATE TABLE `translations_messages` (
   `key` varchar(190) NOT NULL DEFAULT '' COLLATE 'utf8mb4_bin',
   `type` varchar(10) DEFAULT NULL,
   `language` varchar(10) NOT NULL DEFAULT '',
   `text` text,
-  `creationDate` INT(11) UNSIGNED DEFAULT '0',
-  `modificationDate` INT(11) UNSIGNED DEFAULT '0',
+  `creationDate` INT(11) UNSIGNED NOT NULL DEFAULT '0',
+  `modificationDate` INT(11) UNSIGNED NOT NULL DEFAULT '0',
   `userOwner` int(11) unsigned DEFAULT NULL,
   `userModification` int(11) unsigned DEFAULT NULL,
   PRIMARY KEY (`key`,`language`),
@@ -430,20 +445,23 @@ DROP TABLE IF EXISTS `users`;
 CREATE TABLE `users` (
   `id` int(11) unsigned NOT NULL AUTO_INCREMENT,
   `parentId` int(11) unsigned DEFAULT NULL,
-  `type` enum('user','userfolder','role','rolefolder') NOT NULL DEFAULT 'user',
+  `type` enum('user','userfolder','role','rolefolder','serviceuser') NOT NULL DEFAULT 'user',
   `name` varchar(50) DEFAULT NULL,
+  `uniqueName` varchar(64) GENERATED ALWAYS AS (IF(`type` IN ('userfolder','rolefolder'), CONCAT(IFNULL(`parentId`, 0), '/', `name`), `name`)) STORED,
   `password` varchar(190) DEFAULT NULL,
   `firstname` varchar(255) DEFAULT NULL,
   `lastname` varchar(255) DEFAULT NULL,
   `email` varchar(255) DEFAULT NULL,
   `language` varchar(10) DEFAULT 'en',
-  `datetimeLocale` varchar(10) DEFAULT '',
+  `theme` varchar(255) NOT NULL DEFAULT 'default',
+  `datetimeLocale` varchar(10) DEFAULT NULL,
   `contentLanguages` LONGTEXT NULL,
   `admin` tinyint(1) unsigned DEFAULT '0',
   `active` tinyint(1) unsigned DEFAULT '1',
   `permissions` text,
   `roles` varchar(1000) DEFAULT NULL,
   `welcomescreen` tinyint(1) DEFAULT NULL,
+  `welcomeScreenTarget` varchar(255) DEFAULT NULL,
   `closeWarning` tinyint(1) DEFAULT NULL,
   `memorizeTabs` tinyint(1) DEFAULT NULL,
   `allowDirtyClose` tinyint(1) unsigned DEFAULT '1',
@@ -460,7 +478,7 @@ CREATE TABLE `users` (
   `passwordRecoveryToken` varchar(290) DEFAULT NULL,
   `lastPasswordReset` int(11) unsigned DEFAULT NULL,
   PRIMARY KEY (`id`),
-  UNIQUE KEY `type_name` (`type`,`name`),
+  UNIQUE KEY `type_uniqueName` (`type`,`uniqueName`),
   KEY `parentId` (`parentId`),
   KEY `name` (`name`),
   KEY `password` (`password`)
@@ -473,10 +491,20 @@ CREATE TABLE `users_permission_definitions` (
   PRIMARY KEY (`key`)
 ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_520_ci;
 
+DROP TABLE IF EXISTS `users_responsibles`;
+CREATE TABLE `users_responsibles` (
+  `serviceUserId` int(11) unsigned NOT NULL,
+  `principalType` enum('user','role') NOT NULL,
+  `principalId` int(11) unsigned NOT NULL,
+  PRIMARY KEY (`serviceUserId`,`principalType`,`principalId`),
+  KEY `principal` (`principalType`,`principalId`),
+  CONSTRAINT `fk_users_responsibles_users` FOREIGN KEY (`serviceUserId`) REFERENCES `users` (`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_520_ci;
+
 DROP TABLE IF EXISTS `users_workspaces_asset`;
 CREATE TABLE `users_workspaces_asset` (
   `cid` int(11) unsigned NOT NULL DEFAULT '0',
-  `cpath` varchar(765) CHARACTER SET utf8 COLLATE utf8_bin DEFAULT NULL, /* path in utf8 (3-byte) using the full key length of 3072 bytes */
+  `cpath` varchar(765) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL, /* verified to fit within the 3072-byte InnoDB index-prefix limit for `cpath_userId` / `idx_users_workspaces_list_permission` at 4 bytes/char */
   `userId` int(11) unsigned NOT NULL DEFAULT '0',
   `list` tinyint(1) DEFAULT '0',
   `view` tinyint(1) DEFAULT '0',
@@ -498,7 +526,7 @@ CREATE TABLE `users_workspaces_asset` (
 DROP TABLE IF EXISTS `users_workspaces_document`;
 CREATE TABLE `users_workspaces_document` (
   `cid` int(11) unsigned NOT NULL DEFAULT '0',
-  `cpath` varchar(765) CHARACTER SET utf8 COLLATE utf8_bin DEFAULT NULL, /* path in utf8 (3-byte) using the full key length of 3072 bytes */
+  `cpath` varchar(765) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL, /* verified to fit within the 3072-byte InnoDB index-prefix limit for `cpath_userId` / `idx_users_workspaces_list_permission` at 4 bytes/char */
   `userId` int(11) unsigned NOT NULL DEFAULT '0',
   `list` tinyint(1) unsigned DEFAULT '0',
   `view` tinyint(1) unsigned DEFAULT '0',
@@ -522,7 +550,7 @@ CREATE TABLE `users_workspaces_document` (
 DROP TABLE IF EXISTS `users_workspaces_object`;
 CREATE TABLE `users_workspaces_object` (
   `cid` int(11) unsigned NOT NULL DEFAULT '0',
-  `cpath` varchar(765) CHARACTER SET utf8 COLLATE utf8_bin DEFAULT NULL, /* path in utf8 (3-byte) using the full key length of 3072 bytes */
+  `cpath` varchar(765) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL, /* verified to fit within the 3072-byte InnoDB index-prefix limit for `cpath_userId` / `idx_users_workspaces_list_permission` at 4 bytes/char */
   `userId` int(11) unsigned NOT NULL DEFAULT '0',
   `list` tinyint(1) unsigned DEFAULT '0',
   `view` tinyint(1) unsigned DEFAULT '0',
@@ -562,6 +590,8 @@ CREATE TABLE `versions` (
   `binaryFileId` BIGINT(20) UNSIGNED NULL DEFAULT NULL,
   `autoSave` TINYINT(4) NOT NULL DEFAULT 0,
   `storageType` VARCHAR(5) NOT NULL,
+  `coauthorType` VARCHAR(50) NULL DEFAULT NULL,
+  `coauthor` VARCHAR(255) NULL DEFAULT NULL,
   PRIMARY KEY  (`id`),
   KEY `cid` (`cid`),
   KEY `ctype_cid` (`ctype`, `cid`),
@@ -598,8 +628,11 @@ CREATE TABLE `classificationstore_stores` (
 	`id` INT(11) NOT NULL AUTO_INCREMENT,
 	`name` VARCHAR(190) NULL DEFAULT NULL,
 	`description` LONGTEXT NULL,
+	`engine` VARCHAR(32) NULL DEFAULT NULL,
+	`identifier` VARCHAR(190) NULL DEFAULT NULL,
 	PRIMARY KEY (`id`),
-	INDEX `name` (`name`)
+	INDEX `name` (`name`),
+	UNIQUE INDEX `identifier` (`identifier`)
 ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_520_ci;
 
 DROP TABLE IF EXISTS `classificationstore_groups`;
@@ -611,9 +644,28 @@ CREATE TABLE `classificationstore_groups` (
 	`description` VARCHAR(255) NULL DEFAULT NULL,
 	`creationDate` INT(11) UNSIGNED NULL DEFAULT '0',
 	`modificationDate` INT(11) UNSIGNED NULL DEFAULT '0',
+	`identifier` VARCHAR(190) NULL DEFAULT NULL,
+	`customMetadata` json NULL,
 	PRIMARY KEY (`id`),
 	INDEX `storeId` (`storeId`),
-	INDEX `name` (`name`)
+	INDEX `name` (`name`),
+	UNIQUE INDEX `storeId_identifier` (`storeId`, `identifier`)
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_520_ci;
+
+DROP TABLE IF EXISTS `classificationstore_subgroups`;
+CREATE TABLE `classificationstore_subgroups` (
+	`id` INT(11) unsigned NOT NULL AUTO_INCREMENT,
+	`storeId` INT NULL DEFAULT NULL,
+	`name` VARCHAR(190) NOT NULL DEFAULT '',
+	`description` VARCHAR(255) NULL DEFAULT NULL,
+	`creationDate` INT(11) UNSIGNED NULL DEFAULT '0',
+	`modificationDate` INT(11) UNSIGNED NULL DEFAULT '0',
+	`identifier` VARCHAR(190) NULL DEFAULT NULL,
+	`customMetadata` json NULL,
+	PRIMARY KEY (`id`),
+	INDEX `storeId` (`storeId`),
+	INDEX `name` (`name`),
+	UNIQUE INDEX `storeId_identifier` (`storeId`, `identifier`)
 ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_520_ci;
 
 DROP TABLE IF EXISTS `classificationstore_keys`;
@@ -628,11 +680,15 @@ CREATE TABLE `classificationstore_keys` (
 	`modificationDate` INT(11) UNSIGNED NULL DEFAULT '0',
 	`definition` json NULL,
 	`enabled` TINYINT(1) NULL DEFAULT NULL,
+	`identifier` VARCHAR(190) NULL DEFAULT NULL,
+	`localized` TINYINT(1) NULL DEFAULT NULL,
+	`customMetadata` json NULL,
 	PRIMARY KEY (`id`),
 	INDEX `name` (`name`),
 	INDEX `enabled` (`enabled`),
 	INDEX `type` (`type`),
-	INDEX `storeId` (`storeId`)
+	INDEX `storeId` (`storeId`),
+	UNIQUE INDEX `storeId_identifier` (`storeId`, `identifier`)
 ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_520_ci;
 
 CREATE TABLE `classificationstore_relations` (
@@ -640,9 +696,14 @@ CREATE TABLE `classificationstore_relations` (
 	`keyId` INT(11) unsigned NOT NULL,
 	`sorter` INT(11) NULL DEFAULT NULL,
 	`mandatory` TINYINT(1) NULL DEFAULT NULL,
+	`metadata` json NULL,
+	`definitionOverride` json NULL,
+	`subGroup` VARCHAR(190) NULL DEFAULT NULL,
+
 	PRIMARY KEY (`groupId`, `keyId`),
 	INDEX `FK_classificationstore_relations_classificationstore_keys` (`keyId`),
 	INDEX `mandatory` (`mandatory`),
+	INDEX `subGroup` (`subGroup`),
 	CONSTRAINT `FK_classificationstore_relations_classificationstore_groups` FOREIGN KEY (`groupId`) REFERENCES `classificationstore_groups` (`id`) ON DELETE CASCADE,
 	CONSTRAINT `FK_classificationstore_relations_classificationstore_keys` FOREIGN KEY (`keyId`) REFERENCES `classificationstore_keys` (`id`) ON UPDATE NO ACTION ON DELETE CASCADE
 ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_520_ci;
@@ -655,8 +716,11 @@ CREATE TABLE `classificationstore_collections` (
 	`description` VARCHAR(255) NULL DEFAULT NULL,
 	`creationDate` INT(11) UNSIGNED NULL DEFAULT '0',
 	`modificationDate` INT(11) UNSIGNED NULL DEFAULT '0',
+	`identifier` VARCHAR(190) NULL DEFAULT NULL,
+	`customMetadata` json NULL,
 	PRIMARY KEY (`id`),
-	INDEX `storeId` (`storeId`)
+	INDEX `storeId` (`storeId`),
+	UNIQUE INDEX `storeId_identifier` (`storeId`, `identifier`)
 ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_520_ci;
 
 
@@ -666,6 +730,26 @@ CREATE TABLE `classificationstore_collectionrelations` (
     `sorter` INT(10) NULL DEFAULT '0',
 	PRIMARY KEY (`colId`, `groupId`),
 	CONSTRAINT `FK_classificationstore_collectionrelations_groups` FOREIGN KEY (`groupId`) REFERENCES `classificationstore_groups` (`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_520_ci;
+
+DROP TABLE IF EXISTS `classificationstore_labels`;
+CREATE TABLE `classificationstore_labels` (
+	`entityType` ENUM('store','collection','group','subgroup','key') NOT NULL,
+	`entityId` BIGINT(20) NOT NULL,
+	`language` VARCHAR(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+	`title` VARCHAR(255) NULL DEFAULT NULL,
+	`description` TEXT NULL,
+	PRIMARY KEY (`entityType`, `entityId`, `language`)
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_520_ci;
+
+DROP TABLE IF EXISTS `classificationstore_option_labels`;
+CREATE TABLE `classificationstore_option_labels` (
+	`keyId` INT(11) UNSIGNED NOT NULL,
+	`optionValue` VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+	`language` VARCHAR(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+	`label` VARCHAR(255) NULL DEFAULT NULL,
+	PRIMARY KEY (`keyId`, `optionValue`, `language`),
+	CONSTRAINT `FK_classificationstore_option_labels_keys` FOREIGN KEY (`keyId`) REFERENCES `classificationstore_keys` (`id`) ON UPDATE NO ACTION ON DELETE CASCADE
 ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_520_ci;
 
 DROP TABLE IF EXISTS `quantityvalue_units`;
@@ -796,7 +880,7 @@ CREATE TABLE `object_url_slugs` (
       `classId` VARCHAR(50) NOT NULL DEFAULT '0',
       `fieldname` VARCHAR(70) NOT NULL DEFAULT '0',
       `ownertype` ENUM('object','fieldcollection','localizedfield','objectbrick') NOT NULL DEFAULT 'object',
-      `ownername` VARCHAR(70) NOT NULL DEFAULT '',
+      `ownername` VARCHAR(190) NOT NULL DEFAULT '',
       `position` VARCHAR(70) NOT NULL DEFAULT '0',
       `slug` varchar(765) NOT NULL, /* slug in utf8mb4 (4-byte) using the full key length of 3072 bytes */
       `siteId` INT(11) NOT NULL DEFAULT '0',
@@ -825,4 +909,4 @@ CREATE TABLE `webdav_locks` (
     uri     VARBINARY(1000),
     INDEX (token),
     INDEX (uri(100))
-) DEFAULT CHARSET = utf8mb4;
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_520_ci;

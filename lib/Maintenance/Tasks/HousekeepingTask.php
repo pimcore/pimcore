@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace Pimcore\Maintenance\Tasks;
 
+use FilesystemIterator;
 use Pimcore\Maintenance\TaskInterface;
 use RecursiveCallbackFilterIterator;
 use RecursiveDirectoryIterator;
@@ -28,10 +29,13 @@ class HousekeepingTask implements TaskInterface
 
     protected int $profilerTime;
 
-    public function __construct(int $tmpFileTime, int $profilerTime)
+    protected int $tmpDirectoryTime;
+
+    public function __construct(int $tmpFileTime, int $profilerTime, int $tmpDirectoryTime)
     {
         $this->tmpFileTime = $tmpFileTime;
         $this->profilerTime = $profilerTime;
+        $this->tmpDirectoryTime = $tmpDirectoryTime;
     }
 
     public function execute(): void
@@ -39,48 +43,110 @@ class HousekeepingTask implements TaskInterface
         foreach (['dev'] as $environment) {
             $profilerDir = sprintf('%s/%s/profiler', PIMCORE_SYMFONY_CACHE_DIRECTORY, $environment);
 
-            $this->deleteFilesInFolderOlderThanSeconds($profilerDir, $this->profilerTime, true);
+            $this->deleteFilesInFolderOlderThanSeconds($profilerDir, $this->profilerTime, $this->profilerTime);
         }
 
-        $this->deleteFilesInFolderOlderThanSeconds(PIMCORE_SYSTEM_TEMP_DIRECTORY, $this->tmpFileTime, false);
+        // Prune empty directories too: without a directory cutoff the system temp tree only
+        // ever grows, because rmdir() is never reached. Directories get a retention of their
+        // own (cleanup_tmp_directories_older_than, default 7 days) so that a still-in-use
+        // working directory is not pulled out from under a request just because the files it
+        // already wrote have aged out.
+        $this->deleteFilesInFolderOlderThanSeconds(
+            PIMCORE_SYSTEM_TEMP_DIRECTORY,
+            $this->tmpFileTime,
+            $this->tmpDirectoryTime
+        );
     }
 
-    private function deleteFilesInFolderOlderThanSeconds(string $folder, int $seconds, bool $clearFolder): void
+    /**
+     * @param int $seconds retention for files
+     * @param ?int $dirSeconds retention for empty directories, null = leave directories alone
+     */
+    private function deleteFilesInFolderOlderThanSeconds(string $folder, int $seconds, ?int $dirSeconds): void
     {
         if (!is_dir($folder)) {
             return;
         }
 
-        $directory = new RecursiveDirectoryIterator($folder);
-        $filter = new RecursiveCallbackFilterIterator($directory, function (SplFileInfo $current, $key, $iterator) use ($seconds) {
-            if (strpos($current->getFilename(), '-low-quality-preview.svg')) {
-                // do not delete low quality image previews
+        $pruneDirectories = $dirSeconds !== null;
+        $now = time();
+        $cutoff = $now - $seconds;
+        $dirCutoff = $now - ($dirSeconds ?? $seconds);
+        $dirTimes = [];
+
+        $directory = new RecursiveDirectoryIterator($folder, FilesystemIterator::SKIP_DOTS);
+        $filter = new RecursiveCallbackFilterIterator($directory, function (SplFileInfo $current, $key, $iterator) use ($cutoff, $pruneDirectories, &$dirTimes) {
+            if (str_contains($current->getFilename(), '-low-quality-preview.svg') && $current->isFile()) {
                 return false;
             }
 
             if ($current->isFile()) {
-                if ($current->getATime() && $current->getATime() < (time() - $seconds)) {
+                $aTime = $current->getATime();
+                $mTime = $current->getMTime();
+                $timeToCheck = $aTime ?: $mTime;
+
+                if ($timeToCheck && $timeToCheck < $cutoff) {
                     return true;
                 }
-            } else {
-                return true;
+
+                return false;
             }
 
-            return false;
+            // isDir() && !isLink() rather than "not a file": isFile() follows the link, so
+            // a symlink to a directory reports isFile() === false, and a broken one is
+            // neither file nor directory. Recording either would route it to rmdir(), which
+            // removes only real directories - the link would survive every run from here on.
+            // Leaving them out of $dirTimes keeps them on the unlink() path. The walk does
+            // not descend through them either: RecursiveDirectoryIterator::hasChildren() is
+            // false for a symlink unless FOLLOW_SYMLINKS is set, so removing the link never
+            // touches whatever it points at.
+            if ($pruneDirectories && $current->isDir() && !$current->isLink()) {
+                $path = $current->getPathname();
+                // Capture the directory time before this directory's contents are deleted,
+                // so a directory that was already stale can be removed in the same run. The
+                // filter may run more than once per entry; keep the first (pre-deletion)
+                // value. stat() is served from the cache warmed by isFile() above.
+                //
+                // max(mtime, ctime): mtime moves when an entry is added or removed, ctime
+                // when the inode changes (rename, chmod, link count). atime is not used,
+                // because on some stacks a plain readdir() bumps it and every directory
+                // this task walks would become immortal.
+                if (!array_key_exists($path, $dirTimes)) {
+                    $stat = @stat($path);
+                    $dirTimes[$path] = $stat ? max($stat['mtime'], $stat['ctime']) : false;
+                }
+            }
+
+            return true;
         });
 
-        $iterator = new RecursiveIteratorIterator($filter);
+        $mode = $pruneDirectories ? RecursiveIteratorIterator::CHILD_FIRST : RecursiveIteratorIterator::LEAVES_ONLY;
+        // CATCH_GET_CHILD: a directory can vanish between the parent's readdir and the
+        // attempt to descend into it - either because this run just removed it, or
+        // because another node did. On NFS the parent's cached listing makes that
+        // routine. Without this flag the UnexpectedValueException aborts the whole
+        // walk and the job dies partway; with it, the subtree is skipped and picked
+        // up on the next run.
+        $iterator = new RecursiveIteratorIterator($filter, $mode, RecursiveIteratorIterator::CATCH_GET_CHILD);
 
-        foreach ($iterator as $file) {
-            /**
-             * @var SplFileInfo $file
-             */
-            if ($file->isFile()) {
-                @unlink($file->getPathname());
-            }
+        foreach ($iterator as $entry) {
+            $path = $entry->getPathname();
 
-            if (is_dir_empty($file->getPath()) && $clearFolder) {
-                @rmdir($file->getPath());
+            if (array_key_exists($path, $dirTimes)) {
+                $dirTime = $dirTimes[$path];
+                // Drop the entry as soon as it is consumed. CHILD_FIRST only yields a
+                // directory once its whole subtree has been walked, so the live set stays
+                // proportional to the tree depth instead of the tree size.
+                unset($dirTimes[$path]);
+
+                if ($dirTime && $dirTime < $dirCutoff) {
+                    // rmdir() is atomic: the kernel checks emptiness and removes in one
+                    // operation, so a directory that gained an entry since the walk read
+                    // it fails harmlessly instead of losing that entry.
+                    @rmdir($path);
+                }
+            } else {
+                @unlink($path);
             }
         }
     }

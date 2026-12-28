@@ -55,12 +55,56 @@ is enabled as well.
 # select an appropriate value for your data
 maxmemory 768mb
                    
-# IMPORTANT! Other policies will cause random inconsistencies of your data!
-maxmemory-policy volatile-lru   
+# Use volatile-lru (or noeviction), other policies are rejected, see below
+maxmemory-policy volatile-lru
 save ""
 ```
 
 > With the default settings, the minimum supported Redis version is 3.0.
+
+#### Why `maxmemory-policy` matters
+
+Pimcore's cache pool uses Symfony's `RedisTagAwareAdapter`. It stores cache items **with** an expiry
+and the tag sets (which items belong to which tag) **without** one. When an element is saved, Pimcore
+uses the tag sets to invalidate the related items.
+
+`volatile-*` policies only evict keys with an expiry, so the tag sets survive. `allkeys-*` policies could
+evict them, and the cache would then serve stale data. The adapter therefore only supports `volatile-*`
+and `noeviction`. With any other policy (e.g. `allkeys-lru`) writes to the cache are refused
+(`Redis maxmemory-policy setting "…" is not supported by RedisTagAwareAdapter`): new entries are not
+written, while entries already in Redis may still be read until they expire.
+
+If Redis runs full, increase `maxmemory` and monitor `evicted_keys`.
+
+### Object cache write behavior
+
+Two settings control how the object cache is written:
+
+```yaml
+# config/config.yaml
+pimcore:
+    cache:
+        # maximum number of items written to the object cache per request (default: 50)
+        max_write_items: 50
+        # allow the object cache to be written in CLI mode (default: false)
+        handle_cli: false
+```
+
+* **`max_write_items`** — During a request, cacheable items are collected in a save queue and
+  written to the cache pool on shutdown. To bound memory and shutdown time, only the
+  highest-priority `max_write_items` entries are written; any beyond the limit are dropped and a
+  warning is logged (including how many were dropped). Requests that legitimately load many
+  cacheable elements — large listings, exports, deep object graphs — may benefit from a higher
+  value. Must be `>= 1`.
+* **`handle_cli`** — By default the object cache is **not** written from CLI processes (console
+  commands, messenger workers), because long-running scripts are prone to race conditions that can
+  leave stale entries in a shared cache pool. Enable it only if your CLI workload is read-heavy and
+  benefits from a warm object cache, and you have considered the concurrency implications. Note that
+  this only governs the **deferred / non-forced** writes that make up the normal caching path — it
+  does **not** block every CLI cache write: forced writes still go through in CLI regardless of this
+  setting (`Cache::save(..., force: true)`, `setForceImmediateWrite(true)`, and internal forced
+  callers such as cache warming). It also does not affect reading from the cache in CLI, only
+  writing to it.
 
 ## Element Cache Workflow (Asset, Document, Object)
 

@@ -80,7 +80,11 @@ trait QueryBuilderHelperTrait
                 if (!empty($condition)) {
                     $condition .= ' AND ';
                 }
-                $condition .= ' ' . $tableName . ".type IN ('" . implode("','", $objectTypes) . "')";
+                $quotedObjectTypes = array_map(
+                    fn (mixed $objectType): string => $this->db->quote((string) $objectType),
+                    $objectTypes
+                );
+                $condition .= ' ' . $tableName . '.type IN (' . implode(',', $quotedObjectTypes) . ')';
             }
 
             if ($condition) {

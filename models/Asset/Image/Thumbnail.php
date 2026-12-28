@@ -12,6 +12,7 @@
 
 namespace Pimcore\Model\Asset\Image;
 
+use Closure;
 use Exception;
 use Pimcore;
 use Pimcore\Event\AssetEvents;
@@ -53,13 +54,9 @@ final class Thumbnail implements ThumbnailInterface
         $frontend = $args['frontend'] ?? \Pimcore\Tool::isFrontend();
 
         $pathReference = null;
-        if (
-            $this->getConfig() &&
-            $this->useOriginalFile($this->asset->getFilename()) &&
-            $this->getConfig()->isSvgTargetFormatPossible()
-        ) {
-            // we still generate the raster image, to get the final size of the thumbnail
-            // we use getRealFullPath() here, to avoid double encoding (getFullPath() returns already encoded path)
+        if ($this->asset instanceof Image && $this->getConfig()?->usesOriginalSvgOutput($this->asset)) {
+            // Dimension resolution uses the same source-output predicate and falls back to the source bytes when dimensions are unavailable.
+            // Use getRealFullPath() here to avoid double encoding because getFullPath() already returns an encoded path.
             $pathReference = [
                 'src' => $this->asset->getRealFullPath(),
                 'type' => 'asset',
@@ -99,11 +96,6 @@ final class Thumbnail implements ThumbnailInterface
         return self::$hasListenersCache[$eventName];
     }
 
-    protected function useOriginalFile(string $filename): bool
-    {
-        return $this->getConfig() && preg_match("@\.svgz?$@", $filename) && !$this->getConfig()->isRasterizeSVG();
-    }
-
     /**
      * @throws ThumbnailFormatNotSupportedException
      * @throws ThumbnailMaxScalingFactorException
@@ -135,10 +127,16 @@ final class Thumbnail implements ThumbnailInterface
         }
 
         if (empty($this->pathReference)) {
-            $this->pathReference = [
-                'type' => 'error',
-                'src' => '/bundles/pimcoreadmin/img/filetype-not-supported.svg',
-            ];
+            if ($this->asset instanceof Image && $this->getConfig()->usesOriginalSvgOutput($this->asset)) {
+                // SVG thumbnail generation failed — fall back to the original SVG file.
+                // This avoids a generic placeholder since browsers can display SVGs natively.
+                $this->pathReference = [
+                    'type' => 'asset',
+                    'src' => $this->asset->getRealFullPath(),
+                ];
+            } else {
+                $this->pathReference = $this->getErrorPathReference();
+            }
         }
 
         if ($this->hasListeners(AssetEvents::IMAGE_THUMBNAIL)) {
@@ -201,7 +199,7 @@ final class Thumbnail implements ThumbnailInterface
         $sourceTagAttributes['type'] = $thumb->getMimeType();
 
         $sourceCallback = $options['sourceCallback'] ?? null;
-        if ($sourceCallback) {
+        if ($sourceCallback instanceof Closure) {
             $sourceTagAttributes = $sourceCallback($sourceTagAttributes);
         }
 
@@ -228,7 +226,7 @@ final class Thumbnail implements ThumbnailInterface
             $options['previewDataUri'] =  $image->getLowQualityPreviewDataUri() ?: $emptyGif;
         }
 
-        $isAutoFormat = $thumbConfig instanceof Config && strtolower($thumbConfig->getFormat()) === 'source';
+        $isAutoFormat = $thumbConfig instanceof Config && Config::isAutoFormat($thumbConfig->getFormat());
 
         if ($isAutoFormat) {
             // ensure the default image is not WebP
@@ -236,7 +234,7 @@ final class Thumbnail implements ThumbnailInterface
         }
 
         $pictureCallback = $options['pictureCallback'] ?? null;
-        if ($pictureCallback) {
+        if ($pictureCallback instanceof Closure) {
             $pictureTagAttributes = $pictureCallback($pictureTagAttributes);
         }
 
@@ -379,7 +377,7 @@ final class Thumbnail implements ThumbnailInterface
             unset($attributes[$attribute]);
         }
 
-        if ($callback) {
+        if ($callback instanceof Closure) {
             $attributes = $callback($attributes);
         }
 
@@ -467,10 +465,7 @@ final class Thumbnail implements ThumbnailInterface
             // encode comma in thumbnail path as srcset is a comma separated list
             $srcSetValues[] = str_replace(',', '%2C', $this->addCacheBuster($thumb . ' ' . $descriptor, $options, $image));
 
-            if (
-                $this->useOriginalFile($this->asset->getFilename()) &&
-                $this->getConfig()?->isSvgTargetFormatPossible()
-            ) {
+            if ($this->asset instanceof Image && $this->getConfig()?->usesOriginalSvgOutput($this->asset)) {
                 break;
             }
         }

@@ -136,6 +136,13 @@ final class Installer extends SettingsStoreAwareInstaller
                 'notnull' => true,
                 'unsigned' => true,
             ]);
+            // not part of the Doctrine mapping on purpose, written and read through DBAL only; binary, so that
+            // the lookup compares byte-exact (no case, accent or trailing space folding), 255 characters at
+            // up to 4 bytes each
+            $jobRunTable->addColumn('jobName', 'binary', ['notnull' => false, 'length' => 1020, 'fixed' => false]);
+
+            $jobRunTable->addIndex(['jobName', 'modificationDate'], 'idx_gee_jobrun_jobname_moddate');
+            $jobRunTable->addIndex(['modificationDate'], 'idx_gee_jobrun_moddate');
 
             $jobRunTable->addForeignKeyConstraint(
                 'users',

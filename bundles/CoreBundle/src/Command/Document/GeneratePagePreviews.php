@@ -18,7 +18,6 @@ use Exception;
 use Pimcore\Console\AbstractCommand;
 use Pimcore\Db;
 use Pimcore\Model\Document;
-use Pimcore\Tool;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
@@ -40,7 +39,7 @@ class GeneratePagePreviews extends AbstractCommand
                 'urlPrefix',
                 'u',
                 InputOption::VALUE_OPTIONAL,
-                'Prefix for the document path, eg. https://example.com, if not specified, Pimcore will try use the main domain from system settings.',
+                'Prefix for the document path, eg. https://example.com, if not specified, Pimcore uses the configured documents.preview_url_prefix or the main domain from system settings.',
                 null
             )
             ->addOption(
@@ -96,7 +95,7 @@ class GeneratePagePreviews extends AbstractCommand
     {
         $hostUrl = $input->getOption('urlPrefix');
         if (!$hostUrl) {
-            $hostUrl = Tool::getHostUrl();
+            $hostUrl = Document\Service::getPagePreviewHostUrl();
         }
 
         if (!$hostUrl) {

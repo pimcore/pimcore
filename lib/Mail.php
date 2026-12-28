@@ -106,6 +106,63 @@ class Mail extends Email
     private Model\Tool\Email\Log $lastLogEntry;
 
     /**
+     * The subject, html and text body as they were produced by the last rendering in send().
+     * Such content already contains the (untrusted) param values, so it is final and must not be
+     * passed through Twig a second time.
+     */
+    private ?string $renderedSubject = null;
+
+    private ?string $renderedHtmlBody = null;
+
+    private ?string $renderedTextBody = null;
+
+    /**
+     * Stands in for `{` in string params while an Email document is rendered; turned back into `{` afterwards.
+     */
+    private const BRACE_PLACEHOLDER = "\u{E000}pimcore-lbrace\u{E000}";
+
+    /**
+     * Whether the subject, html and text body are evaluated as Twig templates (with the params) on rendering.
+     */
+    private bool $twigRenderingEnabled = true;
+
+    /**
+     * Keeps the rendered-state markers when the mail is serialized (e.g. for the Symfony Messenger),
+     * otherwise content that already contains param values would be rendered again.
+     * The additional key is ignored by the positional unserialization of the parent classes.
+     *
+     * @return array<int|string, mixed>
+     */
+    public function __serialize(): array
+    {
+        return parent::__serialize() + [
+            'pimcoreRendered' => [$this->renderedSubject, $this->renderedHtmlBody, $this->renderedTextBody],
+            'pimcoreTwigRendering' => $this->twigRenderingEnabled,
+        ];
+    }
+
+    /**
+     * @param array<int|string, mixed> $data
+     */
+    public function __unserialize(array $data): void
+    {
+        $rendered = $data['pimcoreRendered'] ?? null;
+        $twigRendering = $data['pimcoreTwigRendering'] ?? true;
+        unset($data['pimcoreRendered'], $data['pimcoreTwigRendering']);
+
+        parent::__unserialize($data);
+
+        if (is_array($rendered)) {
+            $rendered = array_values($rendered) + [null, null, null];
+            $this->renderedSubject = is_string($rendered[0]) ? $rendered[0] : null;
+            $this->renderedHtmlBody = is_string($rendered[1]) ? $rendered[1] : null;
+            $this->renderedTextBody = is_string($rendered[2]) ? $rendered[2] : null;
+        }
+
+        $this->twigRenderingEnabled = $twigRendering !== false;
+    }
+
+    /**
      * @return $this
      */
     public function setHostUrl(string $url): static
@@ -285,6 +342,36 @@ class Mail extends Email
     }
 
     /**
+     * Disables the Twig rendering of the subject, html and text body: they are used exactly as set.
+     * Use this when the content is already rendered or contains data that must not be evaluated as a template.
+     *
+     * @return $this Provides fluent interface
+     */
+    public function disableTwigRendering(): static
+    {
+        $this->twigRenderingEnabled = false;
+
+        return $this;
+    }
+
+    /**
+     * Enables the Twig rendering of the subject, html and text body with the params (by default it's enabled)
+     *
+     * @return $this Provides fluent interface
+     */
+    public function enableTwigRendering(): static
+    {
+        $this->twigRenderingEnabled = true;
+
+        return $this;
+    }
+
+    public function isTwigRenderingEnabled(): bool
+    {
+        return $this->twigRenderingEnabled;
+    }
+
+    /**
      * Sets the parameters to the request object
      *
      *
@@ -431,15 +518,19 @@ class Mail extends Email
         $bodyHtmlRendered = $this->getBodyHtmlRendered();
         if ($bodyHtmlRendered) {
             $this->html($bodyHtmlRendered);
+            $this->renderedHtmlBody = $bodyHtmlRendered;
         }
 
         $bodyTextRendered = $this->getBodyTextRendered();
         if ($bodyTextRendered) {
             //add mime part for plain text body
             $this->text($bodyTextRendered);
+            $this->renderedTextBody = $bodyTextRendered;
         }
 
-        $this->subject($this->getSubjectRendered());
+        $subjectRendered = $this->getSubjectRendered();
+        $this->subject($subjectRendered);
+        $this->renderedSubject = $subjectRendered;
 
         // Remove the document property because it is no longer needed and makes it difficult
         // to serialize the Mail object when using the Symfony Messenger component
@@ -592,6 +683,28 @@ class Mail extends Email
         return $recipients;
     }
 
+    /**
+     * Replaces "{" in string values (recursively in arrays) by a placeholder token, so that values printed
+     * by a document template cannot form Twig delimiters when the rendered document is evaluated again.
+     * The token is replaced by "{" again after the second pass.
+     *
+     * @param array<mixed> $params
+     *
+     * @return array<mixed>
+     */
+    private function escapeTwigDelimiters(array $params): array
+    {
+        foreach ($params as $key => $value) {
+            if (is_string($value)) {
+                $params[$key] = str_replace('{', self::BRACE_PLACEHOLDER, $value);
+            } elseif (is_array($value)) {
+                $params[$key] = $this->escapeTwigDelimiters($value);
+            }
+        }
+
+        return $params;
+    }
+
     private function renderParams(string $string, string $context): string
     {
         trigger_deprecation('pimcore/pimcore', '12.3', 'Retrieving "pimcore.templating.engine.delegating" from the container is deprecated and will be removed in 13.0. Inject Twig\Environment directly instead.');
@@ -615,8 +728,11 @@ class Mail extends Email
         } catch (SecurityError $e) {
             Logger::err((string) $e);
 
+            // cut off the template name and line, the template is named 'pimcore_email_<context>'
+            $reason = strstr($e->getMessage(), ' in "pimcore_email_', true) ?: $e->getMessage();
+
             throw new Exception(sprintf('Failed rendering the %s: %s. Please check your twig sandbox security policy or contact the administrator.',
-                $context, substr($e->getMessage(), 0, strpos($e->getMessage(), ' in "__string'))));
+                $context, $reason));
         } finally {
             // Restore the default escaping strategy (HTML) after rendering the subject
             if ($twig instanceof \Twig\Environment && $defaultStrategy !== null) {
@@ -642,6 +758,10 @@ class Mail extends Email
         }
 
         if ($subject) {
+            if (!$this->twigRenderingEnabled || $subject === $this->renderedSubject) {
+                return $subject;
+            }
+
             return $this->renderParams($subject, 'subject');
         }
 
@@ -658,20 +778,31 @@ class Mail extends Email
     {
         $html = $this->getHtmlBody();
 
+        // already rendered by send(), it contains the param values and must not be rendered again
+        if ($html !== null && $html === $this->renderedHtmlBody) {
+            return $html;
+        }
+
         // if the content was manually set with $obj->setBody(); this content will be used
         // and not the content of the Document!
+        $braceProtected = false;
         if (!$html) {
             // render document
             if ($this->getDocument() instanceof Model\Document) {
-                $attributes = $this->getParams();
+                // values printed by the document template must not become template code in the second pass
+                $attributes = $this->escapeTwigDelimiters($this->getParams());
 
                 $html = Model\Document\Service::render($this->getDocument(), $attributes);
+                $braceProtected = true;
             }
         }
 
         $content = null;
         if ($html) {
-            $content = $this->renderParams($html, 'body');
+            $content = $this->twigRenderingEnabled ? $this->renderParams($html, 'body') : $html;
+            if ($braceProtected) {
+                $content = str_replace(self::BRACE_PLACEHOLDER, '{', $content);
+            }
 
             // modifying the content e.g set absolute urls...
             $content = MailHelper::embedAndModifyCss($content, $this->getDocument());
@@ -694,7 +825,10 @@ class Mail extends Email
 
         //if the content was manually set with $obj->text(); this content will be used
         if ($text) {
-            $content = $this->renderParams($text, 'body');
+            // a text rendered by send() already contains the param values and must not be rendered again
+            $content = !$this->twigRenderingEnabled || $text === $this->renderedTextBody
+                ? $text
+                : $this->renderParams($text, 'body');
         } else {
             //creating text version from html email
             try {

@@ -14,16 +14,20 @@ declare(strict_types=1);
 namespace Pimcore\Model\Asset;
 
 use Exception;
+use League\Flysystem\FilesystemException;
+use League\Flysystem\UnableToReadFile;
 use Pimcore;
 use Pimcore\Config;
 use Pimcore\Event\AssetEvents;
 use Pimcore\Event\Model\AssetEvent;
 use Pimcore\Loader\ImplementationLoader\Exception\UnsupportedException;
+use Pimcore\Logger;
 use Pimcore\Model;
 use Pimcore\Model\Asset;
 use Pimcore\Model\Asset\Image\Thumbnail\Config as ThumbnailConfig;
 use Pimcore\Model\Asset\Image\ThumbnailInterface;
 use Pimcore\Model\Asset\MetaData\ClassDefinition\Data\Data;
+use Pimcore\Model\Asset\MetaData\ClassDefinition\Data\IdRewriterInterface;
 use Pimcore\Model\Element;
 use Pimcore\Model\Element\ElementInterface;
 use Pimcore\Model\Tool\TmpStore;
@@ -45,6 +49,12 @@ class Service extends Model\Element\Service
     public const GRID_SYSTEM_COLUMNS = [
         'preview', 'id', 'type', 'fullpath', 'filename', 'creationDate', 'modificationDate', 'size', 'mimetype',
     ];
+
+    /**
+     * How much of a delivered thumbnail is read to determine its dimensions, enough to reach the
+     * frame header of a JPEG that carries an embedded color profile.
+     */
+    private const STATUS_CACHE_HEAD_BYTES = 262144;
 
     /**
      * @internal
@@ -209,7 +219,10 @@ class Service extends Model\Element\Service
             $asset = new Asset();
 
             if (self::isValidPath($path, 'asset')) {
-                $asset->getDao()->getByPath($path);
+                Element\Service::getByPathWithNfcFallback(
+                    fn (string $candidate) => $asset->getDao()->getByPath($candidate),
+                    $path
+                );
 
                 return true;
             }
@@ -250,6 +263,27 @@ class Service extends Model\Element\Service
             $property->rewriteIds($rewriteConfig);
         }
         $asset->setProperties($properties);
+
+        // rewriting metadata relations (e.g. "asset", "document" or "object" metadata fields)
+        if ($asset->getHasMetaData()) {
+            $loader = Pimcore::getContainer()->get('pimcore.implementation_loader.asset.metadata.data');
+            $metadata = $asset->getMetadata(null, null, false, true);
+
+            foreach ($metadata as &$item) {
+                try {
+                    /** @var Data $instance */
+                    $instance = $loader->build($item['type']);
+                } catch (UnsupportedException $e) {
+                    continue;
+                }
+
+                if ($instance instanceof IdRewriterInterface) {
+                    $item['data'] = $instance->rewriteIds($item['data'], $rewriteConfig, $item);
+                }
+            }
+
+            $asset->setMetadataRaw($metadata);
+        }
 
         return $asset;
     }
@@ -396,7 +430,7 @@ class Service extends Model\Element\Service
                 return null;
             }
 
-            if ($config['type'] === 'image' && strcasecmp($thumbnailConfig->getFormat(), 'SOURCE') === 0) {
+            if ($config['type'] === 'image' && ThumbnailConfig::isAutoFormat($thumbnailConfig->getFormat())) {
                 $formatOverride = $config['file_extension'];
                 if (in_array($config['file_extension'], ['jpg', 'jpeg'])) {
                     $formatOverride = 'pjpeg';
@@ -446,13 +480,11 @@ class Service extends Model\Element\Service
 
                 //check if high res image is called
 
-                preg_match("@([^\@]+)(\@[0-9.]+x)?\.?([^\.]+)?\.([a-zA-Z]{2,5})@", $config['filename'], $matches);
-
-                if (empty($matches) || !isset($matches[1])) {
+                if (!preg_match("@([^\@]+)(\@[0-9.]+x)?\.?([^\.]+)?\.([a-zA-Z]{2,5})@", $config['filename'], $matches)) {
                     return null;
                 }
 
-                if (array_key_exists(2, $matches) && $matches[2]) {
+                if ($matches[2]) {
                     $highResFactor = (float)str_replace(['@', 'x'], '', $matches[2]);
                     $thumbnailConfig->setHighResolution($highResFactor);
                 }
@@ -482,18 +514,45 @@ class Service extends Model\Element\Service
         $config['file_extension'] ??= strtolower(pathinfo($config['filename'], PATHINFO_EXTENSION));
 
         if ($config['type'] === 'image') {
+            $pathReference = $thumbnail->getPathReference();
+
+            if (($pathReference['type'] ?? '') === 'error') {
+                // failed generations have no stream to deliver; the metadata/copy operations
+                // below would fail on the storage for the placeholder path reference
+                return null;
+            }
+
             $thumbnailStream = $thumbnail->getStream();
+            if ($thumbnailStream === null) {
+                return null;
+            }
 
             $mime = $thumbnail->getMimeType();
             $fileSize = $thumbnail->getFileSize();
-            $pathReference = $thumbnail->getPathReference();
+            $servedPath = (string) ($pathReference['src'] ?? '');
             $actualFileExtension = pathinfo($pathReference['src'], PATHINFO_EXTENSION);
 
-            if ($actualFileExtension !== $config['file_extension']) {
+            if ($actualFileExtension !== $config['file_extension']
+                && ($pathReference['type'] ?? '') === 'thumbnail'
+                && in_array(
+                    strtolower((string) $config['file_extension']),
+                    Config::getSystemConfiguration('assets')['thumbnails']['allowed_formats'],
+                    true
+                )
+            ) {
                 // create a copy/symlink to the file with the original file extension
                 // this can be e.g. the case when the thumbnail is called as foo.png but the thumbnail config
                 // is set to auto-optimized format so the resulting thumbnail can be jpeg
-                $requestedFile = preg_replace('/\.' . $actualFileExtension . '$/', '.' . $config['file_extension'], $pathReference['src']);
+                //
+                // only a generated thumbnail (type === 'thumbnail') may be mirrored; e.g. a pass-through
+                // path reference (type === 'asset') points directly at the original asset's bytes and
+                // must never be copied into thumbnail storage under a caller-chosen extension. Any other
+                // or missing type is rejected, and the requested extension must be an allowed format
+                $requestedFile = preg_replace(
+                    '/\.' . preg_quote($actualFileExtension, '/') . '$/',
+                    '.' . strtolower((string) $config['file_extension']),
+                    $pathReference['src']
+                );
 
                 //Only copy the file if not exists yet
                 if (!$storage->fileExists($requestedFile)) {
@@ -511,12 +570,13 @@ class Service extends Model\Element\Service
             }
             $mime = $storage->mimeType($storagePath);
             $fileSize = $storage->fileSize($storagePath);
+            $servedPath = $storagePath;
         } else {
             throw new Exception('Cannot determine mime type and file size of ' . $config['type'] . ' thumbnail, see logs for details.');
         }
         // set appropriate caching headers
         // see also: https://github.com/pimcore/pimcore/blob/1931860f0aea27de57e79313b2eb212dcf69ef13/.htaccess#L86-L86
-        $lifetime = 86400 * 7; // 1 week lifetime, same as direct delivery in .htaccess
+        $lifetime = \Pimcore\Config::getSystemConfiguration('assets')['thumbnails']['cache_lifetime'];
 
         $headers = [
             'Cache-Control' => 'public, max-age=' . $lifetime,
@@ -524,6 +584,12 @@ class Service extends Model\Element\Service
             'Content-Type' => $mime,
             'Content-Length' => $fileSize,
         ];
+
+        $headers = self::addThumbnailSecurityHeaders(
+            $headers,
+            $mime,
+            [$servedPath, (string) ($config['filename'] ?? '')]
+        );
 
         $headers[AbstractSessionListener::NO_AUTO_CACHE_CONTROL_HEADER] = true;
 
@@ -544,7 +610,20 @@ class Service extends Model\Element\Service
         $config = self::extractThumbnailInfoFromUri($uri);
 
         if ($config) {
-            return self::getStreamedResponseForThumbnail($config, $uri);
+            try {
+                return self::getStreamedResponseForThumbnail($config, $uri);
+            } catch (FilesystemException $e) {
+                // the thumbnail storage could not serve the file although the thumbnail itself
+                // resolved - a permission or I/O problem, a briefly unavailable remote adapter, or
+                // the file disappearing between two storage calls. This helper is public API for
+                // custom asset delivery and documented as returning ?StreamedResponse, so the
+                // failure must not escape to the calling project code.
+                // Logged as an error rather than debug: a plain cache miss is already absorbed by
+                // getStreamedResponseForThumbnail(), so everything arriving here is a real fault.
+                Logger::error('Could not stream thumbnail for ' . $uri . ': ' . $e->getMessage());
+
+                return null;
+            }
         }
 
         return null;
@@ -558,36 +637,250 @@ class Service extends Model\Element\Service
     public static function getStreamedResponseForThumbnail(array $config, string $uri): ?StreamedResponse
     {
         $storage = Storage::get('thumbnail');
-        $storagePath = urldecode($uri);
+
+        // Pimcore emits thumbnail paths with literal slashes, an encoded one is another spelling of the path
+        if (preg_match('/%2f/i', $uri) === 1) {
+            Logger::debug('Rejected thumbnail request path with an encoded slash ' . $uri);
+
+            return null;
+        }
 
         $prefix = \Pimcore\Config::getSystemConfiguration('assets')['frontend_prefixes']['thumbnail'];
+
+        // Pimcore emits the path behind the prefix encoded per segment (urlencode_ignore_slash()). Any other
+        // spelling that decodes to the same path (`+` for a space, encoded unreserved characters such as `%2D`
+        // or `%65`) is rejected, so web server rules written for the emitted spelling cannot be bypassed.
+        $encodedPath = $uri;
+        if ($prefix && str_starts_with($encodedPath, $prefix)) {
+            $encodedPath = substr($encodedPath, strlen($prefix));
+        }
+        if (urlencode_ignore_slash(rawurldecode($encodedPath)) !== $encodedPath) {
+            Logger::debug('Rejected thumbnail request path not spelled the way Pimcore emits it ' . $uri);
+
+            return null;
+        }
+
+        $storagePath = urldecode($uri);
+
         if ($prefix) {
             $storagePath = preg_replace('/^' . preg_quote($prefix, '/') . '/', '', $storagePath);
         }
 
-        // thumbnail urls are at least 10 characters long
-        if (strlen($uri) > 10 && $storage->fileExists($storagePath)) {
-            $stream = $storage->readStream($storagePath);
+        // Defence in depth: a canonical thumbnail path never contains NUL bytes, dot segments, backslashes
+        // or empty segments. Such paths are rejected before the storage is touched and must not fall back
+        // to thumbnail generation either, so the caller answers with its usual not-found handling.
+        if (!self::isSafeThumbnailStoragePath($storagePath)) {
+            Logger::debug('Rejected non-canonical thumbnail storage path ' . $storagePath);
 
-            $lifetime = 86400 * 7; // 1 week lifetime, same as direct delivery in .htaccess
+            return null;
+        }
 
-            return new StreamedResponse(function () use ($stream) {
-                fpassthru($stream);
-            }, 200, [
-                'Cache-Control' => 'public, max-age=' . $lifetime,
-                'Expires' => date('D, d M Y H:i:s T', time() + $lifetime),
-                'Content-Type' => $storage->mimeType($storagePath),
-                'Content-Length' => $storage->fileSize($storagePath),
-                AbstractSessionListener::NO_AUTO_CACHE_CONTROL_HEADER => true,
-            ]);
-        } else {
-            $thumbnail = Asset\Service::getImageThumbnailByArrayConfig($config);
-            if ($thumbnail) {
-                return Asset\Service::getStreamedResponseFromImageThumbnail($thumbnail, $config);
+        // Attempt to stream the cached thumbnail directly. On remote storage adapters (e.g. S3),
+        // this avoids the extra HEAD request that a preceding fileExists() check would issue.
+        // Paths without a filename component are skipped: unlike fileExists(), the local adapter's
+        // readStream() opens directories successfully, so the storage root would be streamed
+        // instead of falling back to thumbnail generation.
+        $stream = null;
+        if ($storagePath !== '' && !str_ends_with($storagePath, '/')) {
+            try {
+                $stream = $storage->readStream($storagePath);
+            } catch (UnableToReadFile $e) {
+                // Logged at debug level because a cache miss - the common case on first delivery -
+                // is reported the same way as an actual storage failure.
+                Logger::debug('Could not stream cached thumbnail ' . $storagePath . ': ' . $e->getMessage());
+                $stream = null;
             }
         }
 
+        // the request URI is user input: a cached thumbnail is only delivered via the canonical path of the
+        // asset it belongs to, any other spelling of the same storage file is not served
+        if ($stream !== null && !self::isCanonicalThumbnailStoragePath($config, $storagePath)) {
+            Logger::debug('Rejected thumbnail storage path not matching its asset ' . $storagePath);
+            fclose($stream);
+
+            return null;
+        }
+
+        if ($stream !== null) {
+            $lifetime = \Pimcore\Config::getSystemConfiguration('assets')['thumbnails']['cache_lifetime'];
+            $fileSize = $storage->fileSize($storagePath);
+            $mime = $storage->mimeType($storagePath);
+
+            // what was read from the stream to register the thumbnail is sent before the rest of it
+            $head = self::addThumbnailOnStorageToStatusCache($config, $storagePath, $stream, $fileSize);
+
+            return new StreamedResponse(function () use ($stream, $head) {
+                echo $head;
+                fpassthru($stream);
+            }, 200, self::addThumbnailSecurityHeaders([
+                'Cache-Control' => 'public, max-age=' . $lifetime,
+                'Expires' => date('D, d M Y H:i:s T', time() + $lifetime),
+                'Content-Type' => $mime,
+                'Content-Length' => $fileSize,
+                AbstractSessionListener::NO_AUTO_CACHE_CONTROL_HEADER => true,
+            ], $mime, [$storagePath]));
+        }
+
+        // a request path that names a thumbnail folder has to be the canonical one of the asset (a leading
+        // cache-buster is allowed), otherwise it is not served or generated either
+        if (str_contains($storagePath, '-thumb__')) {
+            $withoutCacheBuster = (string) preg_replace('@^/?cache-buster-\d+/@', '', $storagePath, 1);
+            if (!self::isCanonicalThumbnailStoragePath($config, $withoutCacheBuster)) {
+                Logger::debug('Rejected thumbnail storage path not matching its asset ' . $storagePath);
+
+                return null;
+            }
+        }
+
+        $thumbnail = Asset\Service::getImageThumbnailByArrayConfig($config);
+        if ($thumbnail) {
+            return Asset\Service::getStreamedResponseFromImageThumbnail($thumbnail, $config);
+        }
+
         return null;
+    }
+
+    /**
+     * Adds the headers that keep a delivered thumbnail from being interpreted as an active document.
+     * Every response gets nosniff; responses whose content can carry scripts (SVG, XML, HTML) also get a
+     * restrictive Content-Security-Policy. The policy only applies when the file is opened as a document,
+     * embedding it via <img> or CSS is not affected.
+     *
+     * @param array<string, mixed> $headers
+     * @param string[] $paths
+     *
+     * @return array<string, mixed>
+     */
+    private static function addThumbnailSecurityHeaders(array $headers, ?string $mime, array $paths): array
+    {
+        $headers['X-Content-Type-Options'] = 'nosniff';
+
+        $isScriptable = $mime !== null && preg_match('/svg|xml|html/i', $mime) === 1;
+        if (!$isScriptable) {
+            foreach ($paths as $path) {
+                if (preg_match('/\.svgz?$/i', $path) === 1) {
+                    $isScriptable = true;
+
+                    break;
+                }
+            }
+        }
+
+        if ($isScriptable) {
+            $headers['Content-Security-Policy'] = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; "
+                . 'font-src data:; sandbox';
+        }
+
+        return $headers;
+    }
+
+    private static function isSafeThumbnailStoragePath(string $storagePath): bool
+    {
+        if (str_contains($storagePath, "\0")) {
+            return false;
+        }
+
+        // the storage treats a backslash as a separator and drops empty segments, so both would let
+        // another spelling of a path reach the same file
+        if (str_contains($storagePath, '\\') || str_contains($storagePath, '//')) {
+            return false;
+        }
+
+        foreach (preg_split('#[/\\\\]#', $storagePath) as $segment) {
+            if ($segment === '.' || $segment === '..') {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Checks that the storage path is the one the thumbnail of the asset in $config is stored under.
+     */
+    private static function isCanonicalThumbnailStoragePath(array $config, string $storagePath): bool
+    {
+        try {
+            $asset = Asset::getById((int) ($config['asset_id'] ?? 0));
+        } catch (Exception $e) {
+            Logger::warning('Could not load the asset of the thumbnail ' . $storagePath . ': ' . $e->getMessage());
+
+            return false;
+        }
+
+        if (!$asset instanceof Asset) {
+            return false;
+        }
+
+        return ltrim($storagePath, '/') === self::getExpectedThumbnailStoragePath($asset, $config, $storagePath);
+    }
+
+    /**
+     * Builds the storage path of a thumbnail the way the thumbnail processors do, without leading slash and
+     * with duplicate slashes collapsed (the video processor does not trim the trailing slash of the asset path).
+     */
+    private static function getExpectedThumbnailStoragePath(Asset $asset, array $config, string $storagePath): string
+    {
+        $expected = $asset->getRealPath() . '/' . $asset->getId() . '/' . ($config['type'] ?? '') . '-thumb__'
+            . $asset->getId() . '__' . ($config['thumbnail_name'] ?? '') . '/' . basename($storagePath);
+
+        return ltrim((string) preg_replace('#/{2,}#', '/', $expected), '/');
+    }
+
+    /**
+     * With the status cache enabled, a deferred thumbnail is only treated as existing when it has a row in
+     * assets_image_thumbnail_cache, otherwise it is rendered with the deferred URL (and never with the
+     * frontend_prefixes.thumbnail one). A thumbnail that is already on the storage but unknown to the status
+     * cache (generated before it was enabled, copied from another environment, ...) would stay that way
+     * forever, as delivering it does not touch the cache. So the row is added here.
+     *
+     * The dimensions are read from the beginning of the delivered stream, no additional storage access is needed.
+     * A thumbnail whose dimensions cannot be read that way is delivered as before and stays unregistered.
+     *
+     * @param resource $stream
+     *
+     * @return string the bytes that were read from the stream, they still have to be sent to the client
+     */
+    private static function addThumbnailOnStorageToStatusCache(array $config, string $storagePath, $stream, int $fileSize): string
+    {
+        if ($config['type'] !== 'image'
+            || !Config::getSystemConfiguration('assets')['image']['thumbnails']['status_cache']) {
+            return '';
+        }
+
+        $filename = basename($storagePath);
+
+        try {
+            $asset = Asset::getById($config['asset_id']);
+            if (!$asset instanceof Asset\Image || $asset->getDao()->getCachedThumbnail($config['thumbnail_name'], $filename) !== null) {
+                return '';
+            }
+        } catch (Exception $e) {
+            // registering the thumbnail is best effort, a thumbnail that can be read from the storage is delivered anyway
+            Logger::warning('Could not check the status cache for the thumbnail ' . $storagePath . ': ' . $e->getMessage());
+
+            return '';
+        }
+
+        // the thumbnail must belong to the asset it is registered for, the request URI is user input
+        if (ltrim($storagePath, '/') !== self::getExpectedThumbnailStoragePath($asset, $config, $storagePath)) {
+            return '';
+        }
+
+        $head = (string) stream_get_contents($stream, self::STATUS_CACHE_HEAD_BYTES);
+        $dimensions = $head !== '' ? @getimagesizefromstring($head) : false;
+        if (!$dimensions || $dimensions[0] < 1 || $dimensions[1] < 1) {
+            return $head;
+        }
+
+        try {
+            $asset->getDao()->addToThumbnailCache($config['thumbnail_name'], $filename, $fileSize, $dimensions[0], $dimensions[1]);
+        } catch (Exception $e) {
+            // the delivery must not fail because the thumbnail could not be registered, the next request tries again
+            Logger::warning('Could not add the thumbnail ' . $storagePath . ' to the status cache: ' . $e->getMessage());
+        }
+
+        return $head;
     }
 
     /**

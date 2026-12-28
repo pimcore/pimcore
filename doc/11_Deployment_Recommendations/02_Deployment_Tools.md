@@ -7,6 +7,24 @@ description: Configuration management, class definitions, and console commands f
 
 Pimcore provides the following tools to support deployment processes.
 
+:::tip Deployment hint
+
+For deployments without database access (e.g. CI pipelines), Doctrine ORM cache warm-up
+fails because it tries to detect the database version. Configure the server version
+explicitly in the default DBAL connection:
+
+```yaml
+doctrine:
+    dbal:
+        default_connection: default
+        connections:
+            default:
+                ...
+                server_version: mariadb-10.11.0
+```
+
+:::
+
 ## Pimcore Configurations
 
 Pimcore has two categories of configuration:
@@ -64,6 +82,10 @@ Run `pimcore:deployment:classes-rebuild` after every code update to push changes
 bin/console pimcore:deployment:classes-rebuild
 ```
 
+When multiple nodes share the same database, run the command on every node: even if another node
+already updated the database, the command still regenerates missing or outdated PHP class files
+on the local filesystem without performing additional database writes.
+
 To update only the database structure without dumping classes to the file system:
 
 ```bash
@@ -111,7 +133,9 @@ Run `bin/console list` for a full list of available commands.
 | pimcore:cache:clear                       | Clear Pimcore core caches                                                                                                         |
 | cache:clear                               | Clear Symfony caches                                                                                                              |
 | pimcore:cache:warming                     | [Warm up caches](https://github.com/pimcore/platform-version/blob/2026.x/doc/03_Getting_Started/01_Installation/02_System_Setup_and_Hosting/09_Performance_Guide.md#pimcore-caching-redis)        |
+| pimcore:classificationstore:check-engines | Check that every Classification Store resolves to a registered storage engine (exits non-zero if one does not)                     |
 | pimcore:classificationstore:delete-store  | Delete a Classification Store                                                                                                     |
+| pimcore:classificationstore:backfill-identifiers | Assign a generated identifier to Classification Store stores, collections, groups, sub groups and keys that do not have one yet |
 | pimcore:definition:import:class           | Import a class definition from a JSON export                                                                                      |
 | pimcore:definition:import:customlayout    | Import a custom layout definition from a JSON export                                                                              |
 | pimcore:definition:import:fieldcollection | Import a FieldCollection definition from a JSON export                                                                            |

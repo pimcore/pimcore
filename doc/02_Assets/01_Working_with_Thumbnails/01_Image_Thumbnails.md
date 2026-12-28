@@ -110,9 +110,9 @@ Configure the generated markup with these options:
 | `pictureAttributes`            | array    | A key-value array of custom attributes to apply to the generated `<picture>` tag                                                   |
 | `imgAttributes`                | array    | A key-value array of custom attributes to apply to the generated `<img>` tag                                                       |
 | `lowQualityPlaceholder`        | bool     | Puts a small SVG/JPEG placeholder image into the `src` (data-uri), the real image path is placed in `data-src` and `data-srcset`.  |
-| `pictureCallback`              | callable | A callable to modify the attributes for the generated `<picture>` tag. One argument passed: the array of attributes.               |
-| `sourceCallback`               | callable | A callable to modify the attributes for any of the generated `<source>` tags. One argument passed: the array of attributes.        |
-| `imgCallback`                  | callable | A callable to modify the attributes for the generated `<img>` tag. One argument passed: the array of attributes.                   |
+| `pictureCallback`              | Closure  | A `Closure` to modify the attributes for the generated `<picture>` tag. One argument passed: the array of attributes. Other callables are ignored. |
+| `sourceCallback`               | Closure  | A `Closure` to modify the attributes for any of the generated `<source>` tags. One argument passed: the array of attributes. Other callables are ignored. |
+| `imgCallback`                  | Closure  | A `Closure` to modify the attributes for the generated `<img>` tag. One argument passed: the array of attributes. Other callables are ignored. |
 | `disableImgTag`                | bool     | Set to `true` to not include the `<img>` fallback tag in the generated `<picture>` tag.                                            |
 | `useDataSrc`                   | bool     | Set to `true` to use `data-src(set)` attributes instead of `src(set)`.                                                             |
 | `useFrontendPath`              | bool     | Set to `true` to use the full URL (including the frontend_prefix).                                                                 |
@@ -312,6 +312,17 @@ This works only with predefined (named) thumbnail configurations, not with dynam
 > When requesting an image without providing a hash, the content cannot be browser-cached like
 > regular Nginx-served files, as the file without hash does not exist physically.
 
+When a thumbnail is delivered on-the-fly through this service, Pimcore sends `Cache-Control` and
+`Expires` HTTP headers with a default lifetime of one week (`604800` seconds). You can change this
+lifetime via the Symfony configuration:
+
+```yaml
+pimcore:
+    assets:
+        thumbnails:
+            cache_lifetime: 604800 # in seconds
+```
+
 ## Deferred Rendering of Thumbnails
 
 For performance reasons, Pimcore does not generate the thumbnail image directly when calling
@@ -333,6 +344,67 @@ on the returned thumbnail object:
 $asset->getThumbnail("myConfig")->getPathReference();
 // or
 $asset->getThumbnail("myConfig")->getPath(['deferredAllowed' => false]);
+```
+
+## Pre-Generating Thumbnails after an Upload
+
+With deferred rendering, the first request for a thumbnail generates it: the source is loaded
+(downloaded, on a remote storage), decoded, transformed, encoded and written. For large images,
+AVIF output or remote storage this can take several seconds, and it happens in a web request.
+
+For thumbnail configurations that most of your images are requested with, Pimcore can do that work
+in the background instead. List them by name:
+
+```yaml
+pimcore:
+    assets:
+        image:
+            thumbnails:
+                pre_generate:
+                    definitions:
+                        - hero
+                        - card
+                    # files generated per image and configuration at most, default 25
+                    max_variants_per_config: 25
+```
+
+Whenever the binary of an image is uploaded or replaced, one `Pimcore\Messenger\GenerateImageThumbnailsMessage`
+per listed configuration is dispatched as soon as the image is saved.
+A worker then generates the same files `bin/console pimcore:thumbnails:image` generates for the
+configuration: the configuration itself, its media queries, the DPI factors up to
+`max_srcset_dpi_factor` and the enabled automatic formats (AVIF, WebP). Files that already exist
+are kept.
+
+Things to know:
+
+- The feature is off as long as `definitions` is empty. There are no wildcards: **every** listed
+  configuration is generated for **every** uploaded or replaced image, whether the image is ever
+  shown with it or not. That costs CPU time and thumbnail storage, so list only the few configurations
+  that are worth it. Everything else, including dynamic configurations, is generated on request as before.
+- Only a change of the binary triggers it. Saving meta data or properties does not, and neither does
+  enabling the option, changing a thumbnail configuration or re-queueing the update tasks of existing
+  images with `bin/console pimcore:assets:add-to-update-task-queue`: use `bin/console pimcore:thumbnails:image --thumbnails=hero,card`
+  to generate thumbnails for existing images.
+  Thumbnails that Pimcore removes for another reason (the focal point was changed, the image was
+  renamed or moved) are generated on request again, too.
+- Pre-generation is an optimization, not a guarantee. If no worker is running, a message is still
+  queued or a variant exceeds `max_variants_per_config`, the thumbnail is generated by the first request.
+- A message always generates for the binary the image has when it is consumed. If the image was
+  replaced again in the meantime, the thumbnails of the newer binary are generated, and the message
+  of the newer upload finds them in place.
+
+The messages are routed to the `pimcore_core` transport by default, so they are consumed by the
+workers you already run. Generating thumbnails is CPU and memory intensive; to scale it on its own
+and keep it from delaying other messages, route it to a dedicated transport and run workers for it
+(`bin/console messenger:consume pimcore_image_thumbnail_generate`):
+
+```yaml
+framework:
+    messenger:
+        transports:
+            pimcore_image_thumbnail_generate: '%pimcore.messenger.transport_dsn_prefix%pimcore_image_thumbnail_generate'
+        routing:
+            'Pimcore\Messenger\GenerateImageThumbnailsMessage': pimcore_image_thumbnail_generate
 ```
 
 ## Downloading Asset Thumbnails
