@@ -85,8 +85,11 @@ class Service
     }
 
     /**
-     * The one rule both WebDAV authentication boundaries (AuthenticationPlugin and Tree) apply:
-     * a request needs an authenticated user whose active flag is true.
+     * The one rule the WebDAV authentication boundaries (AuthenticationPlugin, Tree and
+     * LockAuthorizationPlugin) apply: a request needs an authenticated user whose active flag is
+     * true and whose account has two-factor authentication neither enabled nor required. The
+     * endpoint authenticates with HTTP Basic, which cannot carry a second factor, so such accounts
+     * are refused like anonymous requests; they need a separate account without two-factor.
      *
      * @phpstan-assert-if-true User $user
      *
@@ -94,7 +97,10 @@ class Service
      */
     public static function isActiveUser(?User $user): bool
     {
-        return $user instanceof User && $user->isActive();
+        return $user instanceof User
+            && $user->isActive()
+            && !$user->getTwoFactorAuthentication('required')
+            && !$user->getTwoFactorAuthentication('enabled');
     }
 
     public static function getDeleteLogFile(): string

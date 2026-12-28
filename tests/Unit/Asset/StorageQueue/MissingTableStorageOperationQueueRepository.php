@@ -29,7 +29,7 @@ use RuntimeException;
  */
 final class MissingTableStorageOperationQueueRepository implements StorageOperationQueueRepositoryInterface
 {
-    public function add(StorageOperation $operation): void
+    public function add(StorageOperation $operation, bool $repointCoveredMoves = true): void
     {
         throw self::exception();
     }
@@ -49,6 +49,16 @@ final class MissingTableStorageOperationQueueRepository implements StorageOperat
     }
 
     public function findWithTargetUnder(string $storage, string $prefix): array
+    {
+        throw self::exception();
+    }
+
+    public function findOperationsCoveringSource(string $storage, string $path): array
+    {
+        throw self::exception();
+    }
+
+    public function findWithSourceUnder(string $storage, string $prefix): array
     {
         throw self::exception();
     }

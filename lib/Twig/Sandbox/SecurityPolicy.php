@@ -51,6 +51,31 @@ final class SecurityPolicy implements SecurityPolicyInterface
             '/^(uasort|uksort|setIteratorClass|exchangeArray)$/iD',
         ],
         'Pimcore\\Navigation\\Container' => ['/^(add|set|remove|clear|notify|factory|__(construct|set|unset))/i'],
+        // editables are read-only in the sandbox: their rendering entry points render templates or
+        // controller fragments in the context of the user who renders the sandboxed template
+        'Pimcore\\Model\\Document\\Editable' => [
+            '/^(frontend|render|admin|renderIndex|content|start|end|loop)$/iD',
+            '/^block/i',
+        ],
+    ];
+
+    /**
+     * Built-in hard-blocked methods, always merged with the configured ones so that consumers which
+     * build their own policy are protected as well. Mirrored by the
+     * `sandbox_security_policy.hard_blocked_methods` default in default.yaml.
+     *
+     * These methods dispatch to other methods by a name built from their arguments, or use their
+     * arguments as SQL identifiers, so a check of the called method name cannot cover them.
+     */
+    private const DEFAULT_HARD_BLOCKED_METHODS = [
+        'Pimcore\\Model\\DataObject\\Concrete' => [
+            'getValueFromParent',
+            'getRelationData',
+        ],
+        'Pimcore\\Model\\DataObject\\Objectbrick\\Data\\AbstractData' => [
+            'getValueFromParent',
+            'getRelationData',
+        ],
     ];
 
     /**
@@ -274,6 +299,7 @@ final class SecurityPolicy implements SecurityPolicyInterface
         $this->assertNotCallableTakingMethod($obj, $method);
         $this->assertNotHardBlockedMethod($obj, $method);
         $this->assertNotHardBlockedMethodPattern($obj, $method);
+        $this->assertNotStaticModelMethod($obj, $method);
         $this->assertNotDaoDelegatedMethod($obj, $method);
 
         if ($this->isAllowlistMode()) {
@@ -371,7 +397,46 @@ final class SecurityPolicy implements SecurityPolicyInterface
      */
     private function assertNotHardBlockedMethod($obj, $method): void
     {
-        foreach ($this->hardBlockedMethods as $class => $methods) {
+        foreach ([self::DEFAULT_HARD_BLOCKED_METHODS, $this->hardBlockedMethods] as $hardBlockedMethods) {
+            $this->assertNotInHardBlockedMethods($obj, $method, $hardBlockedMethods);
+        }
+    }
+
+    /**
+     * Always on: not configurable and also enforced in allowlist mode. Static model methods (the
+     * `getList()`, `getById()`, `getByPath()`, ... factories) are not meant to be called on an
+     * instance from a template.
+     *
+     * @param object $obj
+     * @param string $method
+     */
+    private function assertNotStaticModelMethod($obj, $method): void
+    {
+        if (!$obj instanceof AbstractModel || !method_exists($obj, $method)) {
+            return;
+        }
+
+        if (!(new ReflectionMethod($obj, $method))->isStatic()) {
+            return;
+        }
+
+        $objClass = $obj::class;
+
+        throw new SecurityNotAllowedMethodError(
+            sprintf('Calling method "%s" on "%s" is not allowed in templates.', $method, $objClass),
+            $objClass,
+            $method,
+        );
+    }
+
+    /**
+     * @param object $obj
+     * @param string $method
+     * @param array<string, string[]> $hardBlockedMethods
+     */
+    private function assertNotInHardBlockedMethods($obj, $method, array $hardBlockedMethods): void
+    {
+        foreach ($hardBlockedMethods as $class => $methods) {
             if (!class_exists($class, false) && !interface_exists($class, false)) {
                 continue;
             }

@@ -2,6 +2,42 @@
 
 ## Pimcore 2026.4.1
 
+### [Twig] Sandboxed templates cannot call static model methods
+
+Sandboxed templates (for example mail subjects and bodies) can no longer call static methods of models on a model
+instance, such as `getList()`, `getById()` or `getByPath()` on a document, asset or data object, also in allowlist
+mode. `getValueFromParent()` and `getRelationData()` of `Pimcore\Model\DataObject\Concrete` and of object brick data
+(`Pimcore\Model\DataObject\Objectbrick\Data\AbstractData`) are now hard-blocked as well. Templates that used these calls fail with a sandbox security error; pass the needed elements or listings as
+template parameters instead. See [Twig Sandbox Object & Function Access](../../09_Development_Tools/03_Security_and_Authentication/07_Twig_Sandbox_Object_Access.md).
+
+The object types passed to data object listings (`getChildren()`, `getSiblings()`) and to `hasSiblings()` are now
+always treated as literal values in the database query.
+
+### [Data Objects] Backslashes in paths of data object subtree queries
+
+The `LIKE` patterns that match the subtree of a data object (updating child paths after a rename or move,
+`isLocked()`, `unlockPropagate()`, `getClasses()`, the workspace permission reads in the data object DAO and in
+`Element\PermissionChecker`) now escape backslashes in the path. Before, the subtree of a folder whose path contains a
+backslash was not matched: renaming or moving such a folder left `objects.path`, `users_workspaces_object.cpath` and
+`properties.cpath` of its descendants unchanged, so a workspace deny on a descendant could be overridden by the renamed
+folder's allow, and permission reads could pick up rights from a similarly named folder without the backslash.
+
+Rows left stale by earlier renames or moves are **not** repaired automatically. Installations that renamed or moved
+data object folders whose path contains a backslash should check `objects.path`, `users_workspaces_object.cpath` and
+`properties.cpath` of those subtrees and correct the rows that still carry the old path.
+
+### [Assets] WebDAV refuses accounts with two-factor authentication
+
+`/asset/webdav` authenticates with HTTP Basic, which cannot carry a second factor. Accounts with two-factor
+authentication enabled or required are therefore now refused with `401 Unauthorized` and a Basic challenge, the same
+response as for a wrong password. Use a separate account without two-factor authentication for WebDAV clients.
+Service users and users without two-factor authentication are not affected; the admin and Studio logins are
+unchanged.
+
+Pimcore does not throttle failed WebDAV logins itself, as the `pimcore_webdav` firewall is defined in the project's
+`config/packages/security.yaml`. It is recommended to add `login_throttling` to that firewall, see
+[Accessing Assets via WebDAV](../../02_Assets/03_Accessing_Assets_via_WebDAV.md#login-throttling).
+
 ### [Workflow] Notification mails without the classic admin UI
 
 A workflow transition with `notificationSettings` and the `mail` channel now sends its notification mail in an
@@ -17,6 +53,20 @@ The `pictureCallback` and `sourceCallback` options of `Pimcore\Model\Asset\Image
 `imgCallback` option of `getHtml()` and `getImageTag()` are now only applied when their value is a `Closure`. String
 callables (e.g. `'my_function'` or `'MyClass::method'`) and array callables are ignored. Use a closure or the first-class callable syntax
 (e.g. `my_function(...)`) instead.
+
+### [Mail] Twig rendering of mail content
+
+- When an Email document is rendered, the `{` character in string params (also in nested arrays) is replaced by an
+  internal placeholder for the document template, so values printed by the template are not evaluated as Twig
+  afterwards; the placeholder is turned back into `{` after that second pass. A document template that compares or
+  measures such values sees the placeholder, not the original string. Placeholders in the document's editables still
+  receive the original params.
+- New methods `Pimcore\Mail::disableTwigRendering()`, `enableTwigRendering()` and `isTwigRenderingEnabled()`: when
+  disabled, the subject, html and text are used exactly as set. By default the rendering stays enabled.
+  The workflow notification mail and the application logger error mail now use it.
+- The subject, html and text set on `Pimcore\Mail` are still evaluated as Twig templates by default. Do not
+  concatenate untrusted input into them; pass it via `setParams()` or disable the Twig rendering.
+  See [Pimcore Mail](../../09_Development_Tools/05_Email_Framework/01_Pimcore_Mail.md#twig-rendering-and-untrusted-input).
 
 ### [DataObjects] Change token and opting out of the hydration row lock
 

@@ -21,8 +21,10 @@ use Sabre\HTTP\RequestInterface;
 use Sabre\HTTP\ResponseInterface;
 
 /**
- * Rejects every anonymous WebDAV request, and every request by an inactive user
- * (one whose active flag is false), before Sabre dispatches the method. Not all methods
+ * Rejects every anonymous WebDAV request, every request by an inactive user (one whose active flag
+ * is false) and every request by a user with two-factor authentication enabled or required (HTTP
+ * Basic cannot carry the second factor), before Sabre dispatches the method - see
+ * Service::isActiveUser(). Not all methods
  * resolve a node through Tree::getNodeForPath() - UNLOCK, for one, only talks to the lock backend -
  * so the check in the tree alone is not a sufficient authentication boundary.
  *
