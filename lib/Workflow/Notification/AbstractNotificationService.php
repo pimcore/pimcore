@@ -16,25 +16,19 @@ namespace Pimcore\Workflow\Notification;
 use Pimcore\Db;
 use Pimcore\Model\Element\Note;
 use Pimcore\Model\User;
-use Symfony\Component\Translation\TranslatorBagInterface;
 use Symfony\Contracts\Translation\TranslatorInterface;
 
 class AbstractNotificationService
 {
     /**
      * Translates a workflow or transition label in the `admin` domain and falls back to the `studio` domain,
-     * where Studio-only installs define them. An `admin` translation that equals its key is still an
-     * `admin` translation and wins.
+     * where Studio-only installs define them. The translator inserts a missing key as `key => key` into the
+     * catalogue, so an `admin` translation that equals its key cannot be told from a missing one.
      */
     protected function translateLabel(TranslatorInterface $translator, string $label, string $language): string
     {
         $translation = $translator->trans($label, [], 'admin', $language);
         if ($translation !== $label) {
-            return $translation;
-        }
-
-        // the domain is loaded by the call above, so the catalogue knows whether the key is defined
-        if ($translator instanceof TranslatorBagInterface && $translator->getCatalogue($language)->has($label, 'admin')) {
             return $translation;
         }
 
