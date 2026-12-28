@@ -115,6 +115,15 @@ delete, rename or overwrite elements it was handed (or looked up via `pimcore_ob
   `notify` or `factory`, and the magic `__construct`, `__set` and `__unset`, is blocked. Reading and
   rendering a navigation (`getPages()`, `count()`, iteration, `getLabel()`, `pimcore_render_nav()`) still works.
   To change a navigation, use the `rootCallback` / `pageCallback` options in a non-sandboxed template or in PHP.
+- Document editables (`Pimcore\Model\Document\Editable` and its subclasses, as returned by the
+  editable functions such as `pimcore_input()` or `pimcore_renderlet()`) cannot be rendered: `frontend`, `render`,
+  `admin`, `renderIndex`, `content`, `start`, `end`, `loop` and every method starting with `block` are blocked
+  (case-insensitive). Rendering an editable can start a nested template render or a controller sub-request, which
+  would run with the identity of the user who renders the sandboxed template. Read-only getters such as `getData()`,
+  `isEmpty()` or `getCount()` stay callable. Independently of the policy, Pimcore refuses to render a controller or
+  fragment sub-request (`EditableHandler::renderAction()`, `ActionRenderer::render()`) or an areabrick
+  (`EditableHandler::renderAreaFrontend()`, also reached through `pimcore_iterate_block()` or by printing an
+  areablock) while a sandboxed render is in progress.
 
 Models additionally cannot be used to reach their DAO: `AbstractModel::__call()` forwards every
 method a model does not declare to its DAO, so a template call such as `asset.beginTransaction()`,
@@ -123,6 +132,14 @@ database-layer code. Such calls are always denied (also in allowlist mode), as a
 magic methods themselves (`asset.__call('delete', [])`). Only the read operations that listings delegate to
 their DAO pass: `load`, `loadIdList`, `loadIdPathList`, `getTotalCount`, `getCount` and `count`. Models that
 serve their own accessors through an overridden `__call()` (for example `ObjectMetadata`) are not affected.
+
+Static methods of models (for example the `getList()`, `getById()` and `getByPath()` factories) cannot be
+called on a model instance from a sandboxed template either. This check does not depend on the method name
+and is always enforced, also in allowlist mode. Pass the elements or listings a template needs as template
+parameters instead. In addition, `getValueFromParent()` and `getRelationData()` of
+`Pimcore\Model\DataObject\Concrete` and of object brick data (`Pimcore\Model\DataObject\Objectbrick\Data\AbstractData`)
+are always hard-blocked, also for a policy built without arguments: use the regular field getters, which already
+resolve inherited values.
 
 Code that builds `Pimcore\Twig\Sandbox\SecurityPolicy` itself (for example a bundle with its own
 sandbox) gets the same patterns without passing anything: when the `hardBlockedMethodPatterns`
@@ -313,6 +330,12 @@ pimcore:
                         - delete
                         - save
                         - saveVersion
+                    Pimcore\Model\DataObject\Concrete:
+                        - getValueFromParent
+                        - getRelationData
+                    Pimcore\Model\DataObject\Objectbrick\Data\AbstractData:
+                        - getValueFromParent
+                        - getRelationData
                     Pimcore\Model\Document:
                         - delete
                         - save
