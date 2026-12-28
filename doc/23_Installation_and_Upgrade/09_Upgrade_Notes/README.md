@@ -38,6 +38,15 @@ Pimcore does not throttle failed WebDAV logins itself, as the `pimcore_webdav` f
 `config/packages/security.yaml`. It is recommended to add `login_throttling` to that firewall, see
 [Accessing Assets via WebDAV](../../02_Assets/03_Accessing_Assets_via_WebDAV.md#login-throttling).
 
+### [Workflow] Notification labels fall back to the `studio` domain
+
+The transition and workflow labels of workflow notifications (in-app notification, mail subject and the bundled mail
+template) are translated in the `admin` domain first and fall back to the `studio` domain, so Studio-only installs can
+define them in `studio.<locale>.yaml`. An `admin` translation still wins. Mail templates and mail documents receive the
+translated labels as the new parameters `actionLabel` and `workflowLabel`; the existing parameters are unchanged. A
+custom `NotificationEmailService::getNotificationEmailParameters()` override that omits the new parameters keeps the
+previous `admin`-only translation in the bundled template.
+
 ## Pimcore 2026.4.0
 
 ### [Assets] Image thumbnail callback options only accept closures

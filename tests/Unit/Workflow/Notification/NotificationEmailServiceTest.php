@@ -21,6 +21,8 @@ use Symfony\Component\Routing\RouterInterface;
 use Symfony\Component\Templating\EngineInterface;
 use Symfony\Component\Workflow\WorkflowInterface;
 use Symfony\Contracts\Translation\TranslatorInterface;
+use Twig\Environment;
+use Twig\Loader\FilesystemLoader;
 
 class NotificationEmailServiceTest extends TestCase
 {
@@ -57,5 +59,45 @@ class NotificationEmailServiceTest extends TestCase
         // the existing template parameters stay untouched
         $this->assertSame('submit_label', $parameters['action']);
         $this->assertSame('workflow_label', $parameters['workflowName']);
+    }
+
+    public function testBundledTemplateRendersTheTranslatedLabels(): void
+    {
+        $translator = $this->createStub(TranslatorInterface::class);
+        $translator->method('trans')->willReturnCallback(
+            static fn (string $id, array $parameters = [], ?string $domain = null, ?string $locale = null): string => $id === 'workflow_change_email_notification_text' ? implode('|', $parameters) : $id . '@' . $domain
+        );
+
+        $workflow = $this->createStub(WorkflowInterface::class);
+        $workflow->method('getName')->willReturn('workflow_label');
+
+        $subject = $this->createStub(Concrete::class);
+        $subject->method('getId')->willReturn(42);
+        $subject->method('getFullPath')->willReturn('/path');
+
+        $twig = new Environment(
+            new FilesystemLoader(__DIR__ . '/../../../../bundles/CoreBundle/templates/Workflow/NotificationEmail'),
+            ['strict_variables' => true]
+        );
+        $parameters = [
+            'subjectType' => 'Product',
+            'subject' => $subject,
+            'action' => 'submit_label',
+            'workflow' => $workflow,
+            'deeplink' => '',
+            'note_description' => '',
+            'translator' => $translator,
+            'lang' => 'fr',
+        ];
+
+        $translated = $twig->render('notificationEmail.html.twig', $parameters + [
+            'actionLabel' => 'Soumettre',
+            'workflowLabel' => 'Validation',
+        ]);
+        $this->assertStringContainsString('Product /path|42|Soumettre|Validation', $translated);
+
+        // parameters of a custom getNotificationEmailParameters() override without the new labels
+        $legacy = $twig->render('notificationEmail.html.twig', $parameters);
+        $this->assertStringContainsString('Product /path|42|submit_label@admin|workflow_label@admin', $legacy);
     }
 }
