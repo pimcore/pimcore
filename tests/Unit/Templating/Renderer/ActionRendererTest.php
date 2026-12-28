@@ -14,10 +14,13 @@ declare(strict_types=1);
 namespace Pimcore\Tests\Unit\Templating\Renderer;
 
 use Pimcore\Bundle\CoreBundle\Controller\PublicServicesController;
+use Pimcore\Config;
 use Pimcore\Model\Document\PageSnippet;
 use Pimcore\Templating\Renderer\ActionRenderer;
+use Pimcore\Templating\TwigDefaultDelegatingEngine;
 use Pimcore\Tests\Support\Test\TestCase;
 use Pimcore\Tool\Console;
+use Pimcore\Twig\Sandbox\SecurityPolicy;
 use Symfony\Bridge\Twig\Extension\HttpKernelRuntime;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
@@ -26,6 +29,11 @@ use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpKernel\Controller\ControllerReference;
 use Symfony\Component\HttpKernel\Controller\ControllerResolver;
 use Symfony\Component\HttpKernel\Fragment\FragmentHandler;
+use Symfony\Component\HttpKernel\Fragment\FragmentRendererInterface;
+use Twig\Environment;
+use Twig\Extension\SandboxExtension;
+use Twig\Loader\ArrayLoader;
+use Twig\Sandbox\SecurityError;
 
 /**
  * pimcore/pimcore#19477: the controller of a document (or of a document rendered via pimcore_inc /
@@ -52,6 +60,30 @@ final class ActionRendererTest extends TestCase
         $reference = $this->createDocumentReference(PublicServicesController::class . '::robotsTxtAction');
 
         self::assertIsCallable($this->resolve($reference));
+    }
+
+    public function testFragmentIsNotRenderedWhileASandboxedTemplateIsRendered(): void
+    {
+        $fragmentRenderer = $this->createMock(FragmentRendererInterface::class);
+        $fragmentRenderer->method('getName')->willReturn('inline');
+        $fragmentRenderer->expects($this->never())->method('render');
+
+        $twig = new Environment(new ArrayLoader([]));
+        $twig->addExtension(new SandboxExtension(new SecurityPolicy(), false));
+        $engine = new TwigDefaultDelegatingEngine($twig, new Config());
+        $engine->getTwigEnvironment(true);
+
+        $renderer = new ActionRenderer(
+            new HttpKernelRuntime(new FragmentHandler(new RequestStack(), [$fragmentRenderer])),
+            $engine
+        );
+
+        try {
+            $this->expectException(SecurityError::class);
+            $renderer->render('/some/fragment');
+        } finally {
+            $engine->disableSandboxExtensionFromTwigEnvironment();
+        }
     }
 
     private function createDocumentReference(string $controller, array $attributes = []): ControllerReference

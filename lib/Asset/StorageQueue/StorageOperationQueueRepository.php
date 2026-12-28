@@ -37,15 +37,17 @@ final class StorageOperationQueueRepository implements StorageOperationQueueRepo
     {
     }
 
-    public function add(StorageOperation $operation): void
+    public function add(StorageOperation $operation, bool $repointCoveredMoves = true): void
     {
         if ($operation->getType() === StorageOperationType::Move) {
-            $this->repointMoves(
-                $operation->getStorage(),
-                $operation->getSourcePrefix(),
-                $operation->getTargetPrefix(),
-                $operation->getCopyOptions() ?? []
-            );
+            if ($repointCoveredMoves) {
+                $this->repointMoves(
+                    $operation->getStorage(),
+                    $operation->getSourcePrefix(),
+                    $operation->getTargetPrefix(),
+                    $operation->getCopyOptions() ?? []
+                );
+            }
         } else {
             $this->convertCoveredMovesToDeletes($operation->getStorage(), $operation->getSourcePrefix());
         }
@@ -115,6 +117,48 @@ final class StorageOperationQueueRepository implements StorageOperationQueueRepo
                AND (`target_prefix` = :prefix OR LEFT(`target_prefix`, CHAR_LENGTH(:prefixB) + 1) = CONCAT(:prefixC, '/'))
              ORDER BY LENGTH(`target_prefix`) ASC, `id` ASC",
             ['storage' => $storage, 'prefix' => $prefix, 'prefixB' => $prefix, 'prefixC' => $prefix]
+        );
+
+        return array_map($this->hydrate(...), $rows);
+    }
+
+    /**
+     * @return StorageOperation[] active move and delete operations whose source prefix equals
+     *                            $path or is one of its ancestors, most specific source first
+     */
+    public function findOperationsCoveringSource(string $storage, string $path): array
+    {
+        if (!$this->hasOperations($storage)) {
+            return [];
+        }
+
+        $rows = $this->db->fetchAllAssociative(
+            'SELECT * FROM ' . self::TABLE . "
+             WHERE `storage` = :storage
+               AND (`source_prefix` = :path OR LEFT(:path2, CHAR_LENGTH(`source_prefix`) + 1) = CONCAT(`source_prefix`, '/'))
+             ORDER BY LENGTH(`source_prefix`) DESC, `id` DESC",
+            ['storage' => $storage, 'path' => $path, 'path2' => $path]
+        );
+
+        return array_map($this->hydrate(...), $rows);
+    }
+
+    /**
+     * @return StorageOperation[] active move and delete operations whose source prefix lies
+     *                            strictly under $prefix, shallowest source first
+     */
+    public function findWithSourceUnder(string $storage, string $prefix): array
+    {
+        if (!$this->hasOperations($storage)) {
+            return [];
+        }
+
+        $rows = $this->db->fetchAllAssociative(
+            'SELECT * FROM ' . self::TABLE . "
+             WHERE `storage` = :storage
+               AND LEFT(`source_prefix`, CHAR_LENGTH(:prefix) + 1) = CONCAT(:prefixB, '/')
+             ORDER BY LENGTH(`source_prefix`) ASC, `id` ASC",
+            ['storage' => $storage, 'prefix' => $prefix, 'prefixB' => $prefix]
         );
 
         return array_map($this->hydrate(...), $rows);

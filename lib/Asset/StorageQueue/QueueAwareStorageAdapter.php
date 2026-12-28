@@ -159,7 +159,8 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
         // A stale mapped candidate left in place would resurrect once the literal is gone.
         foreach ($this->repository->findCovering($this->storageName, $path) as $operation) {
             $candidate = $this->mapToSource($path, $operation);
-            if ($this->inner->fileExists($candidate)) {
+            // a carved-out candidate belongs to the nested row's logical path, not to this one
+            if ($this->inner->fileExists($candidate) && !$this->isCarvedOut($candidate, $operation)) {
                 $this->inner->delete($candidate);
             }
         }
@@ -259,7 +260,11 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
             if (!$this->inner->directoryExists($physicalPrefix)) {
                 continue;
             }
+            $carvedOut = $this->carvedOutPrefixes($operation);
             foreach ($this->inner->listContents($physicalPrefix, $deep) as $item) {
+                if ($this->isUnderAny($item->path(), $carvedOut)) {
+                    continue; // lives at a nested row's logical path now
+                }
                 $logicalPath = (string) $operation->getTargetPrefix()
                     . mb_substr($item->path(), mb_strlen($operation->getSourcePrefix()));
                 if (isset($seenLogicalPaths[$logicalPath])) {
@@ -286,7 +291,11 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
             if ($deep) {
                 $sourcePrefix = $operation->getSourcePrefix();
                 if ($this->inner->directoryExists($sourcePrefix)) {
+                    $carvedOut = $this->carvedOutPrefixes($operation);
                     foreach ($this->inner->listContents($sourcePrefix, true) as $item) {
+                        if ($this->isUnderAny($item->path(), $carvedOut)) {
+                            continue; // lives at a nested row's logical path now
+                        }
                         $logicalPath = $target . mb_substr($item->path(), mb_strlen($sourcePrefix));
                         if (isset($seenLogicalPaths[$logicalPath])) {
                             continue; // literal wins
@@ -380,6 +389,7 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
                     $destination,
                     $this->copyOptions($config) ?? []
                 );
+                $this->carveOutOfAncestorMove($source, $destination, $config);
             }
 
             return; // native rename moved everything physically - never insert a row
@@ -408,9 +418,17 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
                     $destination,
                     $this->copyOptions($config) ?? []
                 );
+                $this->carveOutOfAncestorMove($source, $destination, $config);
             }
 
             return;
+        }
+
+        // The subfolder may ALSO hold content that only exists through an ancestor's pending move
+        // (literal writes into a pending target): carve that out first, so the literal row below
+        // is the newer one of the pair and wins a same-name conflict at the destination.
+        if ($hasOperations) {
+            $this->carveOutOfAncestorMove($source, $destination, $config);
         }
 
         // Queue the operation: literal content exists under the source but the backend could not
@@ -425,6 +443,97 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
             new DateTimeImmutable(),
             $this->copyOptions($config),
         ));
+    }
+
+    /**
+     * Source prefixes of the pending rows carved out of $operation by a rename or move of a
+     * subfolder: their content lives at the nested row's logical path, so the ancestor row must
+     * not resolve (or clean up) the old path through them. Only rows not newer than $operation
+     * count, a later nested row is an ordinary operation on a reused source namespace.
+     *
+     * @return list<string>
+     */
+    private function carvedOutPrefixes(StorageOperation $operation): array
+    {
+        $prefixes = [];
+        foreach ($this->repository->findWithSourceUnder($this->storageName, $operation->getSourcePrefix()) as $nested) {
+            if ($nested->getCreatedAt() <= $operation->getCreatedAt()) {
+                $prefixes[] = $nested->getSourcePrefix();
+            }
+        }
+
+        return $prefixes;
+    }
+
+    /**
+     * Point lookup (the rows covering this one path), so a foreground read or delete does not
+     * hydrate every carve-out below the ancestor.
+     */
+    private function isCarvedOut(string $physicalPath, StorageOperation $operation): bool
+    {
+        foreach ($this->repository->findOperationsCoveringSource($this->storageName, $physicalPath) as $nested) {
+            if ($nested->getId() !== $operation->getId()
+                && str_starts_with($nested->getSourcePrefix(), $operation->getSourcePrefix() . '/')
+                && $nested->getCreatedAt() <= $operation->getCreatedAt()
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param list<string> $prefixes
+     */
+    private function isUnderAny(string $path, array $prefixes): bool
+    {
+        foreach ($prefixes as $prefix) {
+            if ($path === $prefix || str_starts_with($path, $prefix . '/')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * repointMoves() only follows rows whose TARGET is the moved prefix or lies under it. A subtree
+     * that sits below a pending move's target (A -> B pending, B/sub renamed) is covered by an
+     * ANCESTOR row instead, so it has to be carved out of that row with a row of its own - from
+     * the physical location the content is still at, to the new logical one.
+     */
+    private function carveOutOfAncestorMove(string $source, string $destination, Config $config): void
+    {
+        // A subfolder can be covered by several rows at once (literal writes into a pending target
+        // next to mapped content, or two moves onto the same target): carve out EVERY physical
+        // source, least specific first so the most specific row ends up with the highest id and
+        // keeps winning a same-name conflict at the destination.
+        $carveOuts = [];
+        foreach ($this->repository->findCovering($this->storageName, $source) as $operation) {
+            $physicalSource = $this->mapToSource($source, $operation);
+            if ($operation->getTargetPrefix() === $source
+                || !$this->inner->directoryExists($physicalSource)
+                || $this->isCarvedOut($physicalSource, $operation)
+            ) {
+                continue;
+            }
+
+            $carveOuts[$physicalSource] ??= new StorageOperation(
+                null,
+                $this->storageName,
+                StorageOperationType::Move,
+                $physicalSource,
+                $destination,
+                $operation->getCreatedAt(),
+                $this->copyOptions($config) ?? $operation->getCopyOptions(),
+            );
+        }
+
+        foreach (array_reverse($carveOuts) as $carveOut) {
+            // physical source: rows that merely TARGET it logically (a reused namespace) stay put
+            $this->repository->add($carveOut, false);
+        }
     }
 
     /**
@@ -488,7 +597,8 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
 
         foreach ($this->repository->findCovering($this->storageName, $logicalPath) as $operation) {
             $candidate = $this->mapToSource($logicalPath, $operation);
-            if ($candidate !== $resolvedPath && $this->inner->fileExists($candidate)) {
+            // a carved-out candidate belongs to the nested row's logical path, not to this one
+            if ($candidate !== $resolvedPath && $this->inner->fileExists($candidate) && !$this->isCarvedOut($candidate, $operation)) {
                 $this->inner->delete($candidate);
             }
         }
@@ -519,6 +629,11 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
         foreach ($this->repository->findSourceCovering($this->storageName, $path) as $operation) {
             if (!$this->inner->fileExists($path)) {
                 return; // nothing to preserve
+            }
+            if ($this->isCarvedOut($path, $operation)) {
+                // owned by a nested row that has since become a Delete (its target was deleted):
+                // that content is gone logically and must not come back at this row's target
+                return;
             }
             $target = $this->mapToTarget($path, $operation);
             if (!$this->inner->fileExists($target)) {
@@ -590,7 +705,7 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
         }
         foreach ($this->repository->findCovering($this->storageName, $path) as $operation) {
             $candidate = $this->mapToSource($path, $operation);
-            if ($this->inner->fileExists($candidate)) {
+            if ($this->inner->fileExists($candidate) && !$this->isCarvedOut($candidate, $operation)) {
                 return $candidate;
             }
         }
@@ -608,7 +723,7 @@ final class QueueAwareStorageAdapter implements FilesystemAdapter, PublicUrlGene
         }
         foreach ($this->repository->findCovering($this->storageName, $path) as $operation) {
             $candidate = $this->mapToSource($path, $operation);
-            if ($this->inner->directoryExists($candidate)) {
+            if ($this->inner->directoryExists($candidate) && !$this->isCarvedOut($candidate, $operation)) {
                 return $candidate;
             }
         }

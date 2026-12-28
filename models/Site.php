@@ -181,9 +181,9 @@ final class Site extends AbstractModel
     }
 
     /**
-     * Register the current site
+     * Register the current site, or unregister it with null
      */
-    public static function setCurrentSite(Site $site): void
+    public static function setCurrentSite(?Site $site): void
     {
         self::$currentSite = $site;
     }
