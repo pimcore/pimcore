@@ -1036,6 +1036,8 @@ class KeyRotationSweeper
             }
         }
 
-        return $since === [] ? null : date('Y-m-d', min($since));
+        // non-empty: the ring holds at least one retired key {@see $report->retiredKeyIds above} and the
+        // loop above returned for any of them this journal does not date, so every one has an entry here
+        return date('Y-m-d', min($since));
     }
 }
