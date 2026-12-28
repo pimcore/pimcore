@@ -1151,4 +1151,43 @@ class EncryptedFieldContainersTest extends ModelTestCase
             'the retired key became current with the rotation the first entry records'
         );
     }
+
+    /**
+     * The window is ONE window over every retired key of the ring, so a key the journal cannot date
+     * leaves it without a start. Rotating [B, A] to [C, B, A] is the ordinary case: the journal holds
+     * the rotation that made B current and nothing that dates the original instance key A, which no
+     * rotation ever made current. Answering B's date for a window that also covers A claims an
+     * exposure shorter than the one that happened.
+     */
+    public function testTheExposureWindowHasNoStartWhileOneRetiredKeyIsUndated(): void
+    {
+        $journal = $this->journal();
+        $third = Key::createNewRandomKey()->saveToAsciiSafeString();
+
+        $this->ring($this->old);
+        $this->makeObject('exposure-window-undated');
+
+        $this->ring($this->new, $this->old);
+        $this->sweeper()->sweep(journalPath: $journal);
+
+        // the old key STAYS in the ring: this run retires two keys and the journal dates one of them
+        $this->ring($third, $this->new, $this->old);
+        $this->sweeper()->sweep(journalPath: $journal);
+
+        [$first, $second] = array_map(
+            static fn (string $line): array => json_decode($line, true, 512, JSON_THROW_ON_ERROR),
+            file($journal, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES)
+        );
+
+        $this->assertCount(2, $second['retired_key_ids']);
+        $this->assertContains(
+            $first['current_key_ids'][0],
+            $second['retired_key_ids'],
+            'the key the first run made current is one of the two this run retires'
+        );
+        $this->assertNull(
+            $second['exposure_window']['from'],
+            'the other retired key is dated by nothing, so the combined window has no start'
+        );
+    }
 }

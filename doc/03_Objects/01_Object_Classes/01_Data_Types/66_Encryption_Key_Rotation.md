@@ -42,8 +42,10 @@ that were current and retired, what was rewritten and skipped per container and 
 period starts at `--retired-since=<Y-m-d>` when you pass it — a value in any other form aborts the run before it writes
 anything — otherwise at the date of the rotation that made the retired key current, read back from this journal, and
 the earliest of them when the ring retires more than one key — and at `null` when the journal does not hold that
-rotation. The age of the oldest object is not
-evidence about when a key became current, so it is never used: for the first rotation of an instance, pass `--retired-since`.
+rotation for **every** retired key: the window covers all of them, so one key the journal cannot date leaves it without
+a start rather than claiming the earliest date it does hold. The age of the oldest object is not
+evidence about when a key became current, so it is never used: for the first rotation of an instance, and whenever the
+ring keeps a key no rotation of this journal made current, pass `--retired-since`.
 
 ## What stays readable with the retired key
 

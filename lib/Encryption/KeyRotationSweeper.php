@@ -27,6 +27,7 @@ use Pimcore\Model\DataObject\ClassDefinition\Data\EncryptedField;
 use Pimcore\Model\DataObject\ClassDefinition\Data\Fieldcollections;
 use Pimcore\Model\DataObject\ClassDefinition\Data\Localizedfields;
 use Pimcore\Model\DataObject\ClassDefinition\Data\Objectbricks;
+use Pimcore\Model\DataObject\Classificationstore\Service as ClassificationstoreService;
 use Pimcore\Model\DataObject\Fieldcollection\Definition as FieldcollectionDefinition;
 use Pimcore\Model\DataObject\Objectbrick\Definition as ObjectbrickDefinition;
 use Pimcore\Model\Element\Recyclebin\Item as RecyclebinItem;
@@ -34,6 +35,7 @@ use Pimcore\Model\Element\Service;
 use Pimcore\Model\Version;
 use Pimcore\Model\Version\Adapter\VersionStorageAdapterInterface;
 use Pimcore\Tool\Storage;
+use Throwable;
 
 /**
  * Re-encrypts everything stored under a retired key of the ring under the current one, in place and without
@@ -45,6 +47,16 @@ use Pimcore\Tool\Storage;
 class KeyRotationSweeper
 {
     private const CS_KEY_TYPE = 'encryptedField';
+
+    /**
+     * The key types that can hold encrypted values: the one that encrypts, and the wrapper that
+     * declares an inner type and forwards everything about the value to it, which is how a key comes
+     * to store ciphertext while being DECLARED something else
+     * {@see self::encryptedKeyState()}.
+     *
+     * @var list<string>
+     */
+    private const CS_ENCRYPTABLE_KEY_TYPES = [self::CS_KEY_TYPE, 'multiValue'];
 
     /** @var array<string, list<string>> */
     private array $primaryKeys = [];
@@ -424,6 +436,12 @@ class KeyRotationSweeper
      * instance does not have is skipped by {@see self::sweepTarget()}, so naming both costs nothing on
      * a class that only ever used one.
      *
+     * WHICH KEYS ARE ENCRYPTED is asked of the definition that answers for the key's VALUE, never of
+     * the type the key is declared with: {@see self::encryptedKeyState()}. Both id lists - and with
+     * them the document target, which exists only while this instance holds an encrypted key at all -
+     * follow from that one question, so a wrapped encrypted key puts the document table in the sweep
+     * exactly as an unwrapped one does.
+     *
      * @param list<string> $classIds
      *
      * @return list<SweepTarget>
@@ -432,19 +450,30 @@ class KeyRotationSweeper
     {
         $healthy = [];
         $broken = [];
-        foreach ($this->db->fetchAllAssociative('SELECT id, name, definition FROM classificationstore_keys WHERE type = ?', [self::CS_KEY_TYPE]) as $row) {
-            $report->add('definitions', SweepContainer::ClassificationStore);
-            $definition = json_decode((string) $row['definition'], true);
-            $hasDelegate = is_array($definition) && is_array($definition['delegate'] ?? null) && $definition['delegate'] !== [];
+        $rows = $this->db->fetchAllAssociative(
+            sprintf(
+                'SELECT id, name, type, definition FROM classificationstore_keys WHERE type IN (%s)',
+                implode(', ', array_fill(0, count(self::CS_ENCRYPTABLE_KEY_TYPES), '?'))
+            ),
+            self::CS_ENCRYPTABLE_KEY_TYPES
+        );
 
-            if ($hasDelegate) {
+        foreach ($rows as $row) {
+            [$encrypted, $skipReason] = $this->encryptedKeyState($row);
+            if (!$encrypted) {
+                continue;
+            }
+
+            $report->add('definitions', SweepContainer::ClassificationStore);
+
+            if ($skipReason === null) {
                 $healthy[] = (int) $row['id'];
 
                 continue;
             }
 
             $broken[] = (int) $row['id'];
-            $report->skip(SweepContainer::ClassificationStore, 'key ' . $row['id'] . ' ' . $row['name'], 'the key definition has no delegate');
+            $report->skip(SweepContainer::ClassificationStore, 'key ' . $row['id'] . ' ' . $row['name'], $skipReason);
         }
 
         $targets = [];
@@ -478,6 +507,59 @@ class KeyRotationSweeper
         }
 
         return $targets;
+    }
+
+    /**
+     * Whether a key config holds encrypted values, and - when it does - what is wrong with its
+     * definition.
+     *
+     * Asked of the definition that answers for the key's VALUE rather than of the type the key is
+     * DECLARED with. A `multiValue` key declares the variants its values may carry and nothing about
+     * the values themselves: everything about the value is the inner type's, and both engines resolve
+     * that at one boundary ({@see ClassificationstoreService::getValueDefinition()}), which unwraps a
+     * chain of any length and stops ON an `encryptedField`. So a key defined as
+     * `multiValue<encryptedField<input>>` is stored with `type = 'multiValue'` and encrypts, and a
+     * discovery reading the `type` column alone found none of them: both id lists stayed empty, the
+     * document table went unvisited with them, and the run reported no dependency at all on the
+     * retired key while live values still needed it - the one number the key is retired on.
+     *
+     * The health question is the same one {@see self::fieldTarget()} asks of a class field: a wrapper
+     * naming no inner type, or an `encryptedField` without a delegate, is a definition whose values
+     * can be read and counted but not rewritten.
+     *
+     * @param array<string, mixed> $row
+     *
+     * @return array{bool, ?string} whether the key holds ciphertext, and the reason its values may be
+     *                              read but not written
+     */
+    private function encryptedKeyState(array $row): array
+    {
+        $declared = (string) $row['type'];
+        $blob = json_decode((string) $row['definition'], true);
+
+        try {
+            $field = is_array($blob) && $blob !== []
+                ? ClassificationstoreService::getFieldDefinitionFromJson($blob, $declared)
+                : null;
+            $value = ClassificationstoreService::getValueDefinition($field);
+        } catch (Throwable $e) {
+            // A definition blob is configuration and can be anything an import left behind, so a blob
+            // that cannot be rebuilt at all is reported rather than thrown: it says nothing about
+            // whether the key encrypts, and one malformed config must not take a whole container out
+            // of the sweep. A key DECLARED encrypted is still counted and its rows still read.
+            return [$declared === self::CS_KEY_TYPE, 'the key definition could not be read: ' . $e->getMessage()];
+        }
+
+        if (!$value instanceof EncryptedField) {
+            // includes the `encryptedField` whose blob is empty, which rebuilds as no definition at
+            // all and is still a key whose stored values are ciphertext
+            return [$declared === self::CS_KEY_TYPE, 'the key definition has no delegate'];
+        }
+
+        return [
+            true,
+            $value->getDelegate() instanceof ClassDefinition\Data ? null : 'the key definition has no delegate',
+        ];
     }
 
     private function sweepTarget(SweepTarget $target, SweepReport $report, bool $write, int $batchSize): void
@@ -627,15 +709,47 @@ class KeyRotationSweeper
         }
 
         $sql = sprintf(
-            'UPDATE %s SET %s WHERE %s AND %s = ?',
+            'UPDATE %s SET %s WHERE %s AND %s',
             $quote($target->table),
             $set,
             implode(' AND ', array_map(static fn (string $name): string => $quote($name) . ' = ?', $primaryKey)),
-            $quote($target->column)
+            $this->comparesStoredBytes($target, $quote)
         );
         $types = [...$types, ...array_fill(0, count($keyValues), ParameterType::STRING), $type];
 
         return $this->db->executeStatement($sql, [...$values, ...$keyValues, $old], $types) === 1;
+    }
+
+    /**
+     * The COMPARE half of the compare-and-swap: the row still holds the bytes the sweep read.
+     *
+     * A text container is compared as binary explicitly, because its own collation does not compare
+     * bytes. `values` of a classification store document is LONGTEXT under `utf8mb4_unicode_520_ci`
+     * ({@see \Pimcore\Model\DataObject\Classificationstore\Engine\DocumentEngine::createUpdateTables()}),
+     * and a block column is text as well: under that collation `= ?` equates two values that differ in
+     * the CASE of their letters and - it being a PAD SPACE collation - in the spaces they end on.
+     *
+     * That is reachable, not theoretical. The ciphertext of a value whose plaintext did not change is
+     * kept exactly as it was stored ({@see DocumentEngine::encodeValue()}), so a concurrent save that
+     * changes nothing but the capitalisation of an ordinary sibling of the encrypted key in the same
+     * group writes a document whose encrypted bytes are identical and whose text differs only in case.
+     * The comparison accepted it, the UPDATE wrote the copy this sweep had read, and a save that had
+     * already committed was silently rolled back.
+     *
+     * A raw binary column needs no cast: a `LONGBLOB` ({@see EncryptedField::getColumnType()}) bound as
+     * {@see ParameterType::BINARY} is compared byte for byte already.
+     *
+     * Comparing bytes at all assumes that the bytes this process read are the bytes the column holds,
+     * which is true because every Pimcore table is `utf8mb4` - the charset the connection reads in, so
+     * nothing is converted on the way out and nothing has to be converted back.
+     *
+     * @param callable(string): string $quote
+     */
+    private function comparesStoredBytes(SweepTarget $target, callable $quote): string
+    {
+        return $target->rawBinary
+            ? $quote($target->column) . ' = ?'
+            : $quote($target->column) . ' = CAST(? AS BINARY)';
     }
 
     /**
@@ -872,6 +986,14 @@ class KeyRotationSweeper
      * rotation and not the latest: a ring of `[C, B, A]` reporting B's start omits the whole period A
      * was in use, and even a single retired key that was swept more than once has an entry per run -
      * the last of those is when the sweep ran, not when the key became current.
+     *
+     * Which is why every retired key has to be dated for the window to have a start AT ALL. Rotating
+     * `[B, A]` to `[C, B, A]` is the ordinary case and the journal holds exactly one of the two: the
+     * rotation that made B current, and nothing that dates the original instance key A, which no
+     * rotation ever made current. Taking the earliest of what IS recorded answers B's date for a window
+     * that also covers A - an exposure shorter than the one that happened, which is the unsafe
+     * direction. So an undated retired key leaves the whole window without a start, and the operator
+     * who knows when that key was deployed says so with `--retired-since`.
      */
     private function retiredKeyInUseSince(SweepReport $report, string $path, ?string $retiredSince): ?string
     {
@@ -884,22 +1006,36 @@ class KeyRotationSweeper
             return null;
         }
 
-        $since = null;
+        /** @var array<array-key, int> $since the earliest rotation that made a retired key current, by key id */
+        $since = [];
         foreach (file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
             $entry = json_decode($line, true);
-            $wasCurrent = is_array($entry) && is_array($entry['current_key_ids'] ?? null)
-                && array_intersect($entry['current_key_ids'], $report->retiredKeyIds) !== [];
-            $date = $wasCurrent ? strtotime((string) ($entry['date'] ?? '')) : false;
+            if (!is_array($entry) || !is_array($entry['current_key_ids'] ?? null)) {
+                continue;
+            }
 
-            // the earliest such entry: the first run made under the oldest key of the ring that is
-            // retired now, which is where the period every retired key could read begins. Compared
-            // rather than taken from the first line, so a journal whose entries are not in date order
-            // - a clock that moved, two machines appending - still reports the earliest of them.
-            if ($date !== false && ($since === null || $date < $since)) {
-                $since = $date;
+            $date = strtotime((string) ($entry['date'] ?? ''));
+            if ($date === false) {
+                continue;
+            }
+
+            // per key, and the earliest entry of each: a key that was current for several runs has an
+            // entry per run, and the comparison is made rather than the first line taken so that a
+            // journal whose entries are not in date order - a clock that moved, two machines appending
+            // - still reports the earliest of them
+            foreach (array_intersect($entry['current_key_ids'], $report->retiredKeyIds) as $keyId) {
+                if (!isset($since[$keyId]) || $date < $since[$keyId]) {
+                    $since[$keyId] = $date;
+                }
             }
         }
 
-        return $since === null ? null : date('Y-m-d', $since);
+        foreach ($report->retiredKeyIds as $keyId) {
+            if (!isset($since[$keyId])) {
+                return null;
+            }
+        }
+
+        return $since === [] ? null : date('Y-m-d', min($since));
     }
 }
