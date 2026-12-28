@@ -473,10 +473,12 @@ class AssetThumbnailCacheTest extends TestCase
         $otherAsset = TestHelper::createImageAsset('', null, true, 'assets/images/image2.jpg');
         $otherFilename = 'other-' . basename($storagePath);
 
-        $response = (new PublicServicesController())->thumbnailAction($this->buildThumbnailRequest($otherAsset, $otherFilename, $storagePath));
-        ob_start();
-        $response->sendContent();
-        ob_end_clean();
+        try {
+            (new PublicServicesController())->thumbnailAction($this->buildThumbnailRequest($otherAsset, $otherFilename, $storagePath));
+            $this->fail('A thumbnail path that does not belong to the asset named in the route must not be served');
+        } catch (NotFoundHttpException) {
+            //a path not matching its asset cannot be resolved, which is a not-found response instead of the placeholder
+        }
 
         $this->assertNull($otherAsset->getDao()->getCachedThumbnail($this->thumbnailName, $otherFilename));
         $this->assertNull($otherAsset->getDao()->getCachedThumbnail($this->thumbnailName, basename($storagePath)));
