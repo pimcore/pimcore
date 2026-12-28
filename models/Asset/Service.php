@@ -758,7 +758,37 @@ class Service extends Model\Element\Service
             return Asset\Service::getStreamedResponseFromImageThumbnail($thumbnail, $config);
         }
 
+        if (self::isFailedVideoThumbnail($config)) {
+            // Video::getThumbnail() keeps its nullable contract and reports a failed conversion as
+            // null, the same as a thumbnail that cannot be resolved - tell the two apart here
+            throw new ThumbnailGenerationFailedException('Unable to generate ' . $config['type'] . ' thumbnail for ' . $config['filename'] . ', see logs for details.');
+        }
+
         return null;
+    }
+
+    /**
+     * whether the requested video thumbnail exists as a configuration but could not be converted,
+     * either because the conversion failed or because no video adapter is available
+     */
+    private static function isFailedVideoThumbnail(array $config): bool
+    {
+        if ($config['type'] !== 'video') {
+            return false;
+        }
+
+        $asset = Asset::getById($config['asset_id']);
+        if (!$asset instanceof Asset\Video || !Asset\Video\Thumbnail\Config::getByName($config['thumbnail_name'])) {
+            return false;
+        }
+
+        if (!\Pimcore\Video::isAvailable()) {
+            return true;
+        }
+
+        $thumbnails = $asset->getCustomSetting('thumbnails');
+
+        return is_array($thumbnails) && ($thumbnails[$config['thumbnail_name']]['status'] ?? null) === 'error';
     }
 
     /**

@@ -18,6 +18,7 @@ use League\Flysystem\UnableToReadFile;
 use League\Flysystem\UnableToRetrieveMetadata;
 use Pimcore;
 use Pimcore\Bundle\CoreBundle\Controller\PublicServicesController;
+use Pimcore\Cache\RuntimeCache;
 use Pimcore\Config;
 use Pimcore\Db;
 use Pimcore\Model\Asset;
@@ -843,6 +844,62 @@ class AssetThumbnailCacheTest extends TestCase
         ]);
 
         //previously redirected to the placeholder image, masking the missing asset as a 200/302
+        $this->expectException(NotFoundHttpException::class);
+        $controller->thumbnailAction($request);
+    }
+
+    public function testThumbnailActionRedirectsToPlaceholderOnFailedVideoConversion(): void
+    {
+        $thumbnailName = 'assettest_video_failed';
+        $cacheKey = 'videothumb_' . crc32($thumbnailName);
+
+        $thumbnailConfig = new Asset\Video\Thumbnail\Config();
+        $thumbnailConfig->setName($thumbnailName);
+        RuntimeCache::set($cacheKey, $thumbnailConfig);
+
+        try {
+            $videoAsset = TestHelper::createVideoAsset();
+            $videoAsset->setCustomSetting('thumbnails', [
+                $thumbnailName => ['status' => 'error', 'formats' => []],
+            ]);
+            $videoAsset->save();
+
+            $controller = new PublicServicesController();
+            $request = new Request(attributes: [
+                'assetId' => $videoAsset->getId(),
+                'thumbnailName' => $thumbnailName,
+                'filename' => 'example.mp4',
+                'type' => 'video',
+                'prefix' => '',
+            ]);
+
+            //Video::getThumbnail() reports the failed conversion as null, which must not be
+            //mistaken for a thumbnail that cannot be resolved (404)
+            $response = $controller->thumbnailAction($request);
+
+            $this->assertInstanceOf(RedirectResponse::class, $response);
+            $this->assertSame('/bundles/pimcorecore/img/filetype-not-supported.svg', $response->getTargetUrl());
+
+            //the public video API keeps its nullable contract
+            $this->assertNull($videoAsset->getThumbnail($thumbnailName, ['mp4']));
+        } finally {
+            RuntimeCache::set($cacheKey, null);
+        }
+    }
+
+    public function testThumbnailActionReturnsNotFoundForUnknownVideoThumbnailConfig(): void
+    {
+        $videoAsset = TestHelper::createVideoAsset();
+
+        $controller = new PublicServicesController();
+        $request = new Request(attributes: [
+            'assetId' => $videoAsset->getId(),
+            'thumbnailName' => 'assettest_video_unknown',
+            'filename' => 'example.mp4',
+            'type' => 'video',
+            'prefix' => '',
+        ]);
+
         $this->expectException(NotFoundHttpException::class);
         $controller->thumbnailAction($request);
     }
