@@ -38,6 +38,16 @@ Pimcore does not throttle failed WebDAV logins itself, as the `pimcore_webdav` f
 `config/packages/security.yaml`. It is recommended to add `login_throttling` to that firewall, see
 [Accessing Assets via WebDAV](../../02_Assets/03_Accessing_Assets_via_WebDAV.md#login-throttling).
 
+### [Workflow] Overriding `NotificationEmailService` methods without the `$recipients` parameter is deprecated
+
+In Pimcore 2027.1 the protected methods `getHtmlBody()` and `getNotificationEmailParameters()` of
+`Pimcore\Workflow\Notification\NotificationEmailService` get an additional last parameter `array $recipients = []`,
+to pass the recipients (`Pimcore\Model\User[]`) to the notification email template. A subclass that overrides one of
+these methods with the current signature then fails with a fatal error (`Declaration of ... must be compatible with ...`).
+
+Overriding them without that parameter is therefore deprecated and triggers a deprecation notice. Add
+`array $recipients = []` as last parameter to your override now, this is already compatible with the current signature.
+
 ## Pimcore 2026.4.0
 
 ### [Assets] Image thumbnail callback options only accept closures

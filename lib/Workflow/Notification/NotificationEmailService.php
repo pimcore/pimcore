@@ -25,6 +25,8 @@ use Pimcore\Tool;
 use Pimcore\Workflow\EventSubscriber\NotificationSubscriber;
 use Pimcore\Workflow\Transition;
 use ReflectionMethod;
+use ReflectionNamedType;
+use ReflectionUnionType;
 use Symfony\Component\Routing\RouterInterface;
 use Symfony\Component\Templating\EngineInterface;
 use Symfony\Component\Workflow\WorkflowInterface;
@@ -61,11 +63,11 @@ class NotificationEmailService extends AbstractNotificationService
      */
     private function triggerRecipientsParameterDeprecations(): void
     {
-        foreach (['getHtmlBody' => 8, 'getNotificationEmailParameters' => 7] as $method => $numberOfParameters) {
+        foreach (['getHtmlBody' => 7, 'getNotificationEmailParameters' => 6] as $method => $position) {
             $reflectionMethod = new ReflectionMethod($this, $method);
             $declaringClass = $reflectionMethod->getDeclaringClass()->getName();
 
-            if ($declaringClass === self::class || $reflectionMethod->getNumberOfParameters() >= $numberOfParameters) {
+            if ($declaringClass === self::class || $this->acceptsRecipientsParameter($reflectionMethod, $position)) {
                 continue;
             }
 
@@ -81,6 +83,45 @@ class NotificationEmailService extends AbstractNotificationService
                 $method
             );
         }
+    }
+
+    /**
+     * Checks if the parameter at the given position (or a variadic parameter covering it)
+     * is compatible with the upcoming `array $recipients = []` parameter.
+     */
+    private function acceptsRecipientsParameter(ReflectionMethod $method, int $position): bool
+    {
+        $parameter = null;
+        foreach ($method->getParameters() as $candidate) {
+            if ($candidate->getPosition() === $position || ($candidate->isVariadic() && $candidate->getPosition() < $position)) {
+                $parameter = $candidate;
+
+                break;
+            }
+        }
+
+        if ($parameter === null || !$parameter->isOptional()) {
+            return false;
+        }
+
+        $type = $parameter->getType();
+        if ($type === null) {
+            return true;
+        }
+
+        $types = match (true) {
+            $type instanceof ReflectionNamedType => [$type],
+            $type instanceof ReflectionUnionType => $type->getTypes(),
+            default => [],
+        };
+
+        foreach ($types as $namedType) {
+            if ($namedType instanceof ReflectionNamedType && in_array($namedType->getName(), ['array', 'iterable', 'mixed'], true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

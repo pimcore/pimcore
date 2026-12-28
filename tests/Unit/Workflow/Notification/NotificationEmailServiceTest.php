@@ -113,6 +113,68 @@ class NotificationEmailServiceTest extends TestCase
     }
 
     /**
+     * A variadic override accepts the additional argument and stays compatible.
+     */
+    public function testNoDeprecationWhenOverridingWithVariadicParameter(): void
+    {
+        $dependencies = $this->createDependencies();
+        $deprecations = $this->collectDeprecations(
+            fn () => new class(...$dependencies) extends NotificationEmailService {
+                protected function getHtmlBody(...$arguments): string
+                {
+                    return '';
+                }
+
+                protected function getNotificationEmailParameters(...$arguments): array
+                {
+                    return [];
+                }
+            }
+        );
+
+        $this->assertSame([], $deprecations);
+    }
+
+    /**
+     * An additional parameter that does not accept an array is as incompatible as a missing one.
+     */
+    public function testDeprecationWhenOverridingWithIncompatibleRecipientsParameter(): void
+    {
+        $dependencies = $this->createDependencies();
+        $deprecations = $this->collectDeprecations(
+            fn () => new class(...$dependencies) extends NotificationEmailService {
+                protected function getHtmlBody(
+                    string $subjectType,
+                    ElementInterface $subject,
+                    WorkflowInterface $workflow,
+                    string $action,
+                    string $language,
+                    string $mailPath,
+                    string $deeplink,
+                    string $recipients = ''
+                ): string {
+                    return '';
+                }
+
+                protected function getNotificationEmailParameters(
+                    string $subjectType,
+                    ElementInterface $subject,
+                    WorkflowInterface $workflow,
+                    string $action,
+                    string $deeplink,
+                    string $language,
+                    ?array $recipients = null,
+                ): array {
+                    return [];
+                }
+            }
+        );
+
+        $this->assertCount(1, $deprecations);
+        $this->assertStringContainsString('::getHtmlBody()', $deprecations[0]);
+    }
+
+    /**
      * Created outside of collectDeprecations(): loading the deprecated EngineInterface
      * emits a deprecation of its own.
      *
