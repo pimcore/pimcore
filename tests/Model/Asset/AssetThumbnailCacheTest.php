@@ -887,6 +887,48 @@ class AssetThumbnailCacheTest extends TestCase
         }
     }
 
+    public function testThumbnailActionRedirectsToPlaceholderWhenVideoProcessingFailsWithoutPersistedError(): void
+    {
+        $thumbnailName = 'assettest_video_unprocessable';
+        $cacheKey = 'videothumb_' . crc32($thumbnailName);
+
+        $thumbnailConfig = new Asset\Video\Thumbnail\Config();
+        $thumbnailConfig->setName($thumbnailName);
+        RuntimeCache::set($cacheKey, $thumbnailConfig);
+
+        $videoAsset = TestHelper::createVideoAsset();
+
+        //a processing failure that is not persisted as an `error` status on the asset (the same
+        //way a failed dispatch of the conversion ends): no video adapter is available
+        $adapterInstance = new ReflectionProperty(Pimcore\Video::class, 'defaultAdapterInstance');
+        $adapterUnavailable = new ReflectionProperty(Pimcore\Video::class, 'defaultAdapterUnavailable');
+        $originalInstance = $adapterInstance->getValue();
+        $originalUnavailable = $adapterUnavailable->getValue();
+        $adapterInstance->setValue(null, null);
+        $adapterUnavailable->setValue(null, true);
+
+        try {
+            $controller = new PublicServicesController();
+            $request = new Request(attributes: [
+                'assetId' => $videoAsset->getId(),
+                'thumbnailName' => $thumbnailName,
+                'filename' => 'example.mp4',
+                'type' => 'video',
+                'prefix' => '',
+            ]);
+
+            $response = $controller->thumbnailAction($request);
+
+            $this->assertInstanceOf(RedirectResponse::class, $response);
+            $this->assertSame('/bundles/pimcorecore/img/filetype-not-supported.svg', $response->getTargetUrl());
+            $this->assertNull($videoAsset->getCustomSetting('thumbnails')[$thumbnailName]['status'] ?? null);
+        } finally {
+            $adapterInstance->setValue(null, $originalInstance);
+            $adapterUnavailable->setValue(null, $originalUnavailable);
+            RuntimeCache::set($cacheKey, null);
+        }
+    }
+
     public function testThumbnailActionReturnsNotFoundForUnknownVideoThumbnailConfig(): void
     {
         $videoAsset = TestHelper::createVideoAsset();

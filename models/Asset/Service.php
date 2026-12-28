@@ -420,7 +420,7 @@ class Service extends Model\Element\Service
                     if (!$thumbnailConfig instanceof $thumbnailConfigClass) {
                         throw new Exception('Deferred thumbnail config file doesn\'t contain a valid '.$thumbnailConfigClass.' object');
                     }
-                } elseif (Config::getSystemConfiguration()['assets'][$config['type']]['thumbnails']['status_cache']) {
+                } elseif (Config::getSystemConfiguration()['assets'][$config['type']]['thumbnails']['status_cache'] ?? false) {
                     // Delete Thumbnail Name from Cache so the next call can generate a new TmpStore entry
                     // because otherwise it's getting directly delivered from the cache by Processor:process()
                     // without having the actual thumbnail file on the storage
@@ -768,8 +768,9 @@ class Service extends Model\Element\Service
     }
 
     /**
-     * whether the requested video thumbnail exists as a configuration but could not be converted,
-     * either because the conversion failed or because no video adapter is available
+     * whether the requested video thumbnail exists as a configuration but could not be processed.
+     * For an existing configuration Video::getThumbnail() only returns null when the processing
+     * threw: a persisted conversion error, a missing video adapter or a failed dispatch of the conversion
      */
     private static function isFailedVideoThumbnail(array $config): bool
     {
@@ -777,18 +778,8 @@ class Service extends Model\Element\Service
             return false;
         }
 
-        $asset = Asset::getById($config['asset_id']);
-        if (!$asset instanceof Asset\Video || !Asset\Video\Thumbnail\Config::getByName($config['thumbnail_name'])) {
-            return false;
-        }
-
-        if (!\Pimcore\Video::isAvailable()) {
-            return true;
-        }
-
-        $thumbnails = $asset->getCustomSetting('thumbnails');
-
-        return is_array($thumbnails) && ($thumbnails[$config['thumbnail_name']]['status'] ?? null) === 'error';
+        return Asset::getById($config['asset_id']) instanceof Asset\Video
+            && Asset\Video\Thumbnail\Config::getByName($config['thumbnail_name']) !== null;
     }
 
     /**
