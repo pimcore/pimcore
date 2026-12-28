@@ -72,6 +72,10 @@ final class SecurityPolicy implements SecurityPolicyInterface
             'getValueFromParent',
             'getRelationData',
         ],
+        'Pimcore\\Model\\DataObject\\Objectbrick\\Data\\AbstractData' => [
+            'getValueFromParent',
+            'getRelationData',
+        ],
     ];
 
     /**
