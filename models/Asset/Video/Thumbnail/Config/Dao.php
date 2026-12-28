@@ -73,6 +73,8 @@ class Dao extends Model\Dao\PimcoreLocationAwareConfigDao
      */
     public function save(): void
     {
+        $this->model->validateItems();
+
         $ts = time();
         if (!$this->model->getCreationDate()) {
             $this->model->setCreationDate($ts);

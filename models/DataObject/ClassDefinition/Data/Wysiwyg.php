@@ -17,7 +17,11 @@ use DOMElement;
 use Pimcore;
 use Pimcore\Model\DataObject;
 use Pimcore\Model\DataObject\ClassDefinition\Data;
+use Pimcore\Model\DataObject\ClassDefinition\Helper\WysiwygPersistingScope;
+use Pimcore\Model\DataObject\Classificationstore\KeyFilter;
 use Pimcore\Model\Element;
+use Pimcore\Model\Element\StructuredValidationException;
+use Pimcore\Model\Element\ValidationMessageKey;
 use Pimcore\Normalizer\NormalizerInterface;
 use Pimcore\Tool\DomCrawler;
 use Pimcore\Tool\Text;
@@ -103,11 +107,16 @@ class Wysiwyg extends Data implements ResourcePersistenceAwareInterface, QueryRe
      */
     public function getDataForResource(mixed $data, ?DataObject\Concrete $object = null, array $params = []): ?string
     {
+        return $this->prepareDataForResource($data, $params);
+    }
+
+    private function prepareDataForResource(mixed $data, array $params): ?string
+    {
         if (is_string($data) && ($params['sanitize'] ?? true)) {
             $data = self::getWysiwygSanitizer()->sanitizeFor('body', $data);
         }
 
-        return Text::wysiwygText($data, [
+        return Text::wysiwygTextKeepingLinks($data, [
             'object' => $params['owner'] ?? null,
             'context' => $this,
             'language' => $params['language'] ?? null,
@@ -121,7 +130,7 @@ class Wysiwyg extends Data implements ResourcePersistenceAwareInterface, QueryRe
      */
     public function getDataFromResource(mixed $data, ?DataObject\Concrete $object = null, array $params = []): ?string
     {
-        return Text::wysiwygText($data, [
+        return Text::wysiwygTextKeepingLinks($data, [
             'object' => $params['owner'] ?? null,
             'context' => $this,
             'language' => $params['language'] ?? null,
@@ -166,7 +175,15 @@ class Wysiwyg extends Data implements ResourcePersistenceAwareInterface, QueryRe
      */
     public function getDataForEditmode(mixed $data, ?DataObject\Concrete $object = null, array $params = []): ?string
     {
-        return $this->getDataForResource($data, $object, array_merge($params, ['sanitize' => false]));
+        if (is_string($data)) {
+            $data = self::sanitize($data);
+        }
+
+        return Text::wysiwygTextKeepingLinksForCurrentUser($data, [
+            'object' => $params['owner'] ?? null,
+            'context' => $this,
+            'language' => $params['language'] ?? null,
+        ]);
     }
 
     /**
@@ -195,7 +212,8 @@ class Wysiwyg extends Data implements ResourcePersistenceAwareInterface, QueryRe
     public function checkValidity(mixed $data, bool $omitMandatoryCheck = false, array $params = []): void
     {
         if (!$omitMandatoryCheck && $this->getMandatory() && empty($data)) {
-            throw new Element\ValidationException('Empty mandatory field [ '.$this->getName().' ]');
+            throw (new StructuredValidationException('Empty mandatory field [ '.$this->getName().' ]'))
+                ->setTranslation(ValidationMessageKey::MANDATORY);
         }
         $dependencies = Text::getDependenciesOfWysiwygText($data);
         foreach ($dependencies as $key => $value) {
@@ -219,11 +237,23 @@ class Wysiwyg extends Data implements ResourcePersistenceAwareInterface, QueryRe
             $data = $container->getObjectVar($this->getName());
         }
 
-        return Text::wysiwygText($data, [
-                'object' => $container,
-                'context' => $this,
-                'language' => $params['language'] ?? null,
-            ]);
+        if (is_string($data)) {
+            $data = self::sanitize($data);
+        }
+
+        $textParams = [
+            'object' => $container,
+            'context' => $this,
+            'language' => $params['language'] ?? null,
+        ];
+
+        // the editor and the save keep links to unpublished elements, everywhere else (frontend, CLI) they are
+        // reduced to their text
+        if (Pimcore::inAdmin() || WysiwygPersistingScope::isActive()) {
+            return Text::wysiwygTextKeepingLinksForCurrentUser($data, $textParams);
+        }
+
+        return Text::wysiwygText($data, $textParams);
     }
 
     /** Generates a pretty version preview (similar to getVersionPreview) can be either html or
@@ -235,7 +265,7 @@ class Wysiwyg extends Data implements ResourcePersistenceAwareInterface, QueryRe
     {
         if ($data) {
             $value = [];
-            $value['html'] = $data;
+            $value['html'] = Text::maskReferencesNotViewableByCurrentUser(self::sanitize($data));
             $value['type'] = 'html';
 
             return $value;
@@ -271,6 +301,26 @@ class Wysiwyg extends Data implements ResourcePersistenceAwareInterface, QueryRe
         }
 
         return $data;
+    }
+
+    /**
+     * Sanitizing on read must not depend on the value having gone through a regular save: a draft
+     * version (saved via "version"/"autoSave") is serialized without passing
+     * {@see getDataForResource()}, and values set via setters or imports may never be saved at all.
+     * The read paths therefore sanitize the value themselves instead of relying on the persistence
+     * path it took.
+     *
+     * A value stored by a regular save is sanitized again when it is read, so the sanitizer has to
+     * return its own output unchanged. A project that replaces or decorates the
+     * `pimcore.wysiwyg_sanitizer` service has to keep its output stable in the same way.
+     */
+    private static function sanitize(?string $text): ?string
+    {
+        if ($text === null) {
+            return null;
+        }
+
+        return self::getWysiwygSanitizer()->sanitizeFor('body', $text);
     }
 
     public function isFilterable(): bool
@@ -311,6 +361,11 @@ class Wysiwyg extends Data implements ResourcePersistenceAwareInterface, QueryRe
     public function getFieldType(): string
     {
         return 'wysiwyg';
+    }
+
+    public function getClassificationStoreKeyFilter(): KeyFilter
+    {
+        return KeyFilter::FullText;
     }
 
     /**

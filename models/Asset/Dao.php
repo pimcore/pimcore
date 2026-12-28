@@ -157,7 +157,8 @@ class Dao extends Model\Element\Dao
             }
         }
 
-        Helper::upsert($this->db, 'assets', $data, $this->getPrimaryKey('assets'));
+        // the row exists since create(), so updateOrInsert() is a single UPDATE
+        Helper::updateOrInsert($this->db, 'assets', $data, $this->getPrimaryKey('assets'));
         if ($data['hasMetaData'] && count($metadataItems)) {
             foreach ($metadataItems as $metadataItem) {
                 $this->db->insert('assets_metadata', $metadataItem);
@@ -296,6 +297,37 @@ class Dao extends Model\Element\Dao
         }
 
         return $path;
+    }
+
+    /**
+     * Checks whether at least one version exists for this asset.
+     *
+     * Acquires the row lock of the asset first (like getVersionCountForUpdate()), so that concurrent saves of the
+     * same asset are serialized at this point. Must be called inside a transaction to be effective.
+     *
+     * The versions are read without a lock: for an asset without versions, a locking read would lock the gap in the
+     * index of the versions table, which assets with adjacent ids share as long as they have no versions, so that
+     * concurrent first modifications of different assets would block each other's version inserts and deadlock. The
+     * row lock is enough, the other saves of the asset hold it until they commit. But a plain read only sees what was
+     * committed before the snapshot of the transaction was taken (with REPEATABLE READ: at its first plain read), so
+     * this has to be the first read of the transaction to see the versions of the previous holder of the row lock.
+     * That is only certain for a transaction of its own: nested in a transaction of the caller (a savepoint), the
+     * snapshot may have been taken before, so the versions are read with a lock then, which sees the latest
+     * committed versions regardless of the snapshot.
+     *
+     * @internal
+     */
+    public function hasVersionsForUpdate(): bool
+    {
+        if (!$this->model->getId()) {
+            return false;
+        }
+
+        $this->db->fetchOne('SELECT id FROM assets WHERE id = ? FOR UPDATE', [$this->model->getId()]);
+
+        $lock = $this->db->getTransactionNestingLevel() > 1 ? ' FOR UPDATE' : '';
+
+        return (bool) $this->db->fetchOne("SELECT 1 FROM versions WHERE cid = ? AND ctype = 'asset' LIMIT 1" . $lock, [$this->model->getId()]);
     }
 
     public function getVersionCountForUpdate(): int

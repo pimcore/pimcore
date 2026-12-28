@@ -59,10 +59,18 @@ final class Frontend
 
     public static function getSiteIdForDocument(Document $document): ?int
     {
+        return self::getSiteIdForPath($document->getRealFullPath());
+    }
+
+    /**
+     * Returns the id of the site whose root path contains the given document path (matched on path segments).
+     */
+    public static function getSiteIdForPath(string $path): ?int
+    {
         $siteMapping = self::getSiteMapping();
 
         foreach ($siteMapping as $sitePath => $id) {
-            if (str_starts_with($document->getRealFullPath() . '/', $sitePath . '/')) {
+            if (str_starts_with(rtrim($path, '/') . '/', rtrim($sitePath, '/') . '/')) {
                 return $id;
             }
         }
@@ -91,7 +99,7 @@ final class Frontend
             foreach ($sites as $site) {
                 $siteMapping[$site->getRootPath()] = $site->getId();
             }
-            Pimcore\Cache::save($siteMapping, $cacheKey, ['system', 'resource'], null, 997);
+            Pimcore\Cache::save($siteMapping, $cacheKey, ['system', 'resource', 'site'], null, 997);
         }
         RuntimeCache::set($cacheKey, $siteMapping);
 

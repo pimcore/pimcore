@@ -57,3 +57,7 @@ variable findings. Do still flag correctness, security, and design issues even i
 If the diff touches deserialization, authentication, permissions, SQL, or file handling,
 review it as security-critical: call out missing escaping/validation at the boundary and
 unsafe input flow, and recommend a maintainer security check rather than a quick approval.
+
+Consult `doc/security/threat-model.md` for the trust boundaries, invariants and cited
+controls that apply to the changed paths, and recheck anything you rely on from it against
+the branch under review.

@@ -1,5 +1,209 @@
 # Upgrade Notes
 
+## Pimcore 2026.4.1
+
+### [Twig] Sandboxed templates cannot call static model methods
+
+Sandboxed templates (for example mail subjects and bodies) can no longer call static methods of models on a model
+instance, such as `getList()`, `getById()` or `getByPath()` on a document, asset or data object, also in allowlist
+mode. `getValueFromParent()` and `getRelationData()` of `Pimcore\Model\DataObject\Concrete` and of object brick data
+(`Pimcore\Model\DataObject\Objectbrick\Data\AbstractData`) are now hard-blocked as well. Templates that used these calls fail with a sandbox security error; pass the needed elements or listings as
+template parameters instead. See [Twig Sandbox Object & Function Access](../../09_Development_Tools/03_Security_and_Authentication/07_Twig_Sandbox_Object_Access.md).
+
+The object types passed to data object listings (`getChildren()`, `getSiblings()`) and to `hasSiblings()` are now
+always treated as literal values in the database query.
+
+### [Data Objects] Backslashes in paths of data object subtree queries
+
+The `LIKE` patterns that match the subtree of a data object (updating child paths after a rename or move,
+`isLocked()`, `unlockPropagate()`, `getClasses()`, the workspace permission reads in the data object DAO and in
+`Element\PermissionChecker`) now escape backslashes in the path. Before, the subtree of a folder whose path contains a
+backslash was not matched: renaming or moving such a folder left `objects.path`, `users_workspaces_object.cpath` and
+`properties.cpath` of its descendants unchanged, so a workspace deny on a descendant could be overridden by the renamed
+folder's allow, and permission reads could pick up rights from a similarly named folder without the backslash.
+
+Rows left stale by earlier renames or moves are **not** repaired automatically. Installations that renamed or moved
+data object folders whose path contains a backslash should check `objects.path`, `users_workspaces_object.cpath` and
+`properties.cpath` of those subtrees and correct the rows that still carry the old path.
+
+### [Assets] WebDAV refuses accounts with two-factor authentication
+
+`/asset/webdav` authenticates with HTTP Basic, which cannot carry a second factor. Accounts with two-factor
+authentication enabled or required are therefore now refused with `401 Unauthorized` and a Basic challenge, the same
+response as for a wrong password. Use a separate account without two-factor authentication for WebDAV clients.
+Service users and users without two-factor authentication are not affected; the admin and Studio logins are
+unchanged.
+
+Pimcore does not throttle failed WebDAV logins itself, as the `pimcore_webdav` firewall is defined in the project's
+`config/packages/security.yaml`. It is recommended to add `login_throttling` to that firewall, see
+[Accessing Assets via WebDAV](../../02_Assets/03_Accessing_Assets_via_WebDAV.md#login-throttling).
+
+## Pimcore 2026.4.0
+
+### [Assets] Image thumbnail callback options only accept closures
+
+The `pictureCallback` and `sourceCallback` options of `Pimcore\Model\Asset\Image\Thumbnail::getHtml()` and the
+`imgCallback` option of `getHtml()` and `getImageTag()` are now only applied when their value is a `Closure`. String
+callables (e.g. `'my_function'` or `'MyClass::method'`) and array callables are ignored. Use a closure or the first-class callable syntax
+(e.g. `my_function(...)`) instead.
+
+### [Mail] Twig rendering of mail content
+
+- When an Email document is rendered, the `{` character in string params (also in nested arrays) is replaced by an
+  internal placeholder for the document template, so values printed by the template are not evaluated as Twig
+  afterwards; the placeholder is turned back into `{` after that second pass. A document template that compares or
+  measures such values sees the placeholder, not the original string. Placeholders in the document's editables still
+  receive the original params.
+- New methods `Pimcore\Mail::disableTwigRendering()`, `enableTwigRendering()` and `isTwigRenderingEnabled()`: when
+  disabled, the subject, html and text are used exactly as set. By default the rendering stays enabled.
+  The workflow notification mail and the application logger error mail now use it.
+- The subject, html and text set on `Pimcore\Mail` are still evaluated as Twig templates by default. Do not
+  concatenate untrusted input into them; pass it via `setParams()` or disable the Twig rendering.
+  See [Pimcore Mail](../../09_Development_Tools/05_Email_Framework/01_Pimcore_Mail.md#twig-rendering-and-untrusted-input).
+
+### [DataObjects] Change token and opting out of the hydration row lock
+
+The `objects` table has a new column `changeToken` (`DATETIME(6)`, migration `Version20261109120000`). The database
+sets a new value on every `UPDATE` that changes the row, and every save of a data object renews it. On save, the token
+an object was loaded with is compared against the row:
+
+- By default nothing changes: data objects are still loaded with `FOR UPDATE`, and a save based on outdated data
+  still overwrites the concurrent change. Pimcore now logs a warning when this happens.
+- For classes opted out of the row lock with `Pimcore\Model\DataObject\HydrationLock::disable()` or the config
+  `pimcore.objects.hydration_lock.disabled_for`, objects are loaded without `FOR UPDATE`, and a save based on
+  outdated data throws `Pimcore\Model\Exception\StaleDataException` instead of overwriting the concurrent change.
+- `getById()` and `getByPath()` accept `['lock' => false]` to load a single object without the row lock.
+
+Objects that were cached before the migration, or restored from a version, carry no token and are not checked.
+Plain SQL writes to `object_store_*`, relation, localized field, brick or field collection tables do not change the
+token. See [Working with Objects via PHP API](../../03_Objects/02_Working_with_Objects_via_PHP_API.md#disable-row-locking-on-load).
+
+### [DataObjects] Structured, translatable validation errors
+
+The new `Pimcore\Model\Element\StructuredValidationException` extends `Pimcore\Model\Element\ValidationException`
+and carries structured data next to its message, so that clients such as Pimcore Studio can show validation errors
+in the language of the user and point to the failed field:
+
+- `setTranslation()`, `getTranslationKey()`, `getTranslationParameters()`: a translation key (a fixed string or a
+  case of the `Pimcore\Model\Element\ValidationMessageKey` enum) with scalar parameters.
+- `setField()`, `getFieldName()`, `getFieldTitle()`: the field that failed.
+- `addPathSegment()`, `getPath()`: the location of the error as a list of
+  `Pimcore\Model\Element\ValidationPathSegment` objects (localized field language, object brick, field
+  collection or block item, classification store and its group), innermost first.
+- `addViolations()`, `getViolations()`: the leaf errors collected by an aggregate exception.
+- `removeTranslation()`: removes key and parameters again, so clients show the plain message.
+- `withMessage()`: creates an exception of the same class with a new message and the structured data of the
+  original one.
+- `from()`: converts a plain `ValidationException` into a structured one with the same message, code, context
+  stack and sub items, and the original exception as previous exception.
+
+The built-in data types, the containers, `Concrete::save()`, `PageSnippet` and the image size check of `Asset` throw
+`StructuredValidationException`. Containers convert a plain `ValidationException` of a child field with `from()`,
+so it becomes a violation with field and path as well. `ValidationException` itself is unchanged, and so are the
+messages and the aggregated messages. Listeners of `DataObjectEvents::PRE_UPDATE_VALIDATION_EXCEPTION` receive the
+exceptions as thrown by the data types.
+
+Code that compares the exact class, for example `$e::class === ValidationException::class` or
+`get_class($e) === ValidationException::class`, sees `StructuredValidationException` for these errors.
+`catch (ValidationException $e)` and `instanceof ValidationException` keep working.
+
+The `value` of an encrypted field is never a translation parameter. If a validation error of its delegate data type
+has to drop a parameter for that reason, the translation of this error is removed as well, so the plain message is
+shown instead of a text with a missing `{{value}}`.
+
+`StructuredValidationException` can be extended. `withMessage()` creates the copy with the constructor signature
+of `Exception` (message, code, previous), so subclasses must keep it.
+
+### [Maintenance]
+
+-   The housekeeping maintenance task now removes empty directories under the system temp directory (`var/tmp`), not just files. Previously `rmdir()` was never reached for that tree, so every directory ever created below it survived indefinitely.
+-   Directories have a retention of their own, configured via the new `pimcore.maintenance.housekeeping.cleanup_tmp_directories_older_than` parameter (default 7 days), separate from `pimcore.maintenance.housekeeping.cleanup_tmp_files_atime_older_than` (which continues to govern files, default 1 day). A directory is removed once it is empty and had been untouched for that long when the run started, so a directory a request is still writing into is not pulled out from under it. A stale directory that the task itself empties is removed in the same run, so a stale empty tree is removed in one run. The profiler directory keeps its single retention (`cleanup_profiler_files_atime_older_than`) for both files and directories.
+-   This reaches long-lived directories that a tool manages for itself, not only transient scratch directories. LibreOffice keeps its user profile under `var/tmp/libreoffice`, and empty subdirectories in it that nothing touches are pruned once they pass the retention; LibreOffice rebuilds whatever is missing on its next run. Code that creates a stable directory under `var/tmp` should create it immediately before writing into it, rather than ahead of a long-running operation - otherwise the directory can be pruned in between.
+
+## Pimcore 2026.3.7
+
+### [Documents] Ghostscript is always run in SAFER mode
+
+The Ghostscript document adapter (and the LibreOffice and Gotenberg adapters, which inherit from it) now passes
+`-dSAFER` to every Ghostscript call that interprets a document: thumbnail rendering, page counting and the text
+extraction fallback.
+
+Ghostscript 9.50 and later already enable SAFER by default, so nothing changes there. Ghostscript versions older than
+9.50 do not, and they ran PDF content with unrestricted file and device access. With this change, PDFs that relied on
+that unrestricted access no longer render on those versions. Normal PDFs are unaffected, since output files given on
+the command line stay writable. Upgrade to Ghostscript 9.50 or later if you see documents that no longer render.
+
+## Pimcore 2026.3.4
+
+### [Data Objects] WYSIWYG: links to unpublished elements are kept in the editor and in the stored value
+
+A WYSIWYG field (data object field and Document editable) no longer reduces `<a pimcore_id=... pimcore_type=...>` links
+to unpublished elements, or to objects whose class has no link generator, to their text when it is saved. Only the
+frontend rendering still reduces them.
+
+To make this work for every kind of save (Studio editor, batch edit, scheduled publishing, imports, copy and "update
+references"), the field getters keep these anchors in the following contexts:
+
+- while an object is saved, copied or has its references updated: validation, version and dao reads, and save
+  listeners calling the getters (a listener running outside this scope is not affected),
+- in the admin getters, in versions and in exports,
+- in the query columns, through `getDataForQueryResource()`.
+
+If your own code renders the value of such a getter publicly in one of these contexts (for example a listener that
+outputs getter content during a save, or an integration that publishes the query column), apply
+`Pimcore\Tool\Text::wysiwygText()` to it explicitly. Its signature is unchanged; the variant that keeps the anchors is
+the new `Text::wysiwygTextKeepingLinks()`.
+
+Known limit: custom code that reads a block field outside a save and then saves the object itself still writes the
+reduced text back.
+
+## Pimcore 2026.3.3
+
+### [Core] `schedule_tasks` indexes: the migration waits for open transactions
+
+Migration `Version20261015100000` replaces the single-column `cid` and `ctype` indexes on `schedule_tasks` with a
+composite `(cid, ctype)` index. It does this in a single `ALTER TABLE` statement, so the table is never without an
+index for lookups by element while the migration runs, and InnoDB performs the change in place without rebuilding
+the table.
+
+The statement does need a metadata lock on `schedule_tasks`. It **waits for every open transaction that has used
+the table**, and every element save (asset, document, data object) holds such a transaction until it commits.
+While the migration waits, new statements on `schedule_tasks`, and with them new element saves, queue behind it.
+On an installation with continuous saves (imports, API clients, messenger workers) run the migration while those
+are paused, or expect a short stall of element saves until the open transactions have committed. The change itself
+takes well under a second once the lock is granted.
+
+If your own code queries `schedule_tasks` by `ctype` alone, note that this index no longer exists; the composite
+index serves lookups by `cid` and by `cid` and `ctype`.
+
+Saving an element whose scheduled tasks were neither loaded nor set no longer deletes and rewrites its rows in
+`schedule_tasks`. A save that sets the scheduled tasks explicitly, and deleting an element, still remove the
+element's rows, including rows another transaction committed in the meantime.
+
+## Pimcore 2026.3.0
+
+### [Documents] Static page generator: frontend requests only store a static page when it is safe to share
+
+When a frontend request renders a document that has the static page generator enabled, the
+response is only stored as its static page if all of the following apply:
+
+- the response status is `200` and its `Cache-Control` header has no `no-store` directive,
+- the request has neither a query string nor an `Authorization` header,
+- the request carries no session data (the same check the full page cache uses; session keys
+  can be excluded via the `FullPageCacheEvents::IGNORED_SESSION_KEYS` event),
+- the resolved document is the one addressed by the request path. A sub-path that falls back
+  to an ancestor document, or a static route rendered with a document, no longer overwrites
+  that document's static page.
+
+Requests that do not qualify still render normally; the static page is written by the next
+qualifying request, the maintenance job or `pimcore:documents:generate-static-pages`.
+
+If the static page router (`pimcore.documents.static_page_router`) is enabled, requests with
+a query string or an `Authorization` header are no longer answered from the stored static pages
+and are rendered instead.
+Static pages delivered directly by the web server, as configured in the documentation, are not
+affected.
+
 ## Pimcore 2026.2.11
 
 ### [Assets] Storage operation queue: `pimcore:assets:storage-queue:process` now stops at the first failing row

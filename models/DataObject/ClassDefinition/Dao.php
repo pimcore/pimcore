@@ -13,9 +13,11 @@
 namespace Pimcore\Model\DataObject\ClassDefinition;
 
 use Exception;
+use Pimcore;
 use Pimcore\Logger;
 use Pimcore\Model;
 use Pimcore\Model\DataObject;
+use Pimcore\Model\DataObject\Classificationstore\Engine\EngineResolver;
 
 /**
  * @internal
@@ -220,12 +222,12 @@ class Dao extends Model\Dao\AbstractDao
                 if (!$value->isRelationType()) {
                     if (is_array($value->getColumnType())) {
                         foreach ($value->getColumnType() as $fkey => $fvalue) {
-                            $this->addModifyColumn($objectDatastoreTable, $key . '__' . $fkey, $fvalue, '', 'NULL');
+                            $this->addModifyColumn($objectDatastoreTable, $key . '__' . $fkey, $fvalue, '', 'NULL', $value);
                             $protectedDatastoreColumns[] = $key . '__' . $fkey;
                             $this->ensureForeignKeys($objectDatastoreTable, $key, $fkey, $value);
                         }
                     } elseif ($value->getColumnType()) {
-                        $this->addModifyColumn($objectDatastoreTable, $key, $value->getColumnType(), '', 'NULL');
+                        $this->addModifyColumn($objectDatastoreTable, $key, $value->getColumnType(), '', 'NULL', $value);
                         $protectedDatastoreColumns[] = $key;
                     }
                 }
@@ -237,12 +239,12 @@ class Dao extends Model\Dao\AbstractDao
                 // if a datafield requires more than one column in the query table
                 if (is_array($value->getQueryColumnType())) {
                     foreach ($value->getQueryColumnType() as $fkey => $fvalue) {
-                        $this->addModifyColumn($objectTable, $key . '__' . $fkey, $fvalue, '', 'NULL');
+                        $this->addModifyColumn($objectTable, $key . '__' . $fkey, $fvalue, '', 'NULL', $value);
                         $protectedColumns[] = $key . '__' . $fkey;
                         $this->ensureForeignKeys($objectTable, $key, $fkey, $value);
                     }
                 } elseif ($value->getQueryColumnType()) {
-                    $this->addModifyColumn($objectTable, $key, $value->getQueryColumnType(), '', 'NULL');
+                    $this->addModifyColumn($objectTable, $key, $value->getQueryColumnType(), '', 'NULL', $value);
                     $protectedColumns[] = $key;
                 }
 
@@ -264,10 +266,20 @@ class Dao extends Model\Dao\AbstractDao
 
         // create view
         try {
+            // the internal change token stays out of the view: it could collide with a field named changeToken,
+            // and a view referencing it would break when the column is dropped again
+            $objectsColumns = [];
+            foreach ($this->db->fetchFirstColumn('SHOW COLUMNS FROM objects') as $column) {
+                if ($column !== 'changeToken') {
+                    $objectsColumns[] = $qObjectsTable . '.' . $this->db->quoteIdentifier($column);
+                }
+            }
+            $objectsColumns = implode(', ', $objectsColumns);
+
             $this->db->executeStatement(
                 "
             CREATE OR REPLACE VIEW {$qObjectView} AS
-            SELECT *
+            SELECT {$qObjectTable}.*, {$objectsColumns}
             FROM {$qObjectTable}
             JOIN {$qObjectsTable}
                 ON {$qObjectsTable}.{$qId} = {$qObjectTable}.{$qOoId}
@@ -350,8 +362,10 @@ class Dao extends Model\Dao\AbstractDao
             $this->db->executeQuery('DROP TABLE IF EXISTS `'.$brickTable.'`');
         }
 
-        $this->db->executeQuery('DROP TABLE IF EXISTS object_classificationstore_data_'.$this->model->getId());
-        $this->db->executeQuery('DROP TABLE IF EXISTS object_classificationstore_groups_'.$this->model->getId());
+        // every engine drops the tables it owns; a class may carry fields on more than one of them
+        foreach (Pimcore::getContainer()->get(EngineResolver::class)->getEngines() as $engine) {
+            $engine->dropTables($this->model);
+        }
 
         // clean slug table
         DataObject\Data\UrlSlug::handleClassDeleted($this->model->getId());

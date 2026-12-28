@@ -13,13 +13,20 @@ declare(strict_types=1);
 
 namespace Pimcore\Tests\Model\DataObject;
 
+use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\DriverManager;
+use Doctrine\DBAL\Exception\LockWaitTimeoutException;
+use Error;
 use Exception;
 use Normalizer;
+use Pimcore;
 use Pimcore\Db;
 use Pimcore\Db\Helper as DbHelper;
+use Pimcore\Event\DataObjectEvents;
 use Pimcore\Model\DataObject;
 use Pimcore\Model\DataObject\QuantityValue\Unit;
 use Pimcore\Model\DataObject\Service as DataObjectService;
+use Pimcore\Model\Element\DuplicateFullPathException;
 use Pimcore\Model\Element\Service;
 use Pimcore\Model\Element\ValidationException;
 use Pimcore\Tests\Support\Test\ModelTestCase;
@@ -85,6 +92,138 @@ class ObjectTest extends ModelTestCase
 
         $grandParent->setParentId($child->getId());
         $grandParent->save();
+    }
+
+    /**
+     * Verifies that an ordinary save, which leaves the object where it is, does not lock the
+     * parent's row, so concurrent saves of sibling objects are not serialized.
+     */
+    public function testSaveWithUnchangedParentDoesNotLockParentRow(): void
+    {
+        $parent = TestHelper::createEmptyObject();
+        $child = TestHelper::createEmptyObject('', false);
+        $child->setParentId($parent->getId());
+        $child->save();
+
+        $parentLock = $this->lockRowOnSecondConnection($parent->getId());
+        $restoreLockWaitTimeout = $this->shortenLockWaitTimeout();
+
+        try {
+            $child->setProperty('lock-test', 'text', 'changed', false, false);
+            $child->save();
+
+            $this->assertSame(
+                $child->getRealFullPath(),
+                $child->getDao()->getCurrentFullPath(),
+                'The object must be saved while its parent row is locked by another transaction'
+            );
+        } finally {
+            $restoreLockWaitTimeout();
+            $parentLock->rollBack();
+            $parentLock->close();
+        }
+    }
+
+    /**
+     * Verifies that moving an object still locks the new parent's row, which the circular
+     * reference check relies on to stay stable.
+     */
+    public function testMoveLocksNewParentRow(): void
+    {
+        $newParent = TestHelper::createEmptyObject();
+        $child = TestHelper::createEmptyObject();
+
+        $parentLock = $this->lockRowOnSecondConnection($newParent->getId());
+        $restoreLockWaitTimeout = $this->shortenLockWaitTimeout();
+
+        try {
+            $this->expectException(LockWaitTimeoutException::class);
+
+            $child->setParentId($newParent->getId());
+            $child->save();
+        } finally {
+            $restoreLockWaitTimeout();
+            $parentLock->rollBack();
+            $parentLock->close();
+        }
+    }
+
+    /**
+     * Verifies that renaming an object still locks its parent's row, because the path of the
+     * object changes just like in a move.
+     */
+    public function testRenameLocksParentRow(): void
+    {
+        $parent = TestHelper::createEmptyObject();
+        $child = TestHelper::createEmptyObject('', false);
+        $child->setParentId($parent->getId());
+        $child->save();
+
+        $parentLock = $this->lockRowOnSecondConnection($parent->getId());
+        $restoreLockWaitTimeout = $this->shortenLockWaitTimeout();
+
+        try {
+            $this->expectException(LockWaitTimeoutException::class);
+
+            $child->setKey($child->getKey() . '-renamed');
+            $child->save();
+        } finally {
+            $restoreLockWaitTimeout();
+            $parentLock->rollBack();
+            $parentLock->close();
+        }
+    }
+
+    /**
+     * Verifies the outcome of two cross-moves (A into B, B into A) once the first one has committed, which is
+     * what the second one sees after InnoDB rolled it back on a deadlock and retryableFunction() re-ran it:
+     * the move is rejected as circular. Both objects are loaded before the first move, as in two concurrent requests.
+     *
+     * The deadlock itself (two transactions locking the same rows in opposite order) is not tested: it needs two
+     * saves paused inside their transactions at the same time, which a single-process Codeception test cannot
+     * do deterministically.
+     */
+    public function testCrossMoveIsRejectedOnceTheOtherMoveIsCommitted(): void
+    {
+        $objectA = TestHelper::createEmptyObject();
+        $objectB = TestHelper::createEmptyObject();
+        $staleObjectB = DataObject::getById($objectB->getId(), ['force' => true]);
+
+        $objectA->setParentId($objectB->getId());
+        $objectA->save();
+
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('Cannot set parent, because the new parent is one of its own children, which would create a circular reference in the tree.');
+
+        $staleObjectB->setParentId($objectA->getId());
+        $staleObjectB->save();
+    }
+
+    /**
+     * Opens a second database connection and locks the object's row in a transaction that stays open.
+     */
+    private function lockRowOnSecondConnection(int $objectId): Connection
+    {
+        $connection = DriverManager::getConnection(Db::get()->getParams());
+        $connection->beginTransaction();
+        $connection->fetchOne('SELECT id FROM objects WHERE id = ? FOR UPDATE', [$objectId]);
+
+        return $connection;
+    }
+
+    /**
+     * Makes the main connection give up waiting for a locked row after a second instead of the
+     * default 50 seconds, and returns a callback which restores the previous timeout.
+     */
+    private function shortenLockWaitTimeout(): callable
+    {
+        $db = Db::get();
+        $previous = (int) $db->fetchOne('SELECT @@SESSION.innodb_lock_wait_timeout');
+        $db->executeStatement('SET SESSION innodb_lock_wait_timeout = 1');
+
+        return static function () use ($db, $previous): void {
+            $db->executeStatement('SET SESSION innodb_lock_wait_timeout = ' . $previous);
+        };
     }
 
     /**
@@ -217,6 +356,71 @@ class ObjectTest extends ModelTestCase
     }
 
     /**
+     * Object types containing quotes must stay literal filter values.
+     */
+    public function testObjectTypesWithQuotesAreLiteralValues(): void
+    {
+        $parent = TestHelper::createEmptyObject();
+
+        $first = TestHelper::createEmptyObject('child-', false);
+        $first->setParentId($parent->getId());
+        $first->save();
+
+        $second = TestHelper::createEmptyObject('child-', false);
+        $second->setParentId($parent->getId());
+        $second->save();
+
+        $payloads = [
+            "object' OR 1=1 -- ",
+            "x') UNION SELECT id, 'object' FROM users -- ",
+        ];
+
+        foreach ($payloads as $payload) {
+            $this->assertCount(0, $parent->getChildren([$payload], true)->load());
+            $this->assertCount(0, $first->getSiblings([$payload], true)->load());
+            $this->assertFalse($first->hasSiblings([$payload], true));
+        }
+
+        // legitimate types still work
+        $this->assertCount(2, $parent->getChildren([DataObject::OBJECT_TYPE_OBJECT], true)->load());
+        $this->assertCount(1, $first->getSiblings([DataObject::OBJECT_TYPE_OBJECT], true)->load());
+        $this->assertTrue($first->hasSiblings([DataObject::OBJECT_TYPE_OBJECT], true));
+    }
+
+    /**
+     * A quote-bearing object type is one literal value in hasSiblings(), it must not alter the IN predicate.
+     */
+    public function testHasSiblingsTreatsQuoteBearingTypeAsLiteral(): void
+    {
+        $parent = TestHelper::createEmptyObject();
+
+        $first = TestHelper::createEmptyObject('child-', false);
+        $first->setParentId($parent->getId());
+        $first->save();
+
+        $second = TestHelper::createEmptyObject('child-', false);
+        $second->setParentId($parent->getId());
+        $second->save();
+
+        $this->assertTrue($first->hasSiblings([DataObject::OBJECT_TYPE_OBJECT], true));
+
+        $payloads = [
+            "x') OR 1=1 -- ",
+            "x') OR ('1'='1",
+            "object', 'object",
+            "x' OR type = 'object",
+        ];
+
+        foreach ($payloads as $payload) {
+            $this->assertFalse(
+                $first->hasSiblings([$payload], true),
+                'Object type must be a literal value: ' . $payload
+            );
+            $this->assertFalse($first->hasSiblings([$payload, 'folder'], true));
+        }
+    }
+
+    /**
      * Verifies that an object can be saved with custom user modification id.
      *
      */
@@ -308,6 +512,28 @@ class ObjectTest extends ModelTestCase
         $this->assertEquals(0, $numericValue, 'Expected numeric default of 0 saved to version');
 
         $this->assertFalse($data->getMandatoryCheckboxWithFalseDefault(), 'Expected checkbox default of false saved to version');
+    }
+
+    /**
+     * A mandatory field whose default is resolved at runtime - the current date
+     * for a date/datetime, the options provider's default for a select/multiselect -
+     * must not block publishing a brand-new object, and the default must be persisted.
+     */
+    public function testMandatoryRuntimeResolvedDefaultsSavedToVersion(): void
+    {
+        $object = TestHelper::createEmptyObject('', false, true);
+        $object->setOmitMandatoryCheck(false);
+        $object->save();
+
+        $versions = $object->getVersions();
+        $latestVersion = end($versions);
+        $data = $latestVersion->getData();
+
+        $this->assertNotNull($data->getMandatoryDateWithCurrentDate(), 'Expected the current date to be applied to the date field');
+        $this->assertSame(date('Y-m-d'), $data->getMandatoryDateWithCurrentDate()->format('Y-m-d'));
+        $this->assertNotNull($data->getMandatoryDatetimeWithCurrentDate(), 'Expected the current date to be applied to the datetime field');
+        $this->assertSame('a', $data->getMandatorySelectWithProviderDefault());
+        $this->assertSame(['a'], $data->getMandatoryMultiselectWithProviderDefault());
     }
 
     /**
@@ -577,5 +803,93 @@ class ObjectTest extends ModelTestCase
             DataObjectService::pathExists($nfdLookupPath),
             'pathExists() must return true for the same NFD path that getByPath() resolves.'
         );
+    }
+
+    /**
+     * Regression test: AbstractObject::save() disables the dirty detection while a new element is added. A failed
+     * add must restore it, otherwise every later save in the same process (CLI imports, workers) runs without it.
+     * Concrete::save() restores the flag on its own, folders rely on AbstractObject::save().
+     */
+    public function testFailedFolderAddRestoresDirtyDetection(): void
+    {
+        $existing = TestHelper::createObjectFolder();
+
+        $duplicate = TestHelper::createObjectFolder('', false);
+        $duplicate->setParentId($existing->getParentId());
+        $duplicate->setKey($existing->getKey());
+
+        $this->assertFalse(DataObject::isDirtyDetectionDisabled());
+
+        try {
+            $duplicate->save();
+            $this->fail('Saving a folder with a duplicate path must fail.');
+        } catch (DuplicateFullPathException) {
+            // expected
+        } finally {
+            $dirtyDetectionDisabled = DataObject::isDirtyDetectionDisabled();
+            DataObject::enableDirtyDetection();
+        }
+
+        $this->assertFalse($dirtyDetectionDisabled);
+    }
+
+    /**
+     * Regression test: like POST_ADD listeners, POST_ADD_FAILURE listeners run with the dirty detection restored,
+     * so objects they save are not saved with the dirty detection of the failed add.
+     */
+    public function testPostAddFailureListenersRunWithDirtyDetectionRestored(): void
+    {
+        $existing = TestHelper::createObjectFolder();
+
+        $duplicate = TestHelper::createObjectFolder('', false);
+        $duplicate->setParentId($existing->getParentId());
+        $duplicate->setKey($existing->getKey());
+
+        $dirtyDetectionDisabledInListener = null;
+        $listener = static function () use (&$dirtyDetectionDisabledInListener): void {
+            $dirtyDetectionDisabledInListener = DataObject::isDirtyDetectionDisabled();
+        };
+        Pimcore::getEventDispatcher()->addListener(DataObjectEvents::POST_ADD_FAILURE, $listener);
+
+        try {
+            $duplicate->save();
+            $this->fail('Saving a folder with a duplicate path must fail.');
+        } catch (DuplicateFullPathException) {
+            // expected
+        } finally {
+            Pimcore::getEventDispatcher()->removeListener(DataObjectEvents::POST_ADD_FAILURE, $listener);
+            DataObject::enableDirtyDetection();
+        }
+
+        $this->assertFalse($dirtyDetectionDisabledInListener);
+    }
+
+    /**
+     * Regression test: retryableFunction() passes only exceptions to onFailure. A failed add that ends with a PHP
+     * Error must restore the dirty detection as well.
+     */
+    public function testFolderAddFailingWithErrorRestoresDirtyDetection(): void
+    {
+        $folder = TestHelper::createObjectFolder('', false);
+
+        $listener = static function (): void {
+            throw new Error('listener failed');
+        };
+        Pimcore::getEventDispatcher()->addListener(DataObjectEvents::PRE_ADD, $listener);
+
+        $this->assertFalse(DataObject::isDirtyDetectionDisabled());
+
+        try {
+            $folder->save();
+            $this->fail('Saving the folder must fail.');
+        } catch (Error $e) {
+            $this->assertSame('listener failed', $e->getMessage());
+        } finally {
+            Pimcore::getEventDispatcher()->removeListener(DataObjectEvents::PRE_ADD, $listener);
+            $dirtyDetectionDisabled = DataObject::isDirtyDetectionDisabled();
+            DataObject::enableDirtyDetection();
+        }
+
+        $this->assertFalse($dirtyDetectionDisabled);
     }
 }

@@ -55,12 +55,12 @@ class PublicServicesController extends Controller
             // show the placeholder image for thumbnails which could not be generated
             Logger::error($e->getMessage());
 
-            return new RedirectResponse('/bundles/pimcoreadmin/img/filetype-not-supported.svg');
+            return new RedirectResponse('/bundles/pimcorecore/img/filetype-not-supported.svg');
         } catch (Exception $e) {
             // unexpected errors degrade to the placeholder as well, instead of breaking frontend pages
             Logger::error($e->getMessage());
 
-            return new RedirectResponse('/bundles/pimcoreadmin/img/filetype-not-supported.svg');
+            return new RedirectResponse('/bundles/pimcorecore/img/filetype-not-supported.svg');
         }
 
         if ($response) {

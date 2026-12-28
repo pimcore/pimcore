@@ -21,7 +21,7 @@ a custom preview image from the video.
 | Transformation | Description | FFMPEG-Filter |
 |----------------|-------------|---------------|
 | ORIGINAL VIDEO | This is the video which is used in the following transformations | NONE ;-) |
-| COLOR CHANNEL MIXER | Adjust video input frames by re-mixing color channels | [`-fv colorchannelmixer`](https://ffmpeg.org/ffmpeg-filters.html#colorchannelmixer) |
+| COLOR CHANNEL MIXER | Adjust video input frames by re-mixing color channels. The effect must be 1 to 16 numbers separated by `:` (e.g. `.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131`); other values are rejected | [`-fv colorchannelmixer`](https://ffmpeg.org/ffmpeg-filters.html#colorchannelmixer) |
 | SET FRAMERATE | Convert the video to specified constant frame rate by duplicating or dropping frames as necessary| [`-fv fps`](https://ffmpeg.org/ffmpeg-filters.html#fps-1) |
 | CUT | Set video starting and ending position | [`-ss` and `-t`](https://ffmpeg.org/ffmpeg.html#Main-options) |
 | MUTE | Remove the audio stream | [`-an`](https://ffmpeg.org/ffmpeg.html#Audio-Options) |
@@ -70,6 +70,20 @@ if($asset instanceof Asset\Video) {
    }
 }
 ```
+
+#### Frontend paths outside of a frontend request
+
+`getThumbnail()` returns frontend paths (prefixed with `pimcore.assets.frontend_prefixes.thumbnail` and
+URL-encoded) only while a frontend request is being handled. In any other context, e.g. a CLI command, a cron job or
+a Messenger worker, the paths are returned as stored. Use `getFrontendThumbnail()` to get the frontend paths
+regardless of the context:
+
+```php
+$thumbnail = $asset->getFrontendThumbnail("myVideoThumbnail");
+```
+
+It takes the same arguments as `getThumbnail()` and returns the same structure. The
+`pimcore.frontend.path.asset.video.thumbnail` event is dispatched in either case.
 
 ### Adaptive Bitrate Video-Streaming
 

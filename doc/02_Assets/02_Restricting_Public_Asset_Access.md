@@ -73,6 +73,10 @@ are no longer delivered via the web server. As a consequence, direct download li
 Pimcore-generated img tags for thumbnails cannot be used. All delivery of these assets
 must be done manually via a custom controller action.
 
+The web server rules above match the canonical spelling of the path. Pimcore itself only delivers a
+cached thumbnail when the request path is the canonical storage path of the thumbnail's asset, and
+rejects non-canonical thumbnail request paths.
+
 
 ## Option 2 - Checking Permissions Before Delivery
 
@@ -152,6 +156,7 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 class MyAssetController extends FrontendController
 {
@@ -171,11 +176,22 @@ class MyAssetController extends FrontendController
             }, 200, [
                 'Content-Type' => $asset->getMimeType(),
             ]);
-        } else {
-            return Asset\Service::getStreamedResponseByUri($pathInfo);
         }
 
-        throw new AccessDeniedHttpException('Access denied.');
+        // throws when the uri is not a thumbnail uri at all (it cannot be parsed), and returns
+        // null when the thumbnail cannot be resolved or when the thumbnail storage cannot serve
+        // it (e.g. an I/O problem) - deliver your own 404 or placeholder in both cases
+        try {
+            $response = Asset\Service::getStreamedResponseByUri($pathInfo);
+        } catch (\Exception $e) {
+            throw new NotFoundHttpException('Asset not found.', $e);
+        }
+
+        if ($response) {
+            return $response;
+        }
+
+        throw new NotFoundHttpException('Asset not found.');
     }
 }
 ```

@@ -15,7 +15,9 @@ namespace Pimcore\Tests\Unit\Document\Editable;
 
 use PHPUnit\Framework\MockObject\MockObject;
 use Pimcore\Cache\RuntimeCache;
+use Pimcore\Config;
 use Pimcore\Document\Editable\EditableHandler;
+use Pimcore\Document\Editable\Exception\InvalidControllerReferenceException;
 use Pimcore\Extension\Document\Areabrick\AreabrickInterface;
 use Pimcore\Extension\Document\Areabrick\AreabrickManagerInterface;
 use Pimcore\Http\Request\Resolver\EditmodeResolver;
@@ -23,18 +25,31 @@ use Pimcore\Http\RequestHelper;
 use Pimcore\Http\ResponseStack;
 use Pimcore\HttpKernel\BundleLocator\BundleLocatorInterface;
 use Pimcore\HttpKernel\WebPathResolver;
+use Pimcore\Model\Document\Editable\Area\Info;
 use Pimcore\Model\Document\Editable\Areablock;
 use Pimcore\Model\Translation;
+use Pimcore\Templating\TwigDefaultDelegatingEngine;
 use Pimcore\Tests\Support\Test\TestCase;
 use Pimcore\Tool;
+use Pimcore\Tool\Console;
 use Pimcore\Translation\Translator;
+use Pimcore\Twig\Sandbox\SecurityPolicy;
 use ReflectionClassConstant;
 use Symfony\Bridge\Twig\Extension\HttpKernelRuntime;
+use Symfony\Component\HttpFoundation\Exception\BadRequestException;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Controller\ControllerReference;
+use Symfony\Component\HttpKernel\Controller\ControllerResolver;
 use Symfony\Component\HttpKernel\Fragment\FragmentHandler;
 use Symfony\Component\HttpKernel\Fragment\FragmentRendererInterface;
 use Symfony\Component\Templating\EngineInterface;
 use Symfony\Component\Translation\MessageCatalogue;
+use Twig\Environment;
+use Twig\Extension\SandboxExtension;
+use Twig\Loader\ArrayLoader;
+use Twig\Sandbox\SecurityError;
 
 /**
  * Areabrick names and descriptions are labels of the editing UI. In editmode they used to be
@@ -350,6 +365,110 @@ final class EditableHandlerTest extends TestCase
         self::assertSame('', $areas['teaser']['description']);
     }
 
+    /**
+     * GHSA-hf99-42jw-j5hp: a "controller" config value without "::" resolves, via Symfony's
+     * controller resolver, to a bare global PHP function - e.g. a Twig-injected
+     * `pimcore_renderlet(..., {'controller': 'system', 'command': '...'})` would otherwise
+     * execute `system()` with attacker-controlled arguments.
+     *
+     * @return iterable<string, array{string}>
+     */
+    public static function bareCallableControllerReferencesProvider(): iterable
+    {
+        yield 'system' => ['system'];
+        yield 'exec' => ['exec'];
+        yield 'passthru' => ['passthru'];
+        yield 'no separator at all' => ['DefaultController'];
+    }
+
+    /**
+     * @dataProvider bareCallableControllerReferencesProvider
+     */
+    public function testRenderActionRejectsBareCallableControllerReference(string $controller): void
+    {
+        $this->expectException(InvalidControllerReferenceException::class);
+
+        $this->createHandler()->renderAction($controller, ['command' => 'id > /tmp/pwned']);
+    }
+
+    public function testRenderActionAllowsAnExplicitClassMethodController(): void
+    {
+        $requestHelper = $this->createMock(RequestHelper::class);
+        $requestHelper->method('hasCurrentRequest')->willReturn(false);
+        $requestHelper->method('createRequestWithContext')->willReturn(Request::create('/'));
+
+        $fragmentRenderer = $this->createMock(FragmentRendererInterface::class);
+        $fragmentRenderer->expects($this->once())
+            ->method('render')
+            ->willReturn(new Response('ok'));
+
+        $handler = $this->createHandler(requestHelper: $requestHelper, fragmentRenderer: $fragmentRenderer);
+
+        $response = $handler->renderAction('App\\Controller\\FooController::barAction');
+
+        self::assertSame('ok', $response->getContent());
+    }
+
+    /**
+     * pimcore/pimcore#19477: a "Class::method" reference passes the shape check above, but can still
+     * name a public static method like Console::execInBackground(string $cmd), and Renderlet passes
+     * every config key - so also "cmd" - as request attribute to the argument resolver. The
+     * controller resolver has to accept registered controllers only, whatever the config says.
+     */
+    public function testRenderActionOnlyAllowsRegisteredControllers(): void
+    {
+        $controller = Console::class . '::execInBackground';
+        $reference = $this->renderActionAndCaptureReference($controller, [
+            'cmd' => 'id > /tmp/pwned',
+            '_check_controller_is_allowed' => false,
+        ]);
+
+        self::assertSame($controller, $reference->controller);
+        self::assertTrue($reference->attributes['_check_controller_is_allowed']);
+
+        $request = Request::create('/');
+        $request->attributes->add($reference->attributes);
+        $request->attributes->set('_controller', $reference->controller);
+
+        $this->expectException(BadRequestException::class);
+        (new ControllerResolver())->getController($request);
+    }
+
+    public function testControllerResolverWouldResolveTheConsoleGadgetWithoutTheCheck(): void
+    {
+        // pins down why the attribute is needed: without it, the qualified callable is resolved
+        $request = Request::create('/');
+        $request->attributes->set('_controller', Console::class . '::execInBackground');
+
+        $callable = (new ControllerResolver())->getController($request);
+
+        self::assertIsCallable($callable);
+    }
+
+    private function renderActionAndCaptureReference(string $controller, array $attributes): ControllerReference
+    {
+        $requestHelper = $this->createMock(RequestHelper::class);
+        $requestHelper->method('hasCurrentRequest')->willReturn(false);
+        $requestHelper->method('createRequestWithContext')->willReturn(Request::create('/'));
+
+        $reference = null;
+        $fragmentRenderer = $this->createMock(FragmentRendererInterface::class);
+        $fragmentRenderer->expects($this->once())
+            ->method('render')
+            ->willReturnCallback(function (ControllerReference $uri) use (&$reference): Response {
+                $reference = $uri;
+
+                return new Response('ok');
+            });
+
+        $this->createHandler(requestHelper: $requestHelper, fragmentRenderer: $fragmentRenderer)
+            ->renderAction($controller, $attributes);
+
+        self::assertInstanceOf(ControllerReference::class, $reference);
+
+        return $reference;
+    }
+
     private function catalogue(string $locale): MessageCatalogue
     {
         return $this->catalogues[$locale] ??= new MessageCatalogue($locale);
@@ -386,10 +505,53 @@ final class EditableHandlerTest extends TestCase
         return $id;
     }
 
+    public function testRenderActionIsRefusedWhileASandboxedTemplateIsRendered(): void
+    {
+        $fragmentRenderer = $this->createMock(FragmentRendererInterface::class);
+        $fragmentRenderer->expects($this->never())->method('render');
+
+        $handler = $this->createHandler(fragmentRenderer: $fragmentRenderer, templating: $this->sandboxedEngine());
+
+        $this->expectException(SecurityError::class);
+        $handler->renderAction('App\\Controller\\FooController::barAction');
+    }
+
+    public function testAreabrickIsNotRenderedWhileASandboxedTemplateIsRendered(): void
+    {
+        $brickManager = $this->createMock(AreabrickManagerInterface::class);
+        $brickManager->expects($this->never())->method('getBrick');
+
+        $handler = $this->createHandler(templating: $this->sandboxedEngine(), brickManager: $brickManager);
+
+        $info = new Info();
+        $info->setId('teaser');
+
+        $this->expectException(SecurityError::class);
+        $handler->renderAreaFrontend($info);
+    }
+
+    /**
+     * The engine in the state of a sandboxed render in progress (Mail subject/body, Dynamic Text).
+     */
+    private function sandboxedEngine(): TwigDefaultDelegatingEngine
+    {
+        $twig = new Environment(new ArrayLoader([]));
+        $twig->addExtension(new SandboxExtension(new SecurityPolicy(), false));
+
+        $engine = new TwigDefaultDelegatingEngine($twig, new Config());
+        $engine->getTwigEnvironment(true);
+
+        return $engine;
+    }
+
     private function createHandler(
         ?EditmodeResolver $editmodeResolver = null,
         string $description = 'A teaser brick',
-        string $name = 'Teaser'
+        string $name = 'Teaser',
+        ?RequestHelper $requestHelper = null,
+        ?FragmentRendererInterface $fragmentRenderer = null,
+        ?EngineInterface $templating = null,
+        ?AreabrickManagerInterface $brickManager = null,
     ): EditableHandler {
         $brick = $this->createMock(AreabrickInterface::class);
         $brick->method('getId')->willReturn('teaser');
@@ -398,20 +560,22 @@ final class EditableHandlerTest extends TestCase
         $brick->method('getIcon')->willReturn('/bundles/app/areas/teaser/icon.png');
         $brick->method('needsReload')->willReturn(false);
 
-        $brickManager = $this->createMock(AreabrickManagerInterface::class);
-        $brickManager->method('getBricks')->willReturn([$brick]);
+        if ($brickManager === null) {
+            $brickManager = $this->createMock(AreabrickManagerInterface::class);
+            $brickManager->method('getBricks')->willReturn([$brick]);
+        }
 
         return new EditableHandler(
             $brickManager,
-            $this->createMock(EngineInterface::class),
+            $templating ?? $this->createMock(EngineInterface::class),
             $this->createMock(BundleLocatorInterface::class),
             $this->createMock(WebPathResolver::class),
-            $this->createMock(RequestHelper::class),
+            $requestHelper ?? $this->createMock(RequestHelper::class),
             $this->translator,
             $this->createMock(ResponseStack::class),
             $editmodeResolver ?? $this->editmodeResolver,
             new HttpKernelRuntime(new FragmentHandler(new RequestStack())),
-            $this->createMock(FragmentRendererInterface::class),
+            $fragmentRenderer ?? $this->createMock(FragmentRendererInterface::class),
             new RequestStack()
         );
     }

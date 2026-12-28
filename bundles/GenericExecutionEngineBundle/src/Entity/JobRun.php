@@ -66,7 +66,7 @@ class JobRun
     #[ORM\Column(type: 'text')]
     private ?string $serializedJob;
 
-    #[ORM\Column(type: 'json')]
+    #[ORM\Column(type: 'json', nullable: true)]
     private ?array $context = null;
 
     #[ORM\Column(nullable: false)]
@@ -176,6 +176,11 @@ class JobRun
     public function getJob(): ?Job
     {
         return $this->job;
+    }
+
+    public function getJobName(): ?string
+    {
+        return $this->getJob()?->getName();
     }
 
     public function setJob(Job $job): void

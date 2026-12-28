@@ -19,6 +19,7 @@ use Pimcore\Event\Model\UserRoleEvent;
 use Pimcore\Event\Traits\RecursionBlockingEventDispatchHelperTrait;
 use Pimcore\Event\UserRoleEvents;
 use Pimcore\Model;
+use Pimcore\Model\User\ServiceUser\Listing as ServiceUserListing;
 use ReflectionClass;
 
 /**
@@ -213,11 +214,16 @@ abstract class AbstractUser extends Model\AbstractModel implements AbstractUserI
 
         $type = $this->getType();
 
-        // delete all children
-        $list = ($type === 'role' || $type === 'rolefolder') ? new Model\User\Role\Listing() : new Listing();
-        $list->setCondition('parentId = ?', $this->getId());
-        foreach ($list as $user) {
-            $user->delete();
+        // delete all children, covering both leaf and folder types
+        $childListings = ($type === 'role' || $type === 'rolefolder')
+            ? [new Role\Folder\Listing(), new Role\Listing()]
+            : [new Folder\Listing(), new Listing()];
+
+        foreach ($childListings as $childListing) {
+            $childListing->setCondition('parentId = ?', $this->getId());
+            foreach ($childListing as $child) {
+                $child->delete();
+            }
         }
 
         // remove user-role relations
@@ -250,11 +256,15 @@ abstract class AbstractUser extends Model\AbstractModel implements AbstractUserI
      */
     private function cleanupUserRoleRelations(): void
     {
-        $userRoleListing = new Listing();
-        $userRoleListing->setCondition('FIND_IN_SET(' . $this->getId() . ',roles)');
-        $userRoleListing = $userRoleListing->load();
-        if (count($userRoleListing)) {
-            foreach ($userRoleListing as $relatedUser) {
+        // users and service users carry roles, both must lose the deleted one
+        $relatedUsers = [];
+        foreach ([new Listing(), new ServiceUserListing()] as $userRoleListing) {
+            $userRoleListing->setCondition('FIND_IN_SET(?, roles)', [$this->getId()]);
+            array_push($relatedUsers, ...$userRoleListing->load());
+        }
+
+        if (count($relatedUsers)) {
+            foreach ($relatedUsers as $relatedUser) {
                 $userRoles = $relatedUser->getRoles();
                 $key = array_search($this->getId(), $userRoles);
                 if (false !== $key) {

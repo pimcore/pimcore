@@ -41,10 +41,14 @@ the PR.
 
 ## Pimcore PHP coding guidelines (diff-checkable rules)
 
-Flag violations and cite the specific rule, not "style". Priority levels are the
-guidelines' own — **must / should / must NOT**.
+Flag violations and cite the specific rule, not "style". Priority levels marked
+*(must / should / must NOT)* are the guidelines' own; rules marked *(repo)* are
+conventions of this repository that the guidelines do not cover. Don't raise a
+*should* or a *repo* convention as a blocking finding, and don't report a
+deviation that no caller, input or upgrade path suffers from as a violation —
+say what breaks.
 
-- **Strict types & coverage** — new PHP files must declare `declare(strict_types=1);`; new/changed signatures should be fully typed. *(must)*
+- **Strict types & coverage** — new PHP files must declare `declare(strict_types=1);`; new/changed signatures should be fully typed. *(repo)*
   (Legacy files may not yet use strict types; don't require adding it unless the PR already touches the file header.)
 - **Minimum visibility** — methods/properties `private` by default, opened selectively;
   new classes `@internal` unless deliberately public API. *(must)*
@@ -58,9 +62,14 @@ guidelines' own — **must / should / must NOT**.
 - **Control flow** — guard clauses over nested `if`s; type-safe boolean conditions;
   in new code avoid `empty()` where it introduces type-juggling ambiguity (treating
   `0`, `'0'`, `''`, `null`, `[]` alike) — prefer an explicit check there; don't flag
-  idiomatic `empty()` that matches surrounding code. *(should)*
-- **Constants & enums** — group related constants into an `enum`; constants `private` by
-  default; public constants only in interfaces. *(must)*
+  idiomatic `empty()` that matches surrounding code. Guard clauses *(should)*; type-safe
+  conditions and avoiding `empty()` *(must)*.
+- **Constants & enums** — group constants into an `enum` where they group meaningfully;
+  constants `private` by default. *(must)* Public constants belong in an interface
+  *(should)* — don't flag a constant added to a class that already holds a registry of
+  related public constants, such as the event name classes in `lib/Event`; consistency
+  with the surrounding file wins, and an `enum` is not worth breaking a string contract
+  integrators already dispatch on.
 - **Value objects** — final, immutable, self-validating; do **not** use VOs for scalar
   types in public/boundary signatures. *(must NOT)*
 - **Objects over arrays** for a defined property set; arrays only for an undefined list of
@@ -72,13 +81,14 @@ guidelines' own — **must / should / must NOT**.
 - **Symfony-native** — follow Symfony conventions; don't hide Symfony behind heavy
   abstraction; configure explicitly rather than relying on magic naming. *(must/should)*
 - **No duplicated logic** — extract repeated logic into a service/trait. *(must)*
-- **License headers** — new files use the correct PCL/POCL header for this branch/edition.
 
 ## Style is CI's job — don't flag it
 
 php-cs-fixer auto-fixes formatting and PHPStan/SonarCloud gate static analysis in CI.
 
 - Don't comment on formatting, line length, import order, or style — cs-fixer fixes it.
+- Don't comment on the PCL/POCL license header; `header_comment` in
+  `.php-cs-fixer.dist.php` writes it.
 - Skip issues already gated by CI checks (php-cs-fixer, PHPStan, SonarCloud), e.g. unused imports (php-cs-fixer) or clear type/undefined-variable findings (PHPStan).
 - Still DO flag correctness, security, and design issues, even in typed code — a real
   null-deref or logic bug is worth a comment whether or not a tool might also catch it.
@@ -89,6 +99,10 @@ If the diff touches deserialization, authentication, permissions, SQL, or file h
 review it as security-critical: call out missing escaping/validation at the boundary and
 unsafe input flow explicitly, and recommend a maintainer security check rather than a quick
 LGTM.
+
+Consult `doc/security/threat-model.md` for the trust boundaries, invariants and cited
+controls that apply to the changed paths, and recheck anything you rely on from it against
+the branch under review.
 
 ## Output shape
 

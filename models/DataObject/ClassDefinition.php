@@ -31,6 +31,11 @@ use Pimcore\Model\DataObject\ClassDefinition\Data;
 use Pimcore\Model\DataObject\ClassDefinition\Data\FieldDefinitionEnrichmentInterface;
 use Pimcore\Model\DataObject\ClassDefinition\Data\ManyToOneRelation;
 use Pimcore\Model\DataObject\ClassDefinition\DefinitionFileCache;
+use Pimcore\Model\DataObject\ClassDefinition\Helper\DocBlockSanitizer;
+use Pimcore\Model\DataObject\Classificationstore\Engine\EngineResolver;
+use Pimcore\Model\DataObject\Exception\ClassificationStoreEngineNotAvailableException;
+use Pimcore\Model\DataObject\Exception\ConflictingClassificationStoreEnginesException;
+use Pimcore\Model\DataObject\Exception\UnknownClassificationStoreEngineException;
 
 /**
  * @method \Pimcore\Model\DataObject\ClassDefinition\Dao getDao()
@@ -382,11 +387,11 @@ final class ClassDefinition extends Model\AbstractModel implements ClassDefiniti
         $cd .= ' * Variants: '.($this->getAllowVariants() ? 'yes' : 'no')."\n";
 
         if ($title = $this->getTitle()) {
-            $cd .= ' * Title: ' . $title."\n";
+            $cd .= ' * Title: ' . DocBlockSanitizer::sanitize($title)."\n";
         }
 
         if ($description = $this->getDescription()) {
-            $description = str_replace(['/**', '*/', '//'], '', $description);
+            $description = DocBlockSanitizer::sanitize($description);
             $description = str_replace("\n", "\n * ", $description);
 
             $cd .= ' * '.$description."\n";
@@ -1035,7 +1040,9 @@ final class ClassDefinition extends Model\AbstractModel implements ClassDefiniti
      */
     public function setCompositeIndices(array $compositeIndices): static
     {
-        $class = $this->getFieldDefinitions([]);
+        // Only the field types are needed. This runs while a definition is loaded (__set_state),
+        // where enrichment would run the options provider of every select field of the class.
+        $class = $this->getFieldDefinitions(['suppressEnrichment' => true]);
         foreach ($compositeIndices as $indexInd => $compositeIndex) {
             $this->getDao()->assertValidIdentifier($compositeIndex['index_key'] ?? '');
             foreach ($compositeIndex['index_columns'] as $fieldInd => $fieldName) {
@@ -1171,6 +1178,9 @@ final class ClassDefinition extends Model\AbstractModel implements ClassDefiniti
         }
 
         $fieldDefinitions = $this->getFieldDefinitions();
+
+        $this->validateClassificationStoreEngines($fieldDefinitions);
+
         foreach ($fieldDefinitions as $fd) {
             if ($fd->isForbiddenName()) {
                 throw new Exception(sprintf('Forbidden name used for field definition: %s', $fd->getName()));
@@ -1189,23 +1199,8 @@ final class ClassDefinition extends Model\AbstractModel implements ClassDefiniti
         }
 
         $this->validateName($this->getName());
-
-        // `\z` rather than `$`: PCRE `$` also matches before a trailing newline.
-        if (!preg_match('/^[a-zA-Z0-9][a-zA-Z0-9_]*\z/', $this->getId())) {
-            throw new Exception(sprintf(
-                'Invalid ID `%s` for class definition %s',
-                $this->getId(),
-                $this->getName()
-            ));
-        }
-
-        foreach (['parentClass', 'listingParentClass', 'useTraits', 'listingUseTraits'] as $propertyName) {
-            $propertyValue = $this->{'get'.ucfirst($propertyName)}();
-            if ($propertyValue && !preg_match('/^[a-zA-Z_\x7f-\xff\\\][a-zA-Z0-9_\x7f-\xff\\\ ,]*\z/', $propertyValue)) {
-                throw new Exception(sprintf('Invalid %s value for class definition: %s', $propertyName,
-                    $this->getParentClass()));
-            }
-        }
+        $this->validateId((string) $this->getId());
+        $this->validateInheritanceProperties();
 
         $isUpdate = $this->exists();
 
@@ -1255,6 +1250,107 @@ final class ClassDefinition extends Model\AbstractModel implements ClassDefiniti
     }
 
     /**
+     * Refuses the save when any classification store field points at a store whose engine cannot be
+     * resolved, so that no table is created and no class definition row is written for it.
+     *
+     * Every definition is checked, not one per name: two object bricks allowed on the same class
+     * may each carry a classification store called the same thing, on different stores.
+     *
+     * @param array<string, DataObject\ClassDefinition\Data> $fieldDefinitions
+     *
+     * @throws Exception
+     */
+    private function validateClassificationStoreEngines(array $fieldDefinitions): void
+    {
+        $classificationStoreFields = DataObject\Classificationstore\Service::getClassificationStoreFieldDefinitions($fieldDefinitions);
+        if ($classificationStoreFields === []) {
+            return;
+        }
+
+        $engineResolver = Pimcore::getContainer()->get(EngineResolver::class);
+        $errors = [];
+
+        foreach ($classificationStoreFields as $identity => $fieldDefinition) {
+            try {
+                $engineResolver->resolveForStore(DataObject\Classificationstore\Service::getConfiguredStoreId($fieldDefinition));
+            } catch (UnknownClassificationStoreEngineException|ClassificationStoreEngineNotAvailableException $e) {
+                $errors[] = sprintf('field "%s": %s', $identity, $e->getMessage());
+            }
+        }
+
+        // the value tables key their rows by field name, so definitions sharing one have to agree
+        // on the engine - the stores that do not resolve at all are already reported above
+        $storeIdsByFieldName = DataObject\Classificationstore\Service::groupStoreIdsByFieldName($classificationStoreFields);
+        foreach ($storeIdsByFieldName as $name => $storeIds) {
+            try {
+                $engineResolver->resolveForStores($storeIds);
+            } catch (ConflictingClassificationStoreEnginesException $e) {
+                $errors[] = sprintf('field "%s": %s', $name, $e->getMessage());
+            } catch (UnknownClassificationStoreEngineException|ClassificationStoreEngineNotAvailableException) {
+                // reported per definition above, with the container-qualified name
+            }
+        }
+
+        if ($errors !== []) {
+            throw new Exception(sprintf(
+                'Cannot save class definition %s, the classification store engine of %d field(s) does not resolve. %s',
+                $this->getName(),
+                count($errors),
+                implode(' ', $errors)
+            ));
+        }
+    }
+
+    /**
+     * @throws Exception
+     */
+    private function validateId(string $id): void
+    {
+        // `\z` rather than `$`: PCRE `$` also matches before a trailing newline.
+        if (!preg_match('/^[a-zA-Z0-9][a-zA-Z0-9_]*\z/', $id)) {
+            throw new Exception(sprintf(
+                'Invalid ID `%s` for class definition %s',
+                $id,
+                $this->getName()
+            ));
+        }
+    }
+
+    /**
+     * Name, ID, field names and inheritance properties are emitted verbatim into the generated
+     * class files, so they are validated here as well and not only in saveClassInternal():
+     * generateClassFiles() can be called directly without going through save().
+     *
+     * @throws Exception
+     */
+    private function validateClassFileGenerationInput(): void
+    {
+        foreach ($this->getFieldDefinitions() as $fd) {
+            if ($fd->isForbiddenName()) {
+                throw new Exception(sprintf('Forbidden name used for field definition: %s', $fd->getName()));
+            }
+        }
+
+        $this->validateName((string) $this->getName());
+        $this->validateId((string) $this->getId());
+        $this->validateInheritanceProperties();
+    }
+
+    /**
+     * @throws Exception
+     */
+    private function validateInheritanceProperties(): void
+    {
+        foreach (['parentClass', 'listingParentClass', 'useTraits', 'listingUseTraits'] as $propertyName) {
+            $propertyValue = $this->{'get'.ucfirst($propertyName)}();
+            if ($propertyValue && !preg_match('/^[a-zA-Z_\x7f-\xff\\\][a-zA-Z0-9_\x7f-\xff\\\ ,]*\z/', $propertyValue)) {
+                throw new Exception(sprintf('Invalid %s value for class definition: %s', $propertyName,
+                    $this->getParentClass()));
+            }
+        }
+    }
+
+    /**
      *
      * @throws Exception
      *
@@ -1264,6 +1360,8 @@ final class ClassDefinition extends Model\AbstractModel implements ClassDefiniti
         bool $generateDefinitionFile = true,
         bool $dumpPHPClasses = true
     ): void {
+        $this->validateClassFileGenerationInput();
+
         if ($dumpPHPClasses) {
             Pimcore::getContainer()->get(PHPClassDumperInterface::class)->dumpPHPClasses($this);
         }

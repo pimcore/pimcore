@@ -17,6 +17,7 @@ namespace Pimcore\Asset\StorageQueue;
 use DateTimeImmutable;
 use DateTimeZone;
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Exception\ConnectionLost;
 use Pimcore\Cache\RuntimeCache;
 
 /**
@@ -36,15 +37,17 @@ final class StorageOperationQueueRepository implements StorageOperationQueueRepo
     {
     }
 
-    public function add(StorageOperation $operation): void
+    public function add(StorageOperation $operation, bool $repointCoveredMoves = true): void
     {
         if ($operation->getType() === StorageOperationType::Move) {
-            $this->repointMoves(
-                $operation->getStorage(),
-                $operation->getSourcePrefix(),
-                $operation->getTargetPrefix(),
-                $operation->getCopyOptions() ?? []
-            );
+            if ($repointCoveredMoves) {
+                $this->repointMoves(
+                    $operation->getStorage(),
+                    $operation->getSourcePrefix(),
+                    $operation->getTargetPrefix(),
+                    $operation->getCopyOptions() ?? []
+                );
+            }
         } else {
             $this->convertCoveredMovesToDeletes($operation->getStorage(), $operation->getSourcePrefix());
         }
@@ -120,6 +123,48 @@ final class StorageOperationQueueRepository implements StorageOperationQueueRepo
     }
 
     /**
+     * @return StorageOperation[] active move and delete operations whose source prefix equals
+     *                            $path or is one of its ancestors, most specific source first
+     */
+    public function findOperationsCoveringSource(string $storage, string $path): array
+    {
+        if (!$this->hasOperations($storage)) {
+            return [];
+        }
+
+        $rows = $this->db->fetchAllAssociative(
+            'SELECT * FROM ' . self::TABLE . "
+             WHERE `storage` = :storage
+               AND (`source_prefix` = :path OR LEFT(:path2, CHAR_LENGTH(`source_prefix`) + 1) = CONCAT(`source_prefix`, '/'))
+             ORDER BY LENGTH(`source_prefix`) DESC, `id` DESC",
+            ['storage' => $storage, 'path' => $path, 'path2' => $path]
+        );
+
+        return array_map($this->hydrate(...), $rows);
+    }
+
+    /**
+     * @return StorageOperation[] active move and delete operations whose source prefix lies
+     *                            strictly under $prefix, shallowest source first
+     */
+    public function findWithSourceUnder(string $storage, string $prefix): array
+    {
+        if (!$this->hasOperations($storage)) {
+            return [];
+        }
+
+        $rows = $this->db->fetchAllAssociative(
+            'SELECT * FROM ' . self::TABLE . "
+             WHERE `storage` = :storage
+               AND LEFT(`source_prefix`, CHAR_LENGTH(:prefix) + 1) = CONCAT(:prefixB, '/')
+             ORDER BY LENGTH(`source_prefix`) ASC, `id` ASC",
+            ['storage' => $storage, 'prefix' => $prefix, 'prefixB' => $prefix]
+        );
+
+        return array_map($this->hydrate(...), $rows);
+    }
+
+    /**
      * @return StorageOperation[] move operations whose source prefix covers the path, most
      *                            specific source first
      */
@@ -162,17 +207,19 @@ final class StorageOperationQueueRepository implements StorageOperationQueueRepo
      */
     public function all(): array
     {
-        $rows = $this->db->fetchAllAssociative('SELECT * FROM ' . self::TABLE . ' ORDER BY `id` ASC');
+        $rows = $this->retryOnConnectionLost(
+            fn (): array => $this->db->fetchAllAssociative('SELECT * FROM ' . self::TABLE . ' ORDER BY `id` ASC')
+        );
 
         return array_map($this->hydrate(...), $rows);
     }
 
     public function findById(int $id): ?StorageOperation
     {
-        $row = $this->db->fetchAssociative(
+        $row = $this->retryOnConnectionLost(fn (): array|false => $this->db->fetchAssociative(
             'SELECT * FROM ' . self::TABLE . ' WHERE `id` = :id',
             ['id' => $id]
-        );
+        ));
 
         return $row === false ? null : $this->hydrate($row);
     }
@@ -180,7 +227,7 @@ final class StorageOperationQueueRepository implements StorageOperationQueueRepo
     public function remove(int $id): void
     {
         $operation = $this->findById($id);
-        $this->db->delete(self::TABLE, ['id' => $id]);
+        $this->retryOnConnectionLost(fn (): int|string => $this->db->delete(self::TABLE, ['id' => $id]));
 
         if ($operation !== null) {
             $this->invalidateHasOperationsCache($operation->getStorage());
@@ -199,7 +246,7 @@ final class StorageOperationQueueRepository implements StorageOperationQueueRepo
         // the same options differently. So the row is read and compared in PHP - under FOR UPDATE,
         // inside the same transaction as the DELETE, so a concurrent repoint cannot slip between
         // the two. completeMove() refreshes and retries when this returns false.
-        $removed = (bool) $this->db->transactional(function () use ($operation): bool {
+        $removed = (bool) $this->retryOnConnectionLost(fn (): bool => $this->db->transactional(function () use ($operation): bool {
             $row = $this->db->fetchAssociative(
                 'SELECT * FROM ' . self::TABLE
                 . ' WHERE `id` = :id AND `storage` = :storage AND `operation` = :operation'
@@ -225,7 +272,7 @@ final class StorageOperationQueueRepository implements StorageOperationQueueRepo
                 . ' AND `source_prefix` = :sourcePrefix AND (`target_prefix` <=> :targetPrefix)',
                 $this->identityParameters($operation)
             ) > 0;
-        });
+        }));
 
         if ($removed) {
             $this->invalidateHasOperationsCache($operation->getStorage());
@@ -372,6 +419,42 @@ final class StorageOperationQueueRepository implements StorageOperationQueueRepo
         $decoded = json_decode((string) $value, true, 512, JSON_THROW_ON_ERROR);
 
         return is_array($decoded) && $decoded !== [] ? $decoded : null;
+    }
+
+    /**
+     * Runs a query of the processor's path once more when the server dropped the connection.
+     *
+     * The processor can spend a long time on storage requests between two queries - on object
+     * storage that takes seconds per write request, the 100 files between two row checks can
+     * exceed the server's wait_timeout. The server then closes the idle connection and the next
+     * query fails with ConnectionLost; DBAL reconnects on the following call, so one retry is
+     * enough. Every wrapped call is a read or an idempotent delete, so repeating it is safe: an
+     * idle drop surfaces on the first statement, before anything ran, and in the unlikely case of
+     * a drop during the commit of removeIfUnchanged(), the retry finds the row gone and returns
+     * false, which completeMove() already treats as "re-read and leave it".
+     *
+     * Never retried inside a transaction the caller opened: the reconnect would silently discard
+     * it, so the caller has to see the failure.
+     *
+     * @template T
+     *
+     * @param callable(): T $query
+     *
+     * @return T
+     */
+    private function retryOnConnectionLost(callable $query): mixed
+    {
+        $inCallerTransaction = $this->db->isTransactionActive();
+
+        try {
+            return $query();
+        } catch (ConnectionLost $e) {
+            if ($inCallerTransaction) {
+                throw $e;
+            }
+
+            return $query();
+        }
     }
 
     /**
