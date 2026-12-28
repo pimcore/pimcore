@@ -15,13 +15,15 @@ namespace Pimcore\Security\User;
 use Pimcore\Http\RequestHelper;
 use Pimcore\Model\User as UserModel;
 use Pimcore\Tool\Authentication;
+use Symfony\Contracts\Service\ResetInterface;
 
 /**
  * Loads user either from token storage (when inside admin firewall) or directly from session and keeps it in cache. This
  * is mainly needed from event listeners outside the admin firewall to access the user object without needing to open the
- * session multiple times.
+ * session multiple times. The kept user is dropped at the messenger message boundary (kernel.reset), so that a worker
+ * does not carry it over to the next message.
  */
-class UserLoader
+class UserLoader implements ResetInterface
 {
     protected ?UserModel $user = null;
 
@@ -51,6 +53,11 @@ class UserLoader
     public function setUser(UserModel $user): void
     {
         $this->user = $user;
+    }
+
+    public function reset(): void
+    {
+        $this->user = null;
     }
 
     protected function loadUser(): ?UserModel

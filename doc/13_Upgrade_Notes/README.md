@@ -11,6 +11,7 @@
 
 ### [Core]
 - [Security] In sandboxed templates (e-mail documents and subjects, Dynamic Text, …) document editables can no longer be rendered: `frontend`, `render`, `admin`, `renderIndex`, `content`, `start`, `end`, `loop` and every method starting with `block` are blocked on `Pimcore\Model\Document\Editable` through the `hard_blocked_method_patterns` default (also in allowlist mode). Read-only getters such as `getData()`, `isEmpty()` or `getCount()` still work. In addition, `EditableHandler::renderAction()`, `EditableHandler::renderAreaFrontend()` and `ActionRenderer::render()` now throw a `Twig\Sandbox\SecurityError` while a sandboxed render is in progress, so template code in a sandbox cannot start a controller or fragment sub-request or render an areabrick (also not through `pimcore_iterate_block()` or by printing an areablock). Normal (non-sandboxed) page and snippet rendering is unaffected.
+- [Security] `Pimcore\Security\User\UserLoader` now implements `ResetInterface` and forgets its user between messenger messages. A user set with `setUser()` in a worker has to be set for each message.
 
 ## Pimcore 2026.4.0
 
