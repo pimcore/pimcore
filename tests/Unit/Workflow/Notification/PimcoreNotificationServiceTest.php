@@ -55,7 +55,7 @@ class PimcoreNotificationServiceTest extends TestCase
                     return $id . '[studio@' . $locale . ']';
                 }
 
-                return $id === 'workflow_change_email_notification_text' ? implode('|', $parameters) : $id;
+                return in_array($id, ['workflow_change_email_notification_text', 'workflow_change_email_notification_subject'], true) ? implode('|', $parameters) : $id;
             }
         );
 
@@ -64,6 +64,7 @@ class PimcoreNotificationServiceTest extends TestCase
         $this->assertCount(1, $sent);
         $this->assertStringContainsString('submit_label[studio@fr]', $sent[0][2]);
         $this->assertStringContainsString('workflow_label[studio@fr]', $sent[0][2]);
+        $this->assertStringContainsString('workflow_label[studio@fr]', $sent[0][1]);
     }
 
     public function testAdminTranslationOfLabelsWinsOverTheStudioDomain(): void
