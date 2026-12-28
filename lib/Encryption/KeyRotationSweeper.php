@@ -793,9 +793,35 @@ class KeyRotationSweeper
             : $this->rewriter->rewriteValue($stored, $target->rawBinary);
     }
 
+    /**
+     * Whether a table has a column, asked of the column NAMES rather than of the keys the schema
+     * manager returns them under.
+     *
+     * A name that is a reserved word of the platform is keyed by its QUOTED form: the classification
+     * store document's own column comes back as `` `values` `` ({@see
+     * \Pimcore\Model\DataObject\Classificationstore\Engine\DocumentEngine::createUpdateTables()}),
+     * and a lookup of the plain name among those keys answered "the table has no such column" for a
+     * column that is right there - which skipped every document target of the instance before a row
+     * was read, so `requires_key` reported zero for the one container the sweep exists to count.
+     *
+     * The shape is not the document's alone: a column of a data table is named for its FIELD
+     * ({@see self::fieldTarget()}), so an encrypted field called `values`, `rank` or `system` was
+     * skipped the same way.
+     *
+     * Read from `information_schema`, like {@see self::getPrimaryKey()} beside it: it answers with the
+     * name the table holds and nothing else, so there is no quoting to undo and no schema manager
+     * convention to track.
+     */
     private function hasColumn(string $table, string $column): bool
     {
-        $this->columns[$table] ??= array_keys($this->db->createSchemaManager()->listTableColumns($table));
+        $this->columns[$table] ??= array_map(
+            static fn (mixed $name): string => strtolower((string) $name),
+            $this->db->fetchFirstColumn(
+                'SELECT COLUMN_NAME FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',
+                [$table]
+            )
+        );
 
         return in_array(strtolower($column), $this->columns[$table], true);
     }

@@ -177,7 +177,10 @@ class PayloadRewriter
      * encrypted when it carries the envelope qualifier or when its value is the two-member pair a
      * classificationstore marshaller packs ciphertext into
      * ({@see \Pimcore\DataObject\ClassificationstoreDataMarshaller\EncryptedField::marshal()}), which
-     * is the same test the engine reads the document back with. Anything else is left untouched.
+     * is the same test the engine reads the document back with. Anything else is left untouched -
+     * unless it carries ciphertext in the two members that pair is packed into, which is the encrypted
+     * shape in a variant this version cannot read rather than a plain value that looks like one,
+     * {@see self::unreadableCiphertext()}.
      *
      * A shape this version does not read is a FAILURE rather than a row with nothing in it: reporting
      * it as current is what would let an operator retire a key a value still needs.
@@ -211,6 +214,11 @@ class PayloadRewriter
                 }
 
                 if (!$this->entryIsEncrypted($entry)) {
+                    $unreadable = $this->unreadableCiphertext($entry, (string) $keyId);
+                    if ($unreadable !== null) {
+                        return $this->failed($stored, $state, $unreadable);
+                    }
+
                     continue;
                 }
 
@@ -323,6 +331,47 @@ class PayloadRewriter
         }
 
         return true;
+    }
+
+    /**
+     * Why an entry that is NOT read as encrypted may not be passed over, when that is the case.
+     *
+     * Skipping such an entry is right for everything a document legitimately holds, and
+     * {@see self::rewriteDocument()} must keep doing it: a plain value of an ordinary key that merely
+     * begins with `def50200` is not ciphertext, and reading it as any fails a row that is perfectly
+     * valid. The value of such a key is what its type normalizes to, though - never the pair the
+     * classification store encryption marshaller packs into - so an entry carrying ciphertext IN
+     * THOSE MEMBERS while failing {@see self::entryIsEncrypted()} is not an ordinary value that looks
+     * like one: it is the encrypted shape, in a variant this version cannot read, and it is counted
+     * under no key at all. That is the one answer the sweep must never give, because a value it
+     * reports as needing no key is a value the operator retires a key on.
+     *
+     * So the test is the MEMBERS rather than the whole entry: a scalar value is left alone whatever
+     * it looks like, and only a structure holding ciphertext where the marshaller puts it is refused.
+     *
+     * @param array<array-key, mixed> $entry
+     *
+     * @return ?string the reason, or null when there is nothing in this entry to read
+     */
+    private function unreadableCiphertext(array $entry, string $keyId): ?string
+    {
+        $value = $entry[self::DOCUMENT_VALUE_QUALIFIER] ?? null;
+        if (!is_array($value)) {
+            return null;
+        }
+
+        foreach (self::DOCUMENT_COLUMN_MEMBERS as $member) {
+            $member = $value[$member] ?? null;
+            if (is_string($member) && preg_match(self::HEX_PATTERN, $member) === 1) {
+                return sprintf(
+                    'an entry of key %s holds ciphertext in the members a pair is stored in,'
+                    . ' in a shape this version does not read',
+                    $keyId
+                );
+            }
+        }
+
+        return null;
     }
 
     /**

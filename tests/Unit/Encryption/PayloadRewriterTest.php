@@ -183,6 +183,32 @@ class PayloadRewriterTest extends TestCase
         $this->assertSame($result->value, $again->value);
     }
 
+    /**
+     * The other half of the test above: an entry INSIDE the structure, carrying ciphertext in the two
+     * members the classification store marshaller packs it into, in a variant the entry test does not
+     * read - here one member too many. Passing it over counts a live value under no key at all, which
+     * is the number the retired key is dropped on, so it is failed rather than skipped.
+     *
+     * The plain value of an ordinary key is not that case and must stay untouched whatever it looks
+     * like, which is what {@see self::testOnlyTheEncryptedEntriesOfADocumentAreRewritten()} pins: the
+     * two are told apart by where the ciphertext sits, not by the entry being unreadable.
+     */
+    public function testAnEntryHoldingCiphertextInAShapeThisVersionDoesNotReadIsAFailure(): void
+    {
+        $cipher = Crypto::encrypt('secret', $this->old);
+        $document = (string) json_encode([
+            'v' => 1,
+            'k' => [7 => [['d' => ['value' => $cipher, 'value2' => null, 'value3' => null]]]],
+        ], JSON_THROW_ON_ERROR);
+
+        $result = (new PayloadRewriter($this->provider))->rewriteDocument($document);
+
+        $this->assertNotNull($result->failure);
+        $this->assertSame($document, $result->value, 'a document that could not be read is not rewritten');
+        $this->assertSame(0, $result->rewritten);
+        $this->assertSame(0, $result->current, 'and nothing in it is reported as already current');
+    }
+
     public function testADocumentHoldingCiphertextOutsideItsStructureIsAFailure(): void
     {
         $document = (string) json_encode(['somethingElse' => Crypto::encrypt('secret', $this->old)], JSON_THROW_ON_ERROR);
