@@ -24,6 +24,7 @@ use Pimcore\Model\User;
 use Pimcore\Tool;
 use Pimcore\Workflow\EventSubscriber\NotificationSubscriber;
 use Pimcore\Workflow\Transition;
+use ReflectionMethod;
 use Symfony\Component\Routing\RouterInterface;
 use Symfony\Component\Templating\EngineInterface;
 use Symfony\Component\Workflow\WorkflowInterface;
@@ -48,6 +49,38 @@ class NotificationEmailService extends AbstractNotificationService
         $this->template = $template;
         $this->translator = $translator;
         $this->router = $router;
+
+        $this->triggerRecipientsParameterDeprecations();
+    }
+
+    /**
+     * Emits deprecation notices when subclasses override getHtmlBody() or
+     * getNotificationEmailParameters() without the `array $recipients = []` parameter.
+     * Both methods get this parameter in Pimcore 2027.1, an override with the current
+     * signature is then no longer compatible and fails with a fatal error.
+     */
+    private function triggerRecipientsParameterDeprecations(): void
+    {
+        foreach (['getHtmlBody' => 8, 'getNotificationEmailParameters' => 7] as $method => $numberOfParameters) {
+            $reflectionMethod = new ReflectionMethod($this, $method);
+            $declaringClass = $reflectionMethod->getDeclaringClass()->getName();
+
+            if ($declaringClass === self::class || $reflectionMethod->getNumberOfParameters() >= $numberOfParameters) {
+                continue;
+            }
+
+            trigger_deprecation(
+                'pimcore/pimcore',
+                '2026.4',
+                'Overriding %s::%s() without the "array $recipients = []" parameter is deprecated since Pimcore 2026.4 ' .
+                'and will fail with a fatal error in 2027.1, where the parameter is added to %s::%s(). ' .
+                'Add it as last parameter to the signature of the overriding method.',
+                $declaringClass,
+                $method,
+                self::class,
+                $method
+            );
+        }
     }
 
     /**
