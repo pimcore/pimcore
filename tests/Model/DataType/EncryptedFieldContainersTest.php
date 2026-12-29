@@ -1115,6 +1115,117 @@ class EncryptedFieldContainersTest extends ModelTestCase
     }
 
     /**
+     * The same deploy, in the state it actually leaves - and the one the test above cannot reach.
+     *
+     * A class is hydrated through its setters, and {@see ClassDefinition\Data\Objectbricks::setAllowedTypes()}
+     * DROPS every type whose `Definition::getByKey()` is falsy, with a `Logger::warn` and nothing else,
+     * before anything reads the list. So once the class is hydrated after the brick file is gone,
+     * `getAllowedTypes()` no longer names the brick, `getByKey()` is never called, and the null-definition
+     * branch the test above pins is unreachable: the brick's rows go unread while `objectbrick` reports a
+     * clean zero. That test passes because the class object it sweeps with was hydrated while the brick
+     * file was still there - {@see ClassDefinition\DefinitionFileCache} keys on the CLASS file's mtime,
+     * which moving the brick file does not touch - so it pins the other half of the shape, a definition
+     * that is listed and cannot be built.
+     *
+     * What answers for this half is the cross-check against `information_schema`: the brick's table
+     * exists, its class-id suffix names a class the walk did read, and that class declares its key
+     * nowhere, so it is a container nobody looked at - named with its table, counted for nothing, and the
+     * run fails.
+     */
+    public function testABrickDroppedFromAllowedTypesBeforeTheClassWasHydratedIsNamedWithItsTable(): void
+    {
+        $this->ring($this->old);
+        $object = $this->makeObject('brick-dropped-from-allowed-types');
+        $before = $this->storedBytes($object->getId());
+        $classId = ClassDefinition::getByName('encryptedContainers')->getId();
+        $file = DataObject\Objectbrick\Definition::getByKey('EncryptedContainersBrick')->getDefinitionFile();
+        $aside = $file . '.aside';
+
+        $this->ring($this->new, $this->old);
+        $this->assertTrue(rename($file, $aside), 'the brick definition file has to be moved aside');
+        $tester = new CommandTester(new RotateEncryptionKeyCommand($this->sweeper(), $this->provider()));
+
+        try {
+            // both caches, so the class is hydrated from its file with the brick file already gone:
+            // clearing the runtime cache alone hands back the definition object that was built while
+            // the brick was there, which is the one state this cannot be tested in
+            RuntimeCache::clear();
+            ClassDefinition\DefinitionFileCache::clear();
+
+            $this->assertNotContains(
+                'EncryptedContainersBrick',
+                ClassDefinition::getByName('encryptedContainers')->getFieldDefinition('bricksEncrypted')->getAllowedTypes(),
+                'core has to have dropped the brick from allowedTypes for this to be the state under test'
+            );
+
+            $exit = $tester->execute(['--journal' => $this->journal(), '--json' => true]);
+        } finally {
+            rename($aside, $file);
+            RuntimeCache::clear();
+            ClassDefinition\DefinitionFileCache::clear();
+        }
+
+        $summary = json_decode($tester->getDisplay(), true, 512, JSON_THROW_ON_ERROR);
+        $oldId = $summary['retired_key_ids'][0];
+        $after = $this->storedBytes($object->getId());
+
+        $this->assertNotSame(0, $exit, 'a container nobody looked at must not exit 0');
+        $this->assertFalse($summary['discovery_complete']);
+        $this->assertStringContainsString(
+            'object_brick_store_EncryptedContainersBrick_' . $classId,
+            implode(' ', array_column($summary['unscanned'], 'name')),
+            'the table itself has to be named, not just the brick'
+        );
+        $this->assertNull($summary['requires_key'][$oldId]['objectbrick']);
+        $this->assertSame($before['brick'], $after['brick'], 'the brick value was never read');
+
+        // the class itself builds, so what the walk DID reach is swept and answers with a number
+        $this->assertSame(0, $summary['requires_key'][$oldId]['object']);
+        $this->assertNotSame($before['plain'], $after['plain']);
+
+        $this->assertSame($this->expectedPlains(), $this->plains($object->getId()));
+    }
+
+    /**
+     * The hole beside it, and the advisory it owes the operator.
+     *
+     * A container table whose class-id suffix matches no row of `classes` is not a gap in discovery: the
+     * class is gone, so the application will never read those rows again. But the retired key still
+     * reads the ciphertext in them, and this report is where the decision to drop that key is taken, so
+     * the table is named and counted while the exit code is left alone.
+     */
+    public function testAContainerTableWhoseClassIsGoneIsNamedWithoutFailingTheRun(): void
+    {
+        $this->ring($this->old);
+        $object = $this->makeObject('table-without-a-class');
+        $classId = ClassDefinition::getByName('encryptedContainers')->getId();
+        $db = Db::get();
+        // lower cased throughout: the server lower cases a table name under `lower_case_table_names`,
+        // and this one is asserted on by name
+        $orphan = 'object_brick_store_ghostbrick_gone' . bin2hex(random_bytes(4));
+        $db->executeStatement(sprintf('CREATE TABLE %s LIKE object_brick_store_EncryptedContainersBrick_%s', $orphan, $classId));
+
+        $this->ring($this->new, $this->old);
+        $tester = new CommandTester(new RotateEncryptionKeyCommand($this->sweeper(), $this->provider()));
+
+        try {
+            $exit = $tester->execute(['--journal' => $this->journal()]);
+        } finally {
+            $db->executeStatement('DROP TABLE ' . $orphan);
+        }
+
+        $display = $tester->getDisplay();
+
+        $this->assertSame(0, $exit, 'a table whose class is gone is advisory and must not fail the run');
+        $this->assertStringContainsString('matched no class and were not scanned', $display);
+        $this->assertStringContainsString($orphan, $display, 'the operator decides on it, so it is named');
+        // and the counts the retirement decision is taken on are still answered, not blanked
+        $this->assertStringContainsString('"objectbrick":0', $display);
+
+        $this->assertSame($this->expectedPlains(), $this->plains($object->getId()));
+    }
+
+    /**
      * `left_with_older_key` answers for every container, not for payloads alone. It used to be added in
      * sweepPayload() only, so one dry run reported a non-zero `left` for versions and recyclebin and 0
      * for all six column containers in the identical situation - while `requires_key` named the very

@@ -73,6 +73,15 @@ class KeyRotationSweeper
      */
     private array $countedDefinitions = [];
 
+    /**
+     * @var array<string, array<string, list<string>>> the container keys the walk that is running
+     *                                                 reached, class id => container type => keys. What
+     *                                                 is NOT in here is what says a container table was
+     *                                                 never looked at
+     *                                                 {@see self::reportContainerTablesNobodyLookedAt()}
+     */
+    private array $declaredContainers = [];
+
     public function __construct(
         private readonly Connection $db,
         private readonly EncryptionKeyProvider $provider,
@@ -167,9 +176,13 @@ class KeyRotationSweeper
         $classificationStoreClassIds = [];
         // reset per walk, so a second sweep over the same instance counts its definitions again
         $this->countedDefinitions = [];
+        $this->declaredContainers = [];
 
+        // read once, so the two cross-checks below partition one set of class ids: a class saved
+        // between two reads of `classes` would otherwise land in both buckets or in neither
+        $classRows = $this->classRows();
         $classes = (new ClassDefinition\Listing())->load();
-        $this->reportClassesTheListingDropped($classes, $report);
+        $this->reportClassesTheListingDropped($classes, $classRows, $report);
 
         foreach ($classes as $class) {
             $classId = $class->getId();
@@ -177,6 +190,9 @@ class KeyRotationSweeper
                 $this->collectField($field, $classId, $this->rootLocation($classId), $report, $targets, $classificationStoreClassIds);
             }
         }
+
+        // after the walk: what the walk declared is what says whether a container table was reached
+        $this->reportContainerTablesNobodyLookedAt($classes, $classRows, $report);
 
         return $this->deduplicate(
             array_merge($targets, $this->classificationStoreTargets($classificationStoreClassIds, $report))
@@ -206,20 +222,21 @@ class KeyRotationSweeper
      * values at all, so that one is named and counted without failing the run.
      *
      * @param array<ClassDefinition> $classes what the Listing returned
+     * @param array<string, string> $classRows class id => name, as `classes` holds them
      *
      * @throws Exception
      */
-    private function reportClassesTheListingDropped(array $classes, SweepReport $report): void
+    private function reportClassesTheListingDropped(array $classes, array $classRows, SweepReport $report): void
     {
         $built = array_map(static fn (ClassDefinition $class): string => (string) $class->getId(), $classes);
 
-        foreach ($this->db->fetchAllAssociative('SELECT id, name FROM classes') as $row) {
-            $classId = (string) $row['id'];
+        foreach ($classRows as $classId => $className) {
+            $classId = (string) $classId;
             if (in_array($classId, $built, true)) {
                 continue;
             }
 
-            $name = sprintf('class %s (%s)', $classId, (string) $row['name']);
+            $name = sprintf('class %s (%s)', $classId, $className);
             $reason = 'the class definition could not be built, so this table was never read';
             $tables = $this->containerTables($classId);
 
@@ -237,6 +254,193 @@ class KeyRotationSweeper
                 $report->unscanned($container, $name . ' ' . $table, $reason);
             }
         }
+    }
+
+    /**
+     * Every class this instance HAS, by id, whether its definition builds or not.
+     *
+     * @return array<string, string> class id => name
+     *
+     * @throws Exception
+     */
+    private function classRows(): array
+    {
+        $rows = [];
+        foreach ($this->db->fetchAllAssociative('SELECT id, name FROM classes') as $row) {
+            $rows[(string) $row['id']] = (string) $row['name'];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * A brick or field collection table of a class the walk DID read, holding a container that class
+     * declares nowhere.
+     *
+     * This is the state {@see self::reportContainerDefinitionThatCouldNotBeBuilt()} was written for and
+     * cannot see. A class is hydrated through its setters, and both container fields FILTER what they
+     * are given: {@see Objectbricks::setAllowedTypes()} and {@see Fieldcollections::setAllowedTypes()}
+     * drop every declared type whose `Definition::getByKey()` is falsy, with a `Logger::warn` and
+     * nothing else, and store the rest. So for the one state that matters - a deploy that regenerates
+     * `var/classes` and misses a brick - the key is gone from `getAllowedTypes()` before the walk reads
+     * it, `getByKey()` is never called, and the brick's rows are never read while its container reports
+     * a clean zero. Measured on the demo instance: `object_brick_store_Dimensions_CAR` holds 288 rows,
+     * the definition file is moved aside, and the run reported `objectbrick: 0` and exit 0 - and the
+     * class's own `allowedTypes` silently changed under it. There are three filter sites, not one -
+     * {@see Fieldcollections::classSaved()} strips the type as well - and asking the schema answers for
+     * every one of them, which asking any definition cannot.
+     *
+     * So the question is put to the schema instead of to the definitions, exactly as
+     * {@see self::reportClassesTheListingDropped()} puts it: a container table that EXISTS, whose
+     * class-id suffix names a class the walk read, and whose key that walk never declared, is a
+     * container nobody looked at. It is named with its table, reports no count for its container and
+     * fails the run.
+     *
+     * A table whose class-id suffix matches no row of `classes` at all is the OTHER answer, and the
+     * accepted one: that class is gone, so the application will never read those rows again. It is
+     * named and counted as an advisory that does not touch the exit code
+     * {@see SweepReport::noClassForTable()} - the ciphertext in it is still readable by whoever holds
+     * the retired key and a copy of the database, and this report is where an operator decides that key
+     * can be dropped, so the decision is left with them rather than taken here.
+     *
+     * @param array<ClassDefinition> $classes what the Listing returned
+     * @param array<string, string> $classRows class id => name, as `classes` holds them
+     *
+     * @throws Exception
+     */
+    private function reportContainerTablesNobodyLookedAt(array $classes, array $classRows, SweepReport $report): void
+    {
+        $built = [];
+        foreach ($classes as $class) {
+            $built[(string) $class->getId()] = (string) $class->getName();
+        }
+
+        $classIds = array_map(static fn (int|string $id): string => (string) $id, array_keys($classRows));
+
+        foreach ($this->tables() as $table) {
+            $parsed = $this->parseContainerTable($table, $classIds);
+            if ($parsed === null) {
+                continue;
+            }
+
+            if ($parsed['classId'] === null) {
+                $report->noClassForTable($table);
+
+                continue;
+            }
+
+            // a class the Listing dropped has every table of it named already, by class
+            if (!array_key_exists($parsed['classId'], $built)) {
+                continue;
+            }
+
+            // compared case-insensitively: the server lower cases a table name under
+            // `lower_case_table_names`, while a key keeps the case its definition gave it, and two keys
+            // of one type that differ only in case cannot both exist
+            $declared = array_map(strtolower(...), $this->declaredContainers[$parsed['classId']][$parsed['type']] ?? []);
+            $readKeys = array_map(static fn (array $reading): string => strtolower($reading['key']), $parsed['readings']);
+
+            if (array_intersect($readKeys, $declared) !== []) {
+                continue;
+            }
+
+            $reading = $parsed['readings'][0];
+            $report->unscanned(
+                $reading['container'],
+                sprintf(
+                    '%s %s of class %s (%s) %s',
+                    $parsed['type'],
+                    $reading['key'],
+                    $parsed['classId'],
+                    $built[$parsed['classId']],
+                    $table
+                ),
+                sprintf(
+                    'class %s allows no %s named %s - its definition is missing, or the class no longer'
+                    . ' declares it - so this table was never read',
+                    $parsed['classId'],
+                    $parsed['type'],
+                    $reading['key']
+                )
+            );
+        }
+    }
+
+    /**
+     * One table name read back as the container behind it: its type, the key of that container and the
+     * class whose rows it holds.
+     *
+     * A container key may hold underscores ({@see FieldcollectionDefinition::save()} validates it
+     * against `/^[a-zA-Z]\w*$/`) and so may a class id, so `<key>_<classId>` cannot be split on the
+     * name alone: the class ids this instance HAS are what splits it, the longest match first. That is
+     * also what tells a table of a class that is gone from a table of one that is here.
+     *
+     * `object_collection_x_localized_CAR` has two readings - the localized table of collection `x`, and
+     * the data table of a collection named `x_localized`, which the key pattern allows. Both are
+     * returned, the likelier first, and EITHER one being declared answers for the table: the two cannot
+     * be told apart from the name, and a declared reading means the walk reached it.
+     *
+     * Query tables are not container tables here. `object_brick_localized_query_*` holds the query
+     * layer of a brick's localized fields, and an encrypted field has no query column at all
+     * ({@see EncryptedField} is `ResourcePersistenceAwareInterface` and not its query counterpart), so
+     * no ciphertext is in one and the sweep is right never to read it.
+     *
+     * @param list<string> $classIds every class id of this instance, built or not
+     *
+     * @return ?array{type: string, classId: ?string, readings: list<array{key: string, container: SweepContainer}>}
+     *         null when the table is not a brick or field collection table at all; `classId` null when
+     *         no class of this instance is behind it
+     */
+    private function parseContainerTable(string $table, array $classIds): ?array
+    {
+        $prefixes = [
+            'object_brick_store_' => ['objectbrick', SweepContainer::ObjectBrick],
+            'object_brick_localized_query_' => null,
+            'object_brick_localized_' => ['objectbrick', SweepContainer::LocalizedField],
+            'object_collection_' => ['fieldcollection', SweepContainer::FieldCollection],
+        ];
+
+        foreach ($prefixes as $prefix => $what) {
+            if (stripos($table, $prefix) !== 0) {
+                continue;
+            }
+
+            if ($what === null) {
+                return null;
+            }
+
+            [$type, $container] = $what;
+            $rest = substr($table, strlen($prefix));
+
+            $classId = null;
+            foreach ($classIds as $candidate) {
+                $suffix = '_' . $candidate;
+                if (strlen($rest) > strlen($suffix)
+                    && strcasecmp(substr($rest, -strlen($suffix)), $suffix) === 0
+                    && ($classId === null || strlen($candidate) > strlen($classId))
+                ) {
+                    $classId = $candidate;
+                }
+            }
+
+            if ($classId === null) {
+                return ['type' => $type, 'classId' => null, 'readings' => []];
+            }
+
+            $key = substr($rest, 0, -strlen('_' . $classId));
+            $readings = [['key' => $key, 'container' => $container]];
+
+            if ($container === SweepContainer::FieldCollection && strcasecmp(substr($key, -10), '_localized') === 0) {
+                $localizedOf = substr($key, 0, -10);
+                if ($localizedOf !== '') {
+                    array_unshift($readings, ['key' => $localizedOf, 'container' => SweepContainer::LocalizedField]);
+                }
+            }
+
+            return ['type' => $type, 'classId' => $classId, 'readings' => $readings];
+        }
+
+        return null;
     }
 
     /**
@@ -432,6 +636,13 @@ class KeyRotationSweeper
         array &$targets,
         array &$classificationStoreClassIds
     ): void {
+        // recorded for every type the class allows, before anything about its definition is asked: this
+        // is the set a container TABLE is cross-checked against, and a type that is here was reached
+        // whether its definition built or not {@see self::reportContainerTablesNobodyLookedAt()}
+        if (!in_array($key, $this->declaredContainers[$classId][$containerType] ?? [], true)) {
+            $this->declaredContainers[$classId][$containerType][] = $key;
+        }
+
         $marker = $containerType . ':' . $key;
         if (in_array($marker, $at['seen'], true)) {
             return;
@@ -1200,6 +1411,10 @@ class KeyRotationSweeper
             // discovery was incomplete counted an unknown part of the instance {@see SweepReport::unscanned()}
             'discovery_complete' => $summary['discovery_complete'],
             'unscanned' => $report->unscanned,
+            // beside it because it is read back for the same decision: these tables are ciphertext the
+            // application can no longer reach and the retired key still can
+            // {@see SweepReport::$tablesWithoutClass}
+            'tables_without_class' => $report->tablesWithoutClass,
             'failed' => $report->failed,
             'exposure_window' => ['from' => $from, 'to' => date('Y-m-d')],
         ];

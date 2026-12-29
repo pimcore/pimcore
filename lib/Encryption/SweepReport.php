@@ -49,6 +49,19 @@ final class SweepReport
      */
     public array $unscanned = [];
 
+    /**
+     * Container tables whose class-id suffix matches no class this instance has.
+     *
+     * Advisory, and deliberately NOT a gap in discovery: the class is gone, so the application will
+     * never read those rows again, and failing a run over them would fail every run of an instance that
+     * has ever dropped a class. It is reported because `requires_key` reaching zero is what a retired
+     * key is dropped on, and the ciphertext in these tables stays readable to whoever holds that key
+     * and a copy of the database - so the operator is told what is there and decides.
+     *
+     * @var list<string>
+     */
+    public array $tablesWithoutClass = [];
+
     /** @var list<array{container: string, id: string, reason: string}> */
     public array $failed = [];
 
@@ -105,6 +118,16 @@ final class SweepReport
     {
         $this->skip($container, $name, $reason);
         $this->unscanned[] = ['container' => $container->value, 'name' => $name, 'reason' => $reason];
+    }
+
+    /**
+     * A container table of a class this instance no longer has {@see self::$tablesWithoutClass}.
+     *
+     * Not a skip and not unscanned: it is counted and named on its own, and it does not fail the run.
+     */
+    public function noClassForTable(string $table): void
+    {
+        $this->tablesWithoutClass[] = $table;
     }
 
     public function discoveryComplete(): bool
@@ -165,6 +188,7 @@ final class SweepReport
             'skipped_count' => $perContainer($this->skippedCount),
             'skipped' => $this->skipped,
             'unscanned' => $this->unscanned,
+            'tables_without_class' => $this->tablesWithoutClass,
             'discovery_complete' => $this->discoveryComplete(),
             'failed' => $this->failed,
             'journal_error' => $this->journalError,

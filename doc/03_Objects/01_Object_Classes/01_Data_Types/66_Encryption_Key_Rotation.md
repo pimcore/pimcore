@@ -30,7 +30,10 @@ to the instance.
    `localizedfield`, `fieldcollection`, `objectbrick`, `block`, `classificationstore`, `version` and `recyclebin` — and
    only on a run whose report says `discovery_complete`. A definition or a table reported as **not scanned** was never read, so
    its container reports no count at all instead of a zero, and the command exits non-zero: a container nobody looked at
-   cannot be told from one that holds nothing.
+   cannot be told from one that holds nothing. A brick or field collection table whose class no longer exists is reported
+   differently — `N tables matched no class and were not scanned`, named and counted without failing the run: nothing will
+   read those rows through the application again, but whoever holds the retired key and a copy of the database still can,
+   so the report names them and you decide.
    A payload the sweep could not verify is left untouched, named in the output and in the journal, and makes the command exit
    non-zero as well. A definition that is malformed (a field without a delegate, a Classification Store key without a
    delegate) is read but not rewritten: it is skipped and counted, and the values under it keep needing their key.

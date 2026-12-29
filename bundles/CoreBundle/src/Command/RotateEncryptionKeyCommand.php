@@ -149,6 +149,16 @@ class RotateEncryptionKeyCommand extends AbstractCommand
 
                 $output->writeln(sprintf('<comment>skipped %s %s: %s</comment>', $skipped['container'], $skipped['name'], $skipped['reason']));
             }
+            // Advisory, and not an error: the class behind these tables is gone, so nothing will read
+            // their rows again - but the retired key still can, so they are named rather than passed
+            // over in silence and the exit code is left alone.
+            if ($summary['tables_without_class'] !== []) {
+                $output->writeln(sprintf(
+                    '<comment>%d tables matched no class and were not scanned: %s</comment>',
+                    count($summary['tables_without_class']),
+                    implode(', ', $summary['tables_without_class'])
+                ));
+            }
             foreach ($summary['failed'] as $failed) {
                 $output->writeln(sprintf('<error>left unchanged %s %s: %s</error>', $failed['container'], $failed['id'], $failed['reason']));
             }
