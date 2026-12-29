@@ -6,7 +6,7 @@ declare(strict_types=1);
  * This source file is available under the terms of the
  * Pimcore Open Core License (POCL)
  * Full copyright and license information is available in
- * LICENSE.md which is distributed with source code.
+ * LICENSE.md which is distributed with this source code.
  *
  *  @copyright  Copyright (c) Pimcore GmbH (https://www.pimcore.com)
  *  @license    Pimcore Open Core License (POCL)
@@ -59,6 +59,7 @@ final class TranslationDomainValidationTest extends ModelTestCase
     public function testNothingIsCreatedForInvalidDomain(): void
     {
         $db = Db::get();
+
         try {
             Translation::getByKey('k', 'does_not_exist');
         } catch (InvalidArgumentException) {
