@@ -690,8 +690,8 @@ class Asset extends Element\AbstractElement
                 $failureEvent->setArgument('exception', $e);
 
                 // update() registers this instance, which has the values that were not saved (e.g. the new path)
-                if ($this->getId()) {
-                    RuntimeCache::set(self::getCacheKey($this->getId()), null);
+                if ($this->getId() && RuntimeCache::isRegistered(self::getCacheKey($this->getId()))) {
+                    RuntimeCache::getInstance()->offsetUnset(self::getCacheKey($this->getId()));
                 }
 
                 if ($isUpdate) {
