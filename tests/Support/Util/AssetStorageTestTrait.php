@@ -16,6 +16,7 @@ namespace Pimcore\Tests\Support\Util;
 use Closure;
 use League\Flysystem\Config;
 use League\Flysystem\Filesystem;
+use League\Flysystem\FilesystemAdapter;
 use League\Flysystem\Local\LocalFilesystemAdapter;
 use League\Flysystem\UnableToMoveFile;
 use Pimcore;
@@ -37,15 +38,21 @@ trait AssetStorageTestTrait
     private ?string $assetStorageRoot = null;
 
     /**
+     * @param Closure(string, string): void $beforeMove see createAssetStorageAdapter()
+     */
+    private function replaceAssetStorage(Closure $beforeMove, bool $renamesDirectories = true): Filesystem
+    {
+        return $this->useAssetStorageAdapter($this->createAssetStorageAdapter($beforeMove, $renamesDirectories));
+    }
+
+    /**
      * @param Closure(string, string): void $beforeMove gets the source and the destination without leading slashes, an
      *      exception thrown by it lets the move fail
      * @param bool $renamesDirectories false: directories cannot be moved in one step, like on an object storage
      */
-    private function replaceAssetStorage(Closure $beforeMove, bool $renamesDirectories = true): Filesystem
+    private function createAssetStorageAdapter(Closure $beforeMove, bool $renamesDirectories = true): FilesystemAdapter
     {
-        $this->assetStorageRoot = sys_get_temp_dir() . '/' . uniqid('asset-storage-', true);
-
-        $adapter = new class($this->assetStorageRoot, $beforeMove, $renamesDirectories) extends LocalFilesystemAdapter {
+        return new class($this->createAssetStorageRoot(), $beforeMove, $renamesDirectories) extends LocalFilesystemAdapter {
             public function __construct(
                 private readonly string $root,
                 private readonly Closure $beforeMove,
@@ -56,14 +63,24 @@ trait AssetStorageTestTrait
 
             public function move(string $source, string $destination, Config $config): void
             {
+                ($this->beforeMove)($source, $destination);
+
                 if (!$this->renamesDirectories && is_dir($this->root . '/' . $source)) {
                     throw UnableToMoveFile::fromLocationTo($source, $destination);
                 }
 
-                ($this->beforeMove)($source, $destination);
                 parent::move($source, $destination, $config);
             }
         };
+    }
+
+    private function createAssetStorageRoot(): string
+    {
+        return $this->assetStorageRoot = sys_get_temp_dir() . '/' . uniqid('asset-storage-', true);
+    }
+
+    private function useAssetStorageAdapter(FilesystemAdapter $adapter): Filesystem
+    {
         $storage = new Filesystem($adapter);
 
         // the container refuses to replace an already initialized service, so the locator of the service is swapped
