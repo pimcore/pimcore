@@ -46,6 +46,19 @@ Pimcore does not throttle failed WebDAV logins itself, as the `pimcore_webdav` f
 `config/packages/security.yaml`. It is recommended to add `login_throttling` to that firewall, see
 [Accessing Assets via WebDAV](../../02_Assets/03_Accessing_Assets_via_WebDAV.md#login-throttling).
 
+### [Assets] Preview images of videos show the exact position
+
+The preview image of a video now shows the frame at the exact position picked in the asset editor. Before, the stored
+position (custom setting `image_thumbnail_time`) was cut to the full second. Preview images of videos with a fractional
+position therefore change after the update: they are generated again on the next request, and their filename contains
+the position in milliseconds (`~-~time-3956ms` instead of `~-~time-3.956789`). Thumbnail URLs already embedded in cached
+pages keep working. Clear the full page cache and CDN caches to show the new images everywhere. Positions on a full
+second and the `$timeOffset` parameter of `Asset\Video::getImageThumbnail()` are unchanged.
+
+The `$timeOffset` parameter of the internal `Pimcore\Video\AdapterInterface::saveImage()` and
+`Pimcore\Video\Adapter\Ffmpeg::saveImage()` is now `int|float|null` instead of `?int`. If you implement or override this
+method, adapt the parameter type.
+
 ### [Assets] Failed moves of asset files are reported
 
 Renaming or moving a single asset now fails with a `League\Flysystem\UnableToMoveFile` exception, and the asset keeps
