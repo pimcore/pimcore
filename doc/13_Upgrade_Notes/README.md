@@ -36,6 +36,9 @@
 
 ## Pimcore 2026.4.1
 
+### [Translations]
+- [Security] `Translation::setDomain()`, `Translation::getByKey()` and `Translation::getByKeyLocalized()` now throw an `\InvalidArgumentException` for a domain that is not a registered translation domain (`messages`, `admin` or one of `pimcore.translations.domains`) or that contains characters other than letters, digits and underscores. No database query runs for such a domain. The translation table name is now always quoted in the queries. Configured domains with other characters (for example a hyphen) have to be renamed.
+
 ### [Data Objects]
 - [Security] The `LIKE` patterns that match the subtree of a data object (updating child paths after a rename or move, `isLocked()`, `unlockPropagate()`, `getClasses()`, the workspace permission reads in the data object DAO and in `Element\PermissionChecker`) now escape backslashes in the path. Before, the subtree of a folder whose path contains a backslash was not matched: renaming or moving such a folder left `objects.path`, `users_workspaces_object.cpath` and `properties.cpath` of its descendants unchanged, so a workspace deny on a descendant could be overridden by the renamed folder's allow, and permission reads could pick up rights from a similarly named folder without the backslash. Rows left stale by earlier renames or moves are **not** repaired automatically. Installations that renamed or moved data object folders whose path contains a backslash should check `objects.path`, `users_workspaces_object.cpath` and `properties.cpath` of those subtrees and correct the rows that still carry the old path.
 
