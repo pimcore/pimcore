@@ -231,7 +231,7 @@ class Ffmpeg implements AdapterInterface
         return $success;
     }
 
-    public function saveImage(string $file, ?int $timeOffset = null): bool
+    public function saveImage(string $file, int|float|null $timeOffset = null): bool
     {
         $timeOffset = (string) ($timeOffset ?? 5);
 

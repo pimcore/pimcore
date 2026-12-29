@@ -27,7 +27,10 @@ interface AdapterInterface
 
     public function save(): bool;
 
-    public function saveImage(string $file, ?int $timeOffset = null): bool;
+    /**
+     * @param int|float|null $timeOffset position in seconds, fractions of a second are supported
+     */
+    public function saveImage(string $file, int|float|null $timeOffset = null): bool;
 
     public function destroy(): void;
 

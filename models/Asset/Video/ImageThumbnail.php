@@ -99,7 +99,6 @@ final class ImageThumbnail implements ImageThumbnailInterface
                 throw new ThumbnailFormatNotSupportedException();
             }
 
-            $cs = $this->asset->getCustomSetting('image_thumbnail_time');
             $im = $this->asset->getCustomSetting('image_thumbnail_asset');
 
             $this->thumbnailStatusCacheOwner = null;
@@ -119,15 +118,8 @@ final class ImageThumbnail implements ImageThumbnailInterface
             }
 
             if (!$this->pathReference) {
-                $timeOffset = $this->timeOffset;
-                if (!is_numeric($timeOffset) && is_numeric($cs)) {
-                    $timeOffset = $cs;
-                }
-
-                // fallback
-                if (!is_numeric($timeOffset)) {
-                    $timeOffset = ceil($this->asset->getDuration() / 3);
-                }
+                $timeOffset = $this->resolveTimeOffset($this->asset);
+                $timeOffsetName = $this->getTimeOffsetName($timeOffset);
 
                 $storage = Storage::get('asset_cache');
                 $cacheFilePath = sprintf(
@@ -135,7 +127,7 @@ final class ImageThumbnail implements ImageThumbnailInterface
                     rtrim($this->asset->getRealPath(), '/'),
                     $this->asset->getId(),
                     $this->asset->getId(),
-                    $timeOffset
+                    $timeOffsetName
                 );
 
                 $imageAvailable = $storage->fileExists($cacheFilePath);
@@ -151,7 +143,7 @@ final class ImageThumbnail implements ImageThumbnailInterface
                                 $this->asset,
                                 $storage,
                                 $cacheFilePath,
-                                (int) $timeOffset
+                                $timeOffset
                             );
                             $imageAvailable = $generated;
                         }
@@ -165,7 +157,7 @@ final class ImageThumbnail implements ImageThumbnailInterface
                 if ($imageAvailable && $this->getConfig()) {
                     $cacheFileStream = $storage->readStream($cacheFilePath);
 
-                    $this->getConfig()->setFilenameSuffix('time-' . $timeOffset);
+                    $this->getConfig()->setFilenameSuffix('time-' . $timeOffsetName);
 
                     try {
                         $this->pathReference = Image\Thumbnail\Processor::process(
@@ -194,6 +186,40 @@ final class ImageThumbnail implements ImageThumbnailInterface
     }
 
     /**
+     * The explicitly requested time offset wins over the preview position stored on the asset, which is rounded to
+     * milliseconds. Without either, the frame after a third of the video is used.
+     *
+     * @return int|float seconds, an integer if it is a full second
+     */
+    private function resolveTimeOffset(Model\Asset\Video $asset): int|float
+    {
+        if ($this->timeOffset !== null) {
+            return $this->timeOffset;
+        }
+
+        $previewPosition = $asset->getCustomSetting('image_thumbnail_time');
+        if (!is_numeric($previewPosition)) {
+            return (int) ceil($asset->getDuration() / 3);
+        }
+
+        $timeOffset = round((float) $previewPosition, 3);
+        $fullSecond = (int) $timeOffset;
+
+        return $timeOffset === (float) $fullSecond ? $fullSecond : $timeOffset;
+    }
+
+    /**
+     * The name of the time offset in the filenames of the original image and the thumbnail. Asset\Service reads it
+     * back when a deferred thumbnail is delivered. Fractions are given in milliseconds: a decimal point could not be
+     * told apart from the one in front of the hash, and files written before fractions were supported (they contain
+     * the frame at the full second) are not reused.
+     */
+    private function getTimeOffsetName(int|float $timeOffset): string
+    {
+        return is_int($timeOffset) ? (string) $timeOffset : (int) round($timeOffset * 1000) . 'ms';
+    }
+
+    /**
      * Extracts the frame at the given time offset from the video and writes it to the asset cache storage.
      *
      * @return bool whether the image has been written to the asset cache storage
@@ -204,7 +230,7 @@ final class ImageThumbnail implements ImageThumbnailInterface
         Model\Asset\Video $asset,
         FilesystemOperator $storage,
         string $cacheFilePath,
-        int $timeOffset
+        int|float $timeOffset
     ): bool {
         $tempFile = File::getLocalTempFilePath('png');
         $converter = Video::newInstance();
@@ -215,8 +241,14 @@ final class ImageThumbnail implements ImageThumbnailInterface
         }
 
         $converter->load($asset->getLocalFile());
+        $imageSaved = $converter->saveImage($tempFile, $timeOffset);
+        if (!$imageSaved && is_float($timeOffset)) {
+            // a position at the very end of the video can be behind its last frame
+            $imageSaved = $converter->saveImage($tempFile, (int) $timeOffset);
+        }
+
         // an adapter may report success without having written the image
-        if (false === $converter->saveImage($tempFile, $timeOffset) || !is_file($tempFile)) {
+        if (!$imageSaved || !is_file($tempFile)) {
             Logger::info('Creation of image thumbnail for video ' . $asset->getRealFullPath() . ' failed.');
 
             return false;
