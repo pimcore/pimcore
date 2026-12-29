@@ -286,6 +286,18 @@ class DimensionTest extends ImageThumbnailDimensionTestCase
         self::assertSame($estimated, $this->renderedDimensions(GD::class, $source, $asset, $config));
     }
 
+    /**
+     * 99 % of 3 px rounds up to 3, so the clamped width is 0: the estimate must give up instead of failing in a following scale step.
+     */
+    public function testCropPercentWithoutRemainingSpaceIsUnreliableAndSurvivesFollowingScaling(): void
+    {
+        $adapter = new DimensionAdapter(3, 3, false);
+        $adapter->cropPercent(50, 100, 99, 0);
+        $adapter->scaleByWidth(200);
+
+        self::assertFalse($adapter->isReliable());
+    }
+
     public function testCropPercentToTheEdgeIsEstimatedAndMatchesPhysicalImagickOutput(): void
     {
         $this->requireImagickExtension();
