@@ -189,7 +189,10 @@ class NotificationEmailService extends AbstractNotificationService
         $mail->subject(
             $this->translator->trans(
                 'workflow_change_email_notification_subject',
-                [$subjectType . ' ' . $subject->getFullPath(), $workflow->getName()],
+                [
+                    $subjectType . ' ' . $subject->getFullPath(),
+                    $this->translateLabel($this->translator, $workflow->getName(), $language),
+                ],
                 'admin',
                 $language
             )
@@ -246,8 +249,10 @@ class NotificationEmailService extends AbstractNotificationService
             'subjectType' => $subjectType,
             'subject' => $subject,
             'action' => $action,
+            'actionLabel' => $this->translateLabel($this->translator, $action, $language),
             'workflow' => $workflow,
             'workflowName' => $workflow->getName(),
+            'workflowLabel' => $this->translateLabel($this->translator, $workflow->getName(), $language),
             'deeplink' => $deeplink,
             'note_description' => $noteDescription,
             'translator' => $this->translator,
