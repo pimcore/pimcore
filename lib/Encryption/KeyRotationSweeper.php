@@ -64,6 +64,9 @@ class KeyRotationSweeper
     /** @var array<string, list<string>> the lower cased column names of a table */
     private array $columns = [];
 
+    /** @var ?list<string> the table names of this schema, as the instance holds them */
+    private ?array $tables = null;
+
     /**
      * @var list<string> the definitions counted by the walk that is running, by their identity: one
      *                   definition reached twice is one definition
@@ -121,6 +124,13 @@ class KeyRotationSweeper
         // before anything is read or written: a value that cannot be journalled is not swept
         self::assertRetiredSince($retiredSince);
 
+        // the schema this run reads is read once and re-read by the next one: a class saved between
+        // two sweeps of one process - a worker, a test - creates tables and columns, and every answer
+        // below is given as a fact about the instance as it stands now
+        $this->tables = null;
+        $this->columns = [];
+        $this->primaryKeys = [];
+
         $ring = $this->provider->getRing();
         $report = new SweepReport($dryRun);
         $report->currentKeyId = $ring[0]->getId();
@@ -158,7 +168,10 @@ class KeyRotationSweeper
         // reset per walk, so a second sweep over the same instance counts its definitions again
         $this->countedDefinitions = [];
 
-        foreach ((new ClassDefinition\Listing())->load() as $class) {
+        $classes = (new ClassDefinition\Listing())->load();
+        $this->reportClassesTheListingDropped($classes, $report);
+
+        foreach ($classes as $class) {
             $classId = $class->getId();
             foreach ($class->getFieldDefinitions() as $field) {
                 $this->collectField($field, $classId, $this->rootLocation($classId), $report, $targets, $classificationStoreClassIds);
@@ -168,6 +181,101 @@ class KeyRotationSweeper
         return $this->deduplicate(
             array_merge($targets, $this->classificationStoreTargets($classificationStoreClassIds, $report))
         );
+    }
+
+    /**
+     * Every class the instance HAS, against the classes discovery could actually read.
+     *
+     * `(new ClassDefinition\Listing())->load()` returns the classes that BUILD and silently drops the
+     * others: {@see \Pimcore\Model\DataObject\ClassDefinition\Listing\Dao::load()} keeps only the
+     * truthy models, and {@see ClassDefinition::getById()} logs at info and answers null for a row of
+     * `classes` whose `var/classes` file is missing or unbuildable. So that class is never walked,
+     * never skipped and never counted: every encrypted column of it reads zero in `requires_key` -
+     * which is the number the retired key is dropped on - while its ciphertext sits untouched. The
+     * triggering states are ordinary: a console container without the `var/classes` volume, or a
+     * deploy that regenerates `var/classes` and misses a file.
+     *
+     * This is the reasoning of {@see self::sweepTarget()} one level up. What the sweep expected to
+     * find and could not read is reported; and because a container nobody looked at cannot be told
+     * from one that holds nothing, it fails the run instead of standing as a clean zero
+     * {@see SweepReport::unscanned()}.
+     *
+     * WHICH tables are behind it is asked of `information_schema` rather than derived: which of a
+     * class's six container tables exist is a fact about this instance - a class with no localized
+     * fields has no localized table - and a class whose tables are gone with its definition holds no
+     * values at all, so that one is named and counted without failing the run.
+     *
+     * @param array<ClassDefinition> $classes what the Listing returned
+     *
+     * @throws Exception
+     */
+    private function reportClassesTheListingDropped(array $classes, SweepReport $report): void
+    {
+        $built = array_map(static fn (ClassDefinition $class): string => (string) $class->getId(), $classes);
+
+        foreach ($this->db->fetchAllAssociative('SELECT id, name FROM classes') as $row) {
+            $classId = (string) $row['id'];
+            if (in_array($classId, $built, true)) {
+                continue;
+            }
+
+            $name = sprintf('class %s (%s)', $classId, (string) $row['name']);
+            $reason = 'the class definition could not be built, so this table was never read';
+            $tables = $this->containerTables($classId);
+
+            if ($tables === []) {
+                $report->skip(
+                    SweepContainer::Object,
+                    $name,
+                    'the class definition could not be built, and no data table of it exists'
+                );
+
+                continue;
+            }
+
+            foreach ($tables as $table => $container) {
+                $report->unscanned($container, $name . ' ' . $table, $reason);
+            }
+        }
+    }
+
+    /**
+     * The tables of one class that can hold ciphertext, as this instance actually has them.
+     *
+     * `block` is not among them: a block is a column of the object or localized table it is declared
+     * in and never a table of its own, which is why an unread table of those two leaves the block
+     * container unanswered with it {@see SweepReport::toArray()}.
+     *
+     * @return array<string, SweepContainer> table name => the container its rows are counted under
+     *
+     * @throws Exception
+     */
+    private function containerTables(string $classId): array
+    {
+        $id = preg_quote($classId, '/');
+        // ordered: a container's localized table matches that container's own pattern as well
+        $patterns = [
+            '/^object_store_' . $id . '$/i' => SweepContainer::Object,
+            '/^object_localized_data_' . $id . '$/i' => SweepContainer::LocalizedField,
+            '/^object_brick_localized_.+_' . $id . '$/i' => SweepContainer::LocalizedField,
+            '/^object_collection_.+_localized_' . $id . '$/i' => SweepContainer::LocalizedField,
+            '/^object_brick_store_.+_' . $id . '$/i' => SweepContainer::ObjectBrick,
+            '/^object_collection_.+_' . $id . '$/i' => SweepContainer::FieldCollection,
+            '/^object_classificationstore_(data|doc)_' . $id . '$/i' => SweepContainer::ClassificationStore,
+        ];
+
+        $tables = [];
+        foreach ($this->tables() as $table) {
+            foreach ($patterns as $pattern => $container) {
+                if (preg_match($pattern, $table) === 1) {
+                    $tables[$table] = $container;
+
+                    break;
+                }
+            }
+        }
+
+        return $tables;
     }
 
     /**
@@ -325,7 +433,13 @@ class KeyRotationSweeper
         array &$classificationStoreClassIds
     ): void {
         $marker = $containerType . ':' . $key;
-        if ($definition === null || in_array($marker, $at['seen'], true)) {
+        if (in_array($marker, $at['seen'], true)) {
+            return;
+        }
+
+        if ($definition === null) {
+            $this->reportContainerDefinitionThatCouldNotBeBuilt($containerType, $key, $classId, $table, $container, $report);
+
             return;
         }
 
@@ -344,6 +458,52 @@ class KeyRotationSweeper
             $targets,
             $classificationStoreClassIds
         );
+    }
+
+    /**
+     * A field collection or object brick the class ALLOWS whose definition could not be built.
+     *
+     * {@see FieldcollectionDefinition::getByKey()} and {@see ObjectbrickDefinition::getByKey()} answer
+     * null when the definition file is not there, which is the same swallowed discovery failure as a
+     * class the Listing dropped {@see self::reportClassesTheListingDropped()}: the walk cannot reach
+     * the container's encrypted fields, so its rows are never read and its container reads zero. A
+     * deploy that regenerates `var/classes` and misses one brick is the ordinary way into it.
+     *
+     * Its tables say whether there is anything behind it: a type a class allows and nothing ever
+     * created has none, holds no values, and is named and counted without failing the run.
+     *
+     * @throws Exception
+     */
+    private function reportContainerDefinitionThatCouldNotBeBuilt(
+        string $containerType,
+        string $key,
+        string $classId,
+        string $table,
+        SweepContainer $container,
+        SweepReport $report
+    ): void {
+        $name = sprintf('%s %s of class %s', $containerType, $key, $classId);
+        $reason = sprintf('the %s definition could not be built, so this table was never read', $containerType);
+        $tables = [
+            $table => $container,
+            $this->localizedTable($classId, $containerType, $key) => SweepContainer::LocalizedField,
+        ];
+
+        $found = false;
+        foreach ($tables as $tableName => $tableContainer) {
+            if ($this->tableExists($tableName)) {
+                $found = true;
+                $report->unscanned($tableContainer, $name . ' ' . $tableName, $reason);
+            }
+        }
+
+        if (!$found) {
+            $report->skip(
+                $container,
+                $name,
+                sprintf('the %s definition could not be built, and no table of it exists', $containerType)
+            );
+        }
     }
 
     /**
@@ -567,18 +727,19 @@ class KeyRotationSweeper
         // a table this instance does not have holds no values of it, and both classification store
         // engines' tables are named for every class that declares a store while only one of them is
         // ever created {@see self::classificationStoreTargets()}: silent on purpose
-        if (!$this->db->createSchemaManager()->tablesExist([$target->table])) {
+        if (!$this->tableExists($target->table)) {
             return;
         }
 
         // A column that is missing from a table that EXISTS is a different answer from a table this
         // instance does not have: the names here are derived from the class definitions, so the rows
-        // the sweep cannot read are rows it expected to find. Reported, because `requires_key` would
-        // otherwise read zero for a container nobody looked at - which is the number the retired key
-        // is dropped on. A document table written before `checksum` existed is exactly that case.
+        // the sweep cannot read are rows it expected to find. Reported AND failed, because
+        // `requires_key` would otherwise read zero for a container nobody looked at - which is the
+        // number the retired key is dropped on. A document table written before `checksum` existed is
+        // exactly that case.
         foreach ([$target->column, $target->checksumColumn] as $column) {
             if ($column !== null && !$this->hasColumn($target->table, $column)) {
-                $report->skip(
+                $report->unscanned(
                     $target->container,
                     $target->table . '.' . $column,
                     'the table has no such column, so its values could not be read'
@@ -681,9 +842,24 @@ class KeyRotationSweeper
         $report->add('values', $target->container, array_sum($result->keysBefore));
         $report->add('current', $target->container, $result->current);
         $report->add('rewritten', $target->container, $written ? $result->rewritten : 0);
+
+        // `left_with_older_key` counted for a column container as well, in the unit its other counts
+        // are in: VALUES here, payloads for the two payload containers {@see self::sweepPayload()}.
+        // Read off the same per-key state `requires_key` is, so the two columns agree - a dry run that
+        // names a value as still requiring the retired key says it is left with it too, where it used
+        // to report a non-zero `left` for versions and 0 for all six column containers in the one
+        // situation. A row whose value could not be read at all counts as left whatever its key ids
+        // say, which is how a payload counts a failure {@see PayloadRewriter::failed()}.
+        $older = 0;
         foreach ($written ? $result->keysAfter : $result->keysBefore as $keyId => $count) {
             $report->require((string) $keyId, $target->container, $count);
+
+            if ((string) $keyId !== $report->currentKeyId) {
+                $older += $count;
+            }
         }
+
+        $report->add('left', $target->container, $failure !== null ? max($older, 1) : $older);
     }
 
     /**
@@ -824,6 +1000,53 @@ class KeyRotationSweeper
         );
 
         return in_array(strtolower($column), $this->columns[$table], true);
+    }
+
+    /**
+     * The tables this schema holds, read once per run.
+     *
+     * Asked of `information_schema` like {@see self::hasColumn()} and {@see self::getPrimaryKey()}
+     * beside it, and read for the whole schema at once because discovery asks it about tables that
+     * are NOT there - which of a class's container tables exist is the fact that says whether a
+     * definition nobody could build has data behind it.
+     *
+     * @return list<string>
+     *
+     * @throws Exception
+     */
+    private function tables(): array
+    {
+        if ($this->tables !== null) {
+            return $this->tables;
+        }
+
+        $tables = $this->db->fetchFirstColumn(
+            'SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()'
+        );
+
+        // An instance with no table at all is not a thing: this is a connection that cannot see its
+        // schema, and every target would then read as a table this instance does not have - a whole
+        // sweep reporting zeros for containers it never looked at. Thrown rather than reported,
+        // because nothing was read and nothing was written.
+        if ($tables === []) {
+            throw new Exception('the schema of this connection holds no table, so nothing could be swept');
+        }
+
+        return $this->tables = array_map(static fn (mixed $name): string => (string) $name, $tables);
+    }
+
+    /**
+     * @throws Exception
+     */
+    private function tableExists(string $table): bool
+    {
+        foreach ($this->tables() as $name) {
+            if (strcasecmp($name, $table) === 0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -973,6 +1196,10 @@ class KeyRotationSweeper
             'retired_key_ids' => $report->retiredKeyIds,
             'rewritten' => $summary['rewritten'],
             'skipped' => $summary['skipped_count'],
+            // the auditor reading this entry back is asking what the run covered, and a run whose
+            // discovery was incomplete counted an unknown part of the instance {@see SweepReport::unscanned()}
+            'discovery_complete' => $summary['discovery_complete'],
+            'unscanned' => $report->unscanned,
             'failed' => $report->failed,
             'exposure_window' => ['from' => $from, 'to' => date('Y-m-d')],
         ];

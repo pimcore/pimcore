@@ -15,15 +15,25 @@ to the instance.
 2. Set `PIMCORE_ENCRYPTION_DATA_KEYS=<new>,<old>` (the old key is `pimcore.encryption.secret` or the previous first key). From
    now on everything is written under the new key and everything written under the old one still reads.
 3. Look first: `bin/console pimcore:encryption:rotate --dry-run --json` writes nothing and reports the encrypted-field
-   definitions, the values and payloads that hold ciphertext and, per key and container, how many values still need it.
-4. Run `bin/console pimcore:encryption:rotate`. It rewrites in place, without saving any element: no modification date moves
-   and no version is added. It can be stopped and started again at any point; a value that is under the new key already is
-   left alone.
-5. Read the report. The old key can be removed from the ring once its count is zero for **every** container: `object`,
-   `localizedfield`, `fieldcollection`, `objectbrick`, `block`, `classificationstore`, `version` and `recyclebin`.
+   definitions, the values and payloads that hold ciphertext, how many of them a run would leave with an older key and,
+   per key and container, how many values still need it.
+4. Back up the database, the version storage and the recycle bin storage, and know how you would restore them. The sweep
+   rewrites ciphertext in place and there is no undo: a payload is rewritten through the ordinary version write
+   (`VersionStorageAdapterInterface::save()`, the one every version save goes through), which is not atomic, and where a
+   save touches one payload this sweep touches every one of them.
+5. Run `bin/console pimcore:encryption:rotate`, in a process that has the same `var/classes` as the application. A process
+   that cannot build a class definition cannot read that class's values; the run reports every definition and table it
+   could not read and exits non-zero rather than counting them as zero. The sweep rewrites in place, without saving any
+   element: no modification date moves and no version is added. It can be stopped and started again at any point; a value
+   that is under the new key already is left alone.
+6. Read the report. The old key can be removed from the ring once its count is zero for **every** container: `object`,
+   `localizedfield`, `fieldcollection`, `objectbrick`, `block`, `classificationstore`, `version` and `recyclebin` — and
+   only on a run whose report says `discovery_complete`. A definition or a table reported as **not scanned** was never read, so
+   its container reports no count at all instead of a zero, and the command exits non-zero: a container nobody looked at
+   cannot be told from one that holds nothing.
    A payload the sweep could not verify is left untouched, named in the output and in the journal, and makes the command exit
-   non-zero. A definition that is malformed (a field without a delegate, a Classification Store key without a delegate) is
-   skipped and counted, and the values under it keep needing their key.
+   non-zero as well. A definition that is malformed (a field without a delegate, a Classification Store key without a
+   delegate) is read but not rewritten: it is skipped and counted, and the values under it keep needing their key.
 
 Keys are never passed on the command line. They come from the environment, or from a file given with `--keys-file`
 that only its owner may read (`chmod 600`); the file is refused by name otherwise. A file replaces the ring of the

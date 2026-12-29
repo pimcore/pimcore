@@ -1014,6 +1014,146 @@ class EncryptedFieldContainersTest extends ModelTestCase
         $this->assertSame('object', $missing[0]['container']);
     }
 
+    /**
+     * The same answer one level up, where the whole class is what could not be read.
+     *
+     * `(new ClassDefinition\Listing())->load()` returns the classes that BUILD and drops the rest -
+     * its Dao keeps only the truthy models and ClassDefinition::getById() logs at info and answers null
+     * for a row of `classes` whose `var/classes` file is missing or unbuildable. So that class was
+     * never walked, never skipped and never counted: every one of its containers reported zero values
+     * requiring the retired key while the ciphertext sat untouched, and that zero is the number the key
+     * is dropped on. A console container without the `var/classes` volume and a deploy that regenerates
+     * it and misses a file are both this state.
+     */
+    public function testAClassTheListingCouldNotBuildIsReportedRatherThanCountedAsZero(): void
+    {
+        $this->ring($this->old);
+        $object = $this->makeObject('definition-aside');
+        $before = $this->storedBytes($object->getId());
+        $file = ClassDefinition::getByName('encryptedContainers')->getDefinitionFile();
+        $aside = $file . '.aside';
+
+        $this->ring($this->new, $this->old);
+        $this->assertTrue(rename($file, $aside), 'the definition file has to be moved aside');
+        $tester = new CommandTester(new RotateEncryptionKeyCommand($this->sweeper(), $this->provider()));
+
+        try {
+            // the definition file cache invalidates itself on the file's mtime; the runtime cache,
+            // which the Listing's Dao reads first, is cleared here
+            RuntimeCache::clear();
+            $exit = $tester->execute(['--journal' => $this->journal(), '--json' => true]);
+        } finally {
+            rename($aside, $file);
+            RuntimeCache::clear();
+        }
+
+        $summary = json_decode($tester->getDisplay(), true, 512, JSON_THROW_ON_ERROR);
+        $oldId = $summary['retired_key_ids'][0];
+
+        $this->assertNotSame(0, $exit, 'a run whose discovery was incomplete must not exit 0');
+        $this->assertFalse($summary['discovery_complete']);
+        $this->assertSame($before, $this->storedBytes($object->getId()), 'no value of that class was read or written');
+
+        // every table of it this instance HAS is named, cross-checked against information_schema
+        $unscanned = implode(' ', array_column($summary['unscanned'], 'name'));
+        foreach (['object_store_', 'object_localized_data_', 'object_collection_', 'object_brick_store_', 'object_classificationstore_'] as $table) {
+            $this->assertStringContainsString($table, $unscanned);
+        }
+        $this->assertStringContainsString('could not be built', (string) json_encode($summary['unscanned']));
+
+        // and the one thing it must not answer with: a container nobody looked at has no count
+        foreach (self::SIX as $container) {
+            $this->assertNull($summary['requires_key'][$oldId][$container->value], $container->value);
+        }
+
+        $this->assertSame($this->expectedPlains(), $this->plains($object->getId()));
+    }
+
+    /**
+     * The second site of that shape: FieldcollectionDefinition::getByKey() and
+     * ObjectbrickDefinition::getByKey() answer null when the definition file is not there, which the
+     * walk passed over in silence - a deploy that regenerates `var/classes` and misses one brick is the
+     * ordinary way into it. The class itself still builds, so only that container is unanswered and the
+     * other five are swept as usual.
+     */
+    public function testABrickDefinitionThatCouldNotBeBuiltIsReportedRatherThanCountedAsZero(): void
+    {
+        $this->ring($this->old);
+        $object = $this->makeObject('brick-aside');
+        $before = $this->storedBytes($object->getId());
+        $file = DataObject\Objectbrick\Definition::getByKey('EncryptedContainersBrick')->getDefinitionFile();
+        $aside = $file . '.aside';
+
+        $this->ring($this->new, $this->old);
+        $this->assertTrue(rename($file, $aside), 'the brick definition file has to be moved aside');
+
+        try {
+            RuntimeCache::clear();
+            $report = $this->sweeper()->sweep(journalPath: $this->journal())->toArray();
+        } finally {
+            rename($aside, $file);
+            RuntimeCache::clear();
+        }
+
+        $oldId = $report['retired_key_ids'][0];
+        $after = $this->storedBytes($object->getId());
+
+        $this->assertFalse($report['discovery_complete']);
+        $this->assertStringContainsString(
+            'object_brick_store_EncryptedContainersBrick_',
+            implode(' ', array_column($report['unscanned'], 'name'))
+        );
+        $this->assertNull($report['requires_key'][$oldId]['objectbrick']);
+        $this->assertSame($before['brick'], $after['brick'], 'the brick value was never read');
+
+        // the class builds, so the other five containers are swept and answer with a number
+        $this->assertSame(5, $this->sumOf($report['rewritten']));
+        $this->assertSame(0, $report['requires_key'][$oldId]['object']);
+        $this->assertNotSame($before['plain'], $after['plain']);
+
+        $this->assertSame($this->expectedPlains(), $this->plains($object->getId()));
+    }
+
+    /**
+     * `left_with_older_key` answers for every container, not for payloads alone. It used to be added in
+     * sweepPayload() only, so one dry run reported a non-zero `left` for versions and recyclebin and 0
+     * for all six column containers in the identical situation - while `requires_key` named the very
+     * same values beside it.
+     */
+    public function testADryRunReportsEveryValueItWouldLeaveWithTheRetiredKey(): void
+    {
+        $this->ring($this->old);
+        $object = $this->makeObject('left-per-container');
+        $this->recycle($object);
+
+        $this->ring($this->new, $this->old);
+        $dry = $this->sweeper()->sweep(dryRun: true)->toArray();
+        $oldId = $dry['retired_key_ids'][0];
+
+        $this->assertSame(6, $this->sumOf($dry['left_with_older_key']));
+        $this->assertGreaterThanOrEqual(1, $dry['left_with_older_key']['version']);
+        $this->assertGreaterThanOrEqual(1, $dry['left_with_older_key']['recyclebin']);
+
+        // the two columns say the same thing about the six: what a value still requires is what it is
+        // left with when the run writes nothing
+        foreach (self::SIX as $container) {
+            $this->assertSame(
+                $dry['requires_key'][$oldId][$container->value],
+                $dry['left_with_older_key'][$container->value],
+                $container->value
+            );
+        }
+
+        $report = $this->sweeper()->sweep(journalPath: $this->journal())->toArray();
+
+        $this->assertSame(6, $this->sumOf($report['rewritten']));
+        $this->assertSame(0, $this->sumOf($report['left_with_older_key']), 'a run that rewrote them leaves nothing');
+        $this->assertSame(0, $report['left_with_older_key']['recyclebin']);
+
+        $this->ring($this->new);
+        $this->assertSame($this->expectedPlains(), $this->plains($object->getId()));
+    }
+
     public function testEachRunAppendsOneJournalEntry(): void
     {
         $this->ring($this->old);

@@ -134,7 +134,19 @@ class RotateEncryptionKeyCommand extends AbstractCommand
                     $summary['left_with_older_key'][$container]
                 ));
             }
+            // What was not scanned at all is every bit a skip and is counted as one, so it is named here
+            // instead of in the skip list rather than twice over: it is the one kind of skip that
+            // invalidates the counts below, and it reads as an error.
+            $unscanned = [];
+            foreach ($summary['unscanned'] as $gap) {
+                $unscanned[] = $gap['name'];
+                $output->writeln(sprintf('<error>not scanned %s %s: %s</error>', $gap['container'], $gap['name'], $gap['reason']));
+            }
             foreach ($summary['skipped'] as $skipped) {
+                if (in_array($skipped['name'], $unscanned, true)) {
+                    continue;
+                }
+
                 $output->writeln(sprintf('<comment>skipped %s %s: %s</comment>', $skipped['container'], $skipped['name'], $skipped['reason']));
             }
             foreach ($summary['failed'] as $failed) {
@@ -142,6 +154,14 @@ class RotateEncryptionKeyCommand extends AbstractCommand
             }
             if ($summary['journal_error'] !== null) {
                 $output->writeln(sprintf('<error>%s</error>', $summary['journal_error']));
+            }
+            if (!$summary['discovery_complete']) {
+                // the counts are printed under it rather than withheld: what WAS swept is still what
+                // the operator has to read, and the containers nobody looked at report no number at all
+                $output->writeln(
+                    '<error>Discovery was incomplete. The containers named above as not scanned report no'
+                    . ' count below, and a retired key must not be removed on the counts that are there.</error>'
+                );
             }
             foreach ($summary['requires_key'] as $keyId => $counts) {
                 $output->writeln(sprintf('values still requiring key %s: %s', $keyId, json_encode($counts, JSON_THROW_ON_ERROR)));
