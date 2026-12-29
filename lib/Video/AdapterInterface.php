@@ -28,7 +28,10 @@ interface AdapterInterface
     public function save(): bool;
 
     /**
-     * @param int|float|null $timeOffset position in seconds, fractions of a second are supported
+     * @param int|float|null $timeOffset position in seconds. If there is no frame left at a position given as float,
+     *                                   the frame at its full second is saved instead.
+     *
+     * @return bool whether an image has been saved
      */
     public function saveImage(string $file, int|float|null $timeOffset = null): bool;
 

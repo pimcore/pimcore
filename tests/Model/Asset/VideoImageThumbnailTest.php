@@ -17,8 +17,11 @@ use Pimcore\File;
 use Pimcore\Model\Asset;
 use Pimcore\Tests\Support\Test\ModelTestCase;
 use Pimcore\Tests\Support\Util\TestHelper;
+use Pimcore\Tool\Console;
 use Pimcore\Tool\Storage;
+use Pimcore\Video;
 use Pimcore\Video\Adapter\Ffmpeg;
+use ReflectionProperty;
 use Symfony\Component\Process\Process;
 
 /**
@@ -45,9 +48,22 @@ final class VideoImageThumbnailTest extends ModelTestCase
 {
     private const PLACEHOLDER = '/bundles/pimcorecore/img/filetype-not-supported.svg';
 
+    /**
+     * 1x1 pixel
+     */
+    private const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+    private ?string $fakeFfmpeg = null;
+
     protected function tearDown(): void
     {
         TestHelper::clearThumbnailConfigurations();
+
+        if ($this->fakeFfmpeg !== null) {
+            $this->setFfmpegExecutable(null);
+            unlink($this->fakeFfmpeg);
+            $this->fakeFfmpeg = null;
+        }
 
         parent::tearDown();
     }
@@ -181,16 +197,13 @@ final class VideoImageThumbnailTest extends ModelTestCase
 
     public function testStoredPreviewPositionIsExtractedWithSubSecondPrecision(): void
     {
-        $this->skipUnlessFfmpegIsAvailable();
+        $this->useFakeFfmpeg();
 
         $asset = $this->createVideoWithPreviewPosition(1.5);
         $path = $this->previewImage($asset)->getPath(['deferredAllowed' => false, 'frontend' => false]);
 
         $this->assertStringContainsString('~-~time-1500ms.', $path);
-
-        $originalImage = $this->readOriginalImage($asset, 'time_1500ms.png');
-        $this->assertSame($this->extractFrame($asset, '1.5'), $originalImage);
-        $this->assertNotSame($this->extractFrame($asset, '1'), $originalImage);
+        $this->assertStringEndsWith('frame@1.5', $this->readOriginalImage($asset, 'time_1500ms.png'));
     }
 
     /**
@@ -198,7 +211,7 @@ final class VideoImageThumbnailTest extends ModelTestCase
      */
     public function testDeferredThumbnailIsDeliveredWithSubSecondPrecision(): void
     {
-        $this->skipUnlessFfmpegIsAvailable();
+        $this->useFakeFfmpeg();
 
         $asset = $this->createVideoWithPreviewPosition(1.5);
         $path = $this->previewImage($asset, true)->getPath(['frontend' => false]);
@@ -211,10 +224,45 @@ final class VideoImageThumbnailTest extends ModelTestCase
 
         // the image is stored under the requested path, so the next request is answered from the storage
         $this->assertTrue(Storage::get('thumbnail')->fileExists($path));
-        $this->assertSame(
-            $this->extractFrame($asset, '1.5'),
-            $this->readOriginalImage($asset, 'time_1500ms.png')
-        );
+        $this->assertStringEndsWith('frame@1.5', $this->readOriginalImage($asset, 'time_1500ms.png'));
+    }
+
+    /**
+     * The position has to be found in front of the high-resolution suffix, second 1 used to be delivered instead.
+     *
+     * @dataProvider highResolutionProvider
+     */
+    public function testDeferredHighResolutionThumbnailIsDeliveredAtItsPosition(
+        float|int $position,
+        string $expectedSuffix,
+        string $expectedOriginalImage,
+        string $expectedFrame
+    ): void {
+        $this->useFakeFfmpeg();
+
+        $asset = $this->createVideoWithPreviewPosition($position);
+        $config = clone TestHelper::createThumbnailConfigurationScaleByWidth();
+        $config->setHighResolution(2);
+
+        $path = $asset->getImageThumbnail($config)->getPath(['frontend' => false]);
+        $this->assertStringContainsString($expectedSuffix, $path);
+
+        Storage::get('asset_cache')->delete($this->originalImagePath($asset, $expectedOriginalImage));
+
+        $this->assertNotNull(Asset\Service::getStreamedResponseByUri($path));
+        $this->assertSame([$expectedOriginalImage], $this->listOriginalImages($asset));
+        $this->assertStringEndsWith($expectedFrame, $this->readOriginalImage($asset, $expectedOriginalImage));
+    }
+
+    /**
+     * @return array<string, array{float|int, string, string, string}>
+     */
+    public static function highResolutionProvider(): array
+    {
+        return [
+            'sub-second position' => [1.5, '~-~time-1500ms@2x.', 'time_1500ms.png', 'frame@1.5'],
+            'full second' => [2, '~-~time-2@2x.', 'time_2.png', 'frame@2'],
+        ];
     }
 
     /**
@@ -223,7 +271,7 @@ final class VideoImageThumbnailTest extends ModelTestCase
      */
     public function testMadeUpSubSecondPositionInUrlDeliversTheStoredPosition(): void
     {
-        $this->skipUnlessFfmpegIsAvailable();
+        $this->useFakeFfmpeg();
 
         $asset = $this->createVideoWithPreviewPosition(1.5);
         $path = $this->previewImage($asset, true)->getPath(['frontend' => false]);
@@ -241,14 +289,14 @@ final class VideoImageThumbnailTest extends ModelTestCase
      */
     public function testWholeSecondPositionKeepsItsFilename(int|float|string $position): void
     {
-        $this->skipUnlessFfmpegIsAvailable();
+        $this->useFakeFfmpeg();
 
         $asset = $this->createVideoWithPreviewPosition($position);
         $path = $this->previewImage($asset)->getPath(['deferredAllowed' => false, 'frontend' => false]);
 
         $this->assertStringContainsString('~-~time-2.', $path);
         $this->assertSame(['time_2.png'], $this->listOriginalImages($asset));
-        $this->assertSame($this->extractFrame($asset, '2'), $this->readOriginalImage($asset, 'time_2.png'));
+        $this->assertStringEndsWith('frame@2', $this->readOriginalImage($asset, 'time_2.png'));
     }
 
     /**
@@ -265,7 +313,7 @@ final class VideoImageThumbnailTest extends ModelTestCase
 
     public function testExplicitTimeOffsetWinsOverStoredPreviewPosition(): void
     {
-        $this->skipUnlessFfmpegIsAvailable();
+        $this->useFakeFfmpeg();
 
         $asset = $this->createVideoWithPreviewPosition(1.5);
         $thumbnail = $asset->getImageThumbnail(TestHelper::createThumbnailConfigurationScaleByWidth(), 2);
@@ -276,32 +324,141 @@ final class VideoImageThumbnailTest extends ModelTestCase
         );
     }
 
-    public function testStoredPreviewPositionIsRoundedToMilliseconds(): void
+    /**
+     * Rounding up could move the position behind the frame shown in the player, or to the next full second. There
+     * may be no frame left in the video then.
+     *
+     * @dataProvider roundedPositionProvider
+     */
+    public function testStoredPreviewPositionIsRoundedDownToMilliseconds(float $position, string $expectedName): void
     {
-        $this->skipUnlessFfmpegIsAvailable();
+        $this->useFakeFfmpeg();
 
-        $asset = $this->createVideoWithPreviewPosition(1.234567);
+        $asset = $this->createVideoWithPreviewPosition($position);
         $path = $this->previewImage($asset)->getPath(['deferredAllowed' => false, 'frontend' => false]);
 
-        $this->assertStringContainsString('~-~time-1235ms.', $path);
+        $this->assertStringContainsString('~-~time-' . $expectedName . '.', $path);
+    }
+
+    /**
+     * @return array<string, array{float, string}>
+     */
+    public static function roundedPositionProvider(): array
+    {
+        return [
+            'more than half a millisecond' => [1.234567, '1234ms'],
+            'just before a full second' => [0.999999, '999ms'],
+            'exact milliseconds not representable as float' => [1.001, '1001ms'],
+        ];
     }
 
     /**
      * The player reports the duration as its position when the video has ended. There is no frame left to extract
      * then, cutting the position to the full second used to hide that.
+     *
+     * @dataProvider positionBehindLastFrameProvider
      */
-    public function testPreviewPositionAtTheEndOfTheVideoFallsBackToTheFullSecond(): void
+    public function testPreviewPositionBehindTheLastFrameFallsBackToTheFullSecond(
+        float $lastFrame,
+        float $position,
+        string $expectedOriginalImage,
+        string $expectedFrame
+    ): void {
+        $this->useFakeFfmpeg($lastFrame);
+
+        $asset = $this->createVideoWithPreviewPosition($position);
+        $path = $this->previewImage($asset)->getPath(['deferredAllowed' => false, 'frontend' => false]);
+
+        $this->assertNotSame(self::PLACEHOLDER, $path);
+        $this->assertStringEndsWith($expectedFrame, $this->readOriginalImage($asset, $expectedOriginalImage));
+    }
+
+    /**
+     * @return array<string, array{float, float, string, string}>
+     */
+    public static function positionBehindLastFrameProvider(): array
+    {
+        return [
+            'end of the video' => [3.12, 3.320454, 'time_3320ms.png', 'frame@3'],
+            'just before a full second' => [0.9, 0.999999, 'time_999ms.png', 'frame@0'],
+        ];
+    }
+
+    /**
+     * The image of another position must not be stored just because FFmpeg failed, e.g. because of a timeout.
+     */
+    public function testFailedExtractionDoesNotFallBackToTheFullSecond(): void
+    {
+        $this->useFakeFfmpeg(failingPosition: '1.5');
+
+        $asset = $this->createVideoWithPreviewPosition(1.5);
+        $path = $this->previewImage($asset)->getPath(['deferredAllowed' => false, 'frontend' => false]);
+
+        $this->assertSame(self::PLACEHOLDER, $path);
+        $this->assertSame([], $this->listOriginalImages($asset));
+    }
+
+    /**
+     * The tests above use a stand-in for FFmpeg, this one makes sure that FFmpeg really behaves like it.
+     */
+    public function testFfmpegExtractsTheFrameAtTheStoredPreviewPosition(): void
     {
         $this->skipUnlessFfmpegIsAvailable();
 
-        $asset = $this->createVideoWithPreviewPosition(3.320454);
-        $path = $this->previewImage($asset)->getPath(['deferredAllowed' => false, 'frontend' => false]);
+        $asset = $this->createVideoWithPreviewPosition(1.5);
+        $this->previewImage($asset)->getPath(['deferredAllowed' => false, 'frontend' => false]);
 
-        $this->assertStringContainsString('~-~time-3320ms.', $path);
-        $this->assertSame(
-            $this->extractFrame($asset, '3'),
-            $this->readOriginalImage($asset, 'time_3320ms.png')
-        );
+        $originalImage = $this->readOriginalImage($asset, 'time_1500ms.png');
+        $this->assertSame($this->extractFrame($asset, '1.5'), $originalImage);
+        $this->assertNotSame($this->extractFrame($asset, '1'), $originalImage);
+
+        $asset = $this->createVideoWithPreviewPosition(3.320454);
+        $this->previewImage($asset)->getPath(['deferredAllowed' => false, 'frontend' => false]);
+
+        $this->assertSame($this->extractFrame($asset, '3'), $this->readOriginalImage($asset, 'time_3320ms.png'));
+    }
+
+    /**
+     * Replaces the FFmpeg executable, so that the tests also run without FFmpeg. Like FFmpeg, the stand-in exits
+     * successfully without writing an image if there is no frame at or after the position. The images it writes are
+     * valid and end with the requested position ("frame@1.5").
+     */
+    private function useFakeFfmpeg(float $lastFrame = 3.12, string $failingPosition = 'none'): void
+    {
+        $script = <<<'SH'
+            #!/bin/sh
+            while [ $# -gt 1 ]; do
+                if [ "$1" = '-ss' ]; then position=$2; fi
+                shift
+            done
+            if [ "$position" = '%s' ]; then exit 1; fi
+            if awk "BEGIN { exit !($position > %s) }"; then exit 0; fi
+            echo '%s' | base64 -d > "$1"
+            printf 'frame@%%s' "$position" >> "$1"
+            SH;
+
+        $this->fakeFfmpeg = File::getLocalTempFilePath('sh');
+        file_put_contents($this->fakeFfmpeg, sprintf($script, $failingPosition, $lastFrame, self::PNG));
+        chmod($this->fakeFfmpeg, 0700);
+
+        $this->setFfmpegExecutable($this->fakeFfmpeg);
+    }
+
+    /**
+     * @param string|null $path null looks FFmpeg up again
+     */
+    private function setFfmpegExecutable(?string $path): void
+    {
+        $executableCache = new ReflectionProperty(Console::class, 'executableCache');
+        $executables = $executableCache->getValue();
+        unset($executables['ffmpeg']);
+        if ($path !== null) {
+            $executables['ffmpeg'] = $path;
+        }
+        $executableCache->setValue(null, $executables);
+
+        (new ReflectionProperty(Video::class, 'defaultAdapterInstance'))->setValue(null, null);
+        (new ReflectionProperty(Video::class, 'defaultAdapterUnavailable'))->setValue(null, false);
     }
 
     private function createVideoWithPreviewPosition(int|float|string $position): Asset\Video

@@ -186,8 +186,8 @@ final class ImageThumbnail implements ImageThumbnailInterface
     }
 
     /**
-     * The explicitly requested time offset wins over the preview position stored on the asset, which is rounded to
-     * milliseconds. Without either, the frame after a third of the video is used.
+     * The explicitly requested time offset wins over the preview position stored on the asset, which is rounded
+     * down to milliseconds. Without either, the frame after a third of the video is used.
      *
      * @return int|float seconds, an integer if it is a full second
      */
@@ -202,7 +202,9 @@ final class ImageThumbnail implements ImageThumbnailInterface
             return (int) ceil($asset->getDuration() / 3);
         }
 
-        $timeOffset = round((float) $previewPosition, 3);
+        // Never round up: FFmpeg takes the first frame at or after the offset, so it could skip the picked frame, or
+        // reach the next full second. The inner rounding only removes the float error of the multiplication.
+        $timeOffset = floor(round((float) $previewPosition * 1000, 6)) / 1000;
         $fullSecond = (int) $timeOffset;
 
         return $timeOffset === (float) $fullSecond ? $fullSecond : $timeOffset;
@@ -241,14 +243,8 @@ final class ImageThumbnail implements ImageThumbnailInterface
         }
 
         $converter->load($asset->getLocalFile());
-        $imageSaved = $converter->saveImage($tempFile, $timeOffset);
-        if (!$imageSaved && is_float($timeOffset)) {
-            // a position at the very end of the video can be behind its last frame
-            $imageSaved = $converter->saveImage($tempFile, (int) $timeOffset);
-        }
-
         // an adapter may report success without having written the image
-        if (!$imageSaved || !is_file($tempFile)) {
+        if (false === $converter->saveImage($tempFile, $timeOffset) || !is_file($tempFile)) {
             Logger::info('Creation of image thumbnail for video ' . $asset->getRealFullPath() . ' failed.');
 
             return false;
