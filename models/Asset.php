@@ -688,6 +688,12 @@ class Asset extends Element\AbstractElement
                 // assuming a prior revert has not been done.
                 $failureEvent = new AssetEvent($this, $parameters);
                 $failureEvent->setArgument('exception', $e);
+
+                // update() registers this instance, which has the values that were not saved (e.g. the new path)
+                if ($this->getId() && RuntimeCache::isRegistered(self::getCacheKey($this->getId()))) {
+                    RuntimeCache::getInstance()->offsetUnset(self::getCacheKey($this->getId()));
+                }
+
                 if ($isUpdate) {
                     $this->dispatchEvent($failureEvent, AssetEvents::POST_UPDATE_FAILURE);
                 } else {
@@ -2104,8 +2110,13 @@ class Asset extends Element\AbstractElement
     {
         try {
             $storage->move($oldPath, $this->getRealFullPath());
-        } catch (UnableToMoveFile) {
-            // expected on storages without native directory rename - covered by the fallback below
+        } catch (UnableToMoveFile $e) {
+            // expected for folders on storages without native directory rename - covered by the fallback below.
+            // There is no fallback for a single file: when it is still at the old path, the move has failed and
+            // the new path must not be saved. A file that is not there (anymore) does not prevent a rename
+            if (!$this instanceof Folder && $storage->fileExists($oldPath)) {
+                throw $e;
+            }
         }
 
         if ($this->isStorageOperationQueueEnabled()) {
