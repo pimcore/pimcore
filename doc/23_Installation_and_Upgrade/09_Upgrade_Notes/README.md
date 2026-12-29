@@ -2,6 +2,14 @@
 
 ## Pimcore 2026.4.1
 
+### [Translations] Invalid translation domains are rejected
+
+`Translation::setDomain()`, `Translation::getByKey()` and `Translation::getByKeyLocalized()` now throw an
+`\InvalidArgumentException` for a domain that is not a registered translation domain (`messages`, `admin` or one of
+`pimcore.translations.domains`) or that contains characters other than letters, digits and underscores. No database
+query runs for such a domain, and the translation table name is now always quoted in the queries. Configured domains
+with other characters (for example a hyphen) have to be renamed.
+
 ### [Twig] Sandboxed templates cannot call static model methods
 
 Sandboxed templates (for example mail subjects and bodies) can no longer call static methods of models on a model
