@@ -59,6 +59,15 @@ The `$timeOffset` parameter of the internal `Pimcore\Video\AdapterInterface::sav
 `Pimcore\Video\Adapter\Ffmpeg::saveImage()` is now `int|float|null` instead of `?int`. If you implement or override this
 method, adapt the parameter type.
 
+### [Workflow] Notification labels fall back to the `studio` domain
+
+The transition and workflow labels of workflow notifications (in-app notification, mail subject and the bundled mail
+template) are translated in the `admin` domain first and fall back to the `studio` domain, so Studio-only installs can
+define them in `studio.<locale>.yaml`. An `admin` translation still wins. Mail templates and mail documents receive the
+translated labels as the new parameters `actionLabel` and `workflowLabel`; the existing parameters are unchanged. A
+custom `NotificationEmailService::getNotificationEmailParameters()` override that omits the new parameters keeps the
+previous `admin`-only translation in the bundled template.
+
 ### [Workflow] Notification mails without the classic admin UI
 
 A workflow transition with `notificationSettings` and the `mail` channel now sends its notification mail in an
