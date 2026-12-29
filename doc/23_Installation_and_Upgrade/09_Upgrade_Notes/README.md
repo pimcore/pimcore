@@ -46,6 +46,13 @@ Pimcore does not throttle failed WebDAV logins itself, as the `pimcore_webdav` f
 `config/packages/security.yaml`. It is recommended to add `login_throttling` to that firewall, see
 [Accessing Assets via WebDAV](../../02_Assets/03_Accessing_Assets_via_WebDAV.md#login-throttling).
 
+### [Workflow] Notification mails without the classic admin UI
+
+A workflow transition with `notificationSettings` and the `mail` channel now sends its notification mail in an
+installation without the classic admin UI (`pimcore/admin-ui-classic-bundle`). The link to the element uses the route
+`pimcore_admin_login_deeplink`, which only the classic admin UI registers; without it, no mail was sent at all. The mail
+is now sent without the link in that case. Installations with the classic admin UI are unaffected.
+
 ## Pimcore 2026.4.0
 
 ### [Assets] Image thumbnail callback options only accept closures
