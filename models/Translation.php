@@ -15,6 +15,7 @@ namespace Pimcore\Model;
 
 use Doctrine\DBAL\Exception\TableNotFoundException;
 use Exception;
+use InvalidArgumentException;
 use Pimcore;
 use Pimcore\Cache;
 use Pimcore\Cache\RuntimeCache;
@@ -172,9 +173,38 @@ final class Translation extends AbstractModel
         return $this->domain;
     }
 
+    /**
+     * @throws InvalidArgumentException if the domain is not a registered translation domain
+     */
     public function setDomain(string $domain): void
     {
-        $this->domain = !empty($domain) ? $domain : self::DOMAIN_DEFAULT;
+        $domain = !empty($domain) ? $domain : self::DOMAIN_DEFAULT;
+        self::assertValidDomain($domain);
+        $this->domain = $domain;
+    }
+
+    /**
+     * The domain becomes part of a database table name, so only registered domains
+     * consisting of letters, digits and underscores are accepted.
+     *
+     * @throws InvalidArgumentException
+     */
+    private static function assertValidDomain(string $domain): void
+    {
+        if (preg_match('/^[a-zA-Z0-9_]+$/D', $domain) !== 1) {
+            throw new InvalidArgumentException(
+                'Invalid translation domain: only letters, digits and underscores are allowed.'
+            );
+        }
+
+        $registeredDomains = array_unique(array_merge(
+            [self::DOMAIN_DEFAULT, self::DOMAIN_ADMIN],
+            self::getRegisteredDomains()
+        ));
+
+        if (!in_array($domain, $registeredDomains, true)) {
+            throw new InvalidArgumentException(sprintf('Translation domain "%s" is not registered.', $domain));
+        }
     }
 
     public function getUserOwner(): ?int
@@ -234,9 +264,15 @@ final class Translation extends AbstractModel
      *
      *
      * @throws Exception
+     * @throws InvalidArgumentException if the domain is not a registered translation domain
      */
     public static function getByKey(string $id, string $domain = self::DOMAIN_DEFAULT, bool $create = false, bool $returnIdIfEmpty = false, ?array $languages = null): ?static
     {
+        // an empty domain falls back to the default domain in setDomain()
+        if (!empty($domain)) {
+            self::assertValidDomain($domain);
+        }
+
         $cacheKey = 'translation_' . $id . '_' . $domain;
         if ($domain !== self::DOMAIN_ADMIN && is_array($languages)) {
             $cacheKey .= '_' . implode('-', $languages);
@@ -304,6 +340,7 @@ final class Translation extends AbstractModel
      * @param bool $returnIdIfEmpty - returns $id if no translation is available
      *
      * @throws Exception
+     * @throws InvalidArgumentException if the domain is not a registered translation domain
      */
     public static function getByKeyLocalized(string $id, string $domain = self::DOMAIN_DEFAULT, bool $create = false, bool $returnIdIfEmpty = false, ?string $language = null): ?string
     {
