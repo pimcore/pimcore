@@ -688,6 +688,12 @@ class Asset extends Element\AbstractElement
                 // assuming a prior revert has not been done.
                 $failureEvent = new AssetEvent($this, $parameters);
                 $failureEvent->setArgument('exception', $e);
+
+                // update() registers this instance, which has the values that were not saved (e.g. the new path)
+                if ($this->getId()) {
+                    RuntimeCache::set(self::getCacheKey($this->getId()), null);
+                }
+
                 if ($isUpdate) {
                     $this->dispatchEvent($failureEvent, AssetEvents::POST_UPDATE_FAILURE);
                 } else {

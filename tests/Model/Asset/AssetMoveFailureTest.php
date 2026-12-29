@@ -56,6 +56,11 @@ class AssetMoveFailureTest extends ModelTestCase
 
         $this->assertSame(
             $oldPath,
+            Asset::getById($asset->getId())->getRealFullPath(),
+            'the instance with the rejected path is not in the runtime cache anymore'
+        );
+        $this->assertSame(
+            $oldPath,
             Asset::getById($asset->getId(), ['force' => true])->getRealFullPath(),
             'the asset keeps the path at which its file still is'
         );
