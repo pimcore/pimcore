@@ -1217,10 +1217,54 @@ class EncryptedFieldContainersTest extends ModelTestCase
         $display = $tester->getDisplay();
 
         $this->assertSame(0, $exit, 'a table whose class is gone is advisory and must not fail the run');
-        $this->assertStringContainsString('matched no class and were not scanned', $display);
+        // one table reads as one table: the line is counted, so it is also pluralised
+        $this->assertStringContainsString('1 table matched no class and was not scanned', $display);
         $this->assertStringContainsString($orphan, $display, 'the operator decides on it, so it is named');
         // and the counts the retirement decision is taken on are still answered, not blanked
         $this->assertStringContainsString('"objectbrick":0', $display);
+
+        $this->assertSame($this->expectedPlains(), $this->plains($object->getId()));
+    }
+
+    /**
+     * The same advisory, for a class that is gone from `classes` altogether.
+     *
+     * An orphan `object_store_<id>` reaches this state by the one route an orphan brick table reaches
+     * it by - {@see \Pimcore\Model\DataObject\ClassDefinition\Dao::delete()} drops the object tables,
+     * the brick tables and the collection tables together, so neither survives a clean delete - and it
+     * holds ciphertext a retired key reads just as readily. It went unmentioned while the brick table
+     * beside it was named, because the orphan pass read a brick-and-collection prefix list rather than
+     * the whole container family {@see KeyRotationSweeper::containerTablePatterns()}.
+     */
+    public function testAnObjectStoreTableWhoseClassIsGoneIsNamedWithoutFailingTheRun(): void
+    {
+        $this->ring($this->old);
+        $object = $this->makeObject('object-store-without-a-class');
+        $classId = ClassDefinition::getByName('encryptedContainers')->getId();
+        $db = Db::get();
+        // lower cased and asserted on by name, for the reason the brick case above gives
+        $orphan = 'object_store_gone' . bin2hex(random_bytes(4));
+        $db->executeStatement(sprintf('CREATE TABLE %s LIKE object_store_%s', $orphan, $classId));
+
+        $this->ring($this->new, $this->old);
+        $tester = new CommandTester(new RotateEncryptionKeyCommand($this->sweeper(), $this->provider()));
+
+        try {
+            $exit = $tester->execute(['--journal' => $this->journal(), '--json' => true]);
+        } finally {
+            $db->executeStatement('DROP TABLE ' . $orphan);
+        }
+
+        $summary = json_decode($tester->getDisplay(), true, 512, JSON_THROW_ON_ERROR);
+
+        $this->assertSame(0, $exit, 'a table whose class is gone is advisory and must not fail the run');
+        $this->assertTrue(
+            $summary['discovery_complete'],
+            'nothing the walk expected to read is missing: the class itself is gone'
+        );
+        $this->assertContains($orphan, $summary['tables_without_class']);
+        // and the counts the retirement decision is taken on are still answered, not blanked
+        $this->assertSame(0, $summary['requires_key'][$summary['retired_key_ids'][0]]['object']);
 
         $this->assertSame($this->expectedPlains(), $this->plains($object->getId()));
     }

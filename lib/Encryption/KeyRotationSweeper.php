@@ -58,6 +58,16 @@ class KeyRotationSweeper
      */
     private const CS_ENCRYPTABLE_KEY_TYPES = [self::CS_KEY_TYPE, 'multiValue'];
 
+    /**
+     * Tables that read as a container table by name and hold no ciphertext: the query layer of a
+     * container. An encrypted field has no query column at all ({@see EncryptedField} is
+     * `ResourcePersistenceAwareInterface` and not its query counterpart), so the sweep is right never
+     * to read one, and neither cross-check names one.
+     *
+     * @var list<string>
+     */
+    private const QUERY_TABLE_PREFIXES = ['object_brick_localized_query_'];
+
     /** @var array<string, list<string>> */
     private array $primaryKeys = [];
 
@@ -301,7 +311,9 @@ class KeyRotationSweeper
      * named and counted as an advisory that does not touch the exit code
      * {@see SweepReport::noClassForTable()} - the ciphertext in it is still readable by whoever holds
      * the retired key and a copy of the database, and this report is where an operator decides that key
-     * can be dropped, so the decision is left with them rather than taken here.
+     * can be dropped, so the decision is left with them rather than taken here. That half is asked of
+     * the whole container family and not of the two kinds parsed here
+     * {@see self::reportTablesOfNoClass()}, so an `object_store_<id>` is named like a brick table is.
      *
      * @param array<ClassDefinition> $classes what the Listing returned
      * @param array<string, string> $classRows class id => name, as `classes` holds them
@@ -317,15 +329,13 @@ class KeyRotationSweeper
 
         $classIds = array_map(static fn (int|string $id): string => (string) $id, array_keys($classRows));
 
+        $this->reportTablesOfNoClass($classIds, $report);
+
         foreach ($this->tables() as $table) {
             $parsed = $this->parseContainerTable($table, $classIds);
-            if ($parsed === null) {
-                continue;
-            }
-
-            if ($parsed['classId'] === null) {
-                $report->noClassForTable($table);
-
+            if ($parsed === null || $parsed['classId'] === null) {
+                // a table behind no class of this instance is answered by the pass above, for every
+                // container family and not for these two alone
                 continue;
             }
 
@@ -347,9 +357,14 @@ class KeyRotationSweeper
             $reading = $parsed['readings'][0];
             $report->unscanned(
                 $reading['container'],
+                // The container word is printed from the SweepContainer beside this name, by every
+                // caller of unscanned() {@see RotateEncryptionKeyCommand}, so the name must not repeat
+                // it: a leading `$parsed['type']` here read `not scanned objectbrick objectbrick
+                // Dimensions of class CAR`. The three other names built for unscanned() start at
+                // `class ...` or at a table, which is why the format string is the command's and the
+                // duplicate is fixed here. The type is still said in full in the reason below.
                 sprintf(
-                    '%s %s of class %s (%s) %s',
-                    $parsed['type'],
+                    '%s of class %s (%s) %s',
                     $reading['key'],
                     $parsed['classId'],
                     $built[$parsed['classId']],
@@ -380,10 +395,7 @@ class KeyRotationSweeper
      * returned, the likelier first, and EITHER one being declared answers for the table: the two cannot
      * be told apart from the name, and a declared reading means the walk reached it.
      *
-     * Query tables are not container tables here. `object_brick_localized_query_*` holds the query
-     * layer of a brick's localized fields, and an encrypted field has no query column at all
-     * ({@see EncryptedField} is `ResourcePersistenceAwareInterface` and not its query counterpart), so
-     * no ciphertext is in one and the sweep is right never to read it.
+     * Query tables are not container tables here {@see self::QUERY_TABLE_PREFIXES}.
      *
      * @param list<string> $classIds every class id of this instance, built or not
      *
@@ -393,9 +405,12 @@ class KeyRotationSweeper
      */
     private function parseContainerTable(string $table, array $classIds): ?array
     {
+        if ($this->isQueryTable($table)) {
+            return null;
+        }
+
         $prefixes = [
             'object_brick_store_' => ['objectbrick', SweepContainer::ObjectBrick],
-            'object_brick_localized_query_' => null,
             'object_brick_localized_' => ['objectbrick', SweepContainer::LocalizedField],
             'object_collection_' => ['fieldcollection', SweepContainer::FieldCollection],
         ];
@@ -403,10 +418,6 @@ class KeyRotationSweeper
         foreach ($prefixes as $prefix => $what) {
             if (stripos($table, $prefix) !== 0) {
                 continue;
-            }
-
-            if ($what === null) {
-                return null;
             }
 
             [$type, $container] = $what;
@@ -456,17 +467,7 @@ class KeyRotationSweeper
      */
     private function containerTables(string $classId): array
     {
-        $id = preg_quote($classId, '/');
-        // ordered: a container's localized table matches that container's own pattern as well
-        $patterns = [
-            '/^object_store_' . $id . '$/i' => SweepContainer::Object,
-            '/^object_localized_data_' . $id . '$/i' => SweepContainer::LocalizedField,
-            '/^object_brick_localized_.+_' . $id . '$/i' => SweepContainer::LocalizedField,
-            '/^object_collection_.+_localized_' . $id . '$/i' => SweepContainer::LocalizedField,
-            '/^object_brick_store_.+_' . $id . '$/i' => SweepContainer::ObjectBrick,
-            '/^object_collection_.+_' . $id . '$/i' => SweepContainer::FieldCollection,
-            '/^object_classificationstore_(data|doc)_' . $id . '$/i' => SweepContainer::ClassificationStore,
-        ];
+        $patterns = $this->containerTablePatterns(preg_quote($classId, '/'));
 
         $tables = [];
         foreach ($this->tables() as $table) {
@@ -480,6 +481,107 @@ class KeyRotationSweeper
         }
 
         return $tables;
+    }
+
+    /**
+     * The seven table patterns a class's ciphertext can sit in, as one list, with the class-id part of
+     * each left open.
+     *
+     * One list, because two cross-checks ask about the same family from opposite ends: with a class id
+     * spliced in, it answers "which tables does THIS class have" {@see self::containerTables()}; with
+     * every class id of the instance spliced in, the tables it does NOT match are the tables behind no
+     * class at all {@see self::reportTablesOfNoClass()}. A second list of prefixes for the second
+     * question is a list that drifts from this one, and did: the orphan advisory covered the brick and
+     * field collection families only, so a class deleted from `classes` outright left its
+     * `object_store_`, `object_localized_data_` and `object_classificationstore_` tables unmentioned.
+     *
+     * @param string $id a regex fragment matching the class id, NOT a class id - `preg_quote()` it, or
+     *                   build the alternation, in the caller
+     *
+     * @return array<string, SweepContainer> pattern => the container its rows are counted under;
+     *                                       ordered, because a container's localized table matches that
+     *                                       container's own pattern as well
+     */
+    private function containerTablePatterns(string $id): array
+    {
+        return [
+            '/^object_store_' . $id . '$/i' => SweepContainer::Object,
+            '/^object_localized_data_' . $id . '$/i' => SweepContainer::LocalizedField,
+            '/^object_brick_localized_.+_' . $id . '$/i' => SweepContainer::LocalizedField,
+            '/^object_collection_.+_localized_' . $id . '$/i' => SweepContainer::LocalizedField,
+            '/^object_brick_store_.+_' . $id . '$/i' => SweepContainer::ObjectBrick,
+            '/^object_collection_.+_' . $id . '$/i' => SweepContainer::FieldCollection,
+            '/^object_classificationstore_(data|doc)_' . $id . '$/i' => SweepContainer::ClassificationStore,
+        ];
+    }
+
+    /**
+     * Every container table whose class-id part matches no row of `classes`, named as an advisory.
+     *
+     * The accepted answer, and the reason it is only an advisory, is in
+     * {@see self::reportContainerTablesNobodyLookedAt()}: that class is gone, so the application will
+     * never read those rows again, but the retired key still reads the ciphertext in them and this
+     * report is where an operator decides that key can be dropped. So the table is named and counted,
+     * `discovery_complete` is left true and the exit code is left alone {@see SweepReport::noClassForTable()}.
+     *
+     * It covers the whole family rather than the two container kinds whose names can be parsed back
+     * into a key. `object_store_<id>` and `object_localized_data_<id>` of a deleted class reach it by
+     * exactly the same route as a brick table does and by no other:
+     * {@see \Pimcore\Model\DataObject\ClassDefinition\Dao::delete()} drops the object tables, the brick
+     * tables and the collection tables together, so none of these orphans survives a clean delete -
+     * each needs a partial delete, a hand-edited `classes` row, or a restore from an incomplete dump.
+     *
+     * @param list<string> $classIds every class id of this instance, built or not
+     *
+     * @throws Exception
+     */
+    private function reportTablesOfNoClass(array $classIds, SweepReport $report): void
+    {
+        $ofAnyClass = $this->containerTablePatterns('.+');
+        // `.+` would match a table of a class that IS here as readily, so what tells the two apart is
+        // the same family asked about every id `classes` holds. An instance with no class at all has
+        // no second set, and then every container table that exists is behind no class.
+        $ofThisInstance = $classIds === []
+            ? []
+            : $this->containerTablePatterns(
+                '(?:' . implode('|', array_map(static fn (string $id): string => preg_quote($id, '/'), $classIds)) . ')'
+            );
+
+        foreach ($this->tables() as $table) {
+            if ($this->isQueryTable($table)
+                || !$this->matchesAny($table, $ofAnyClass)
+                || $this->matchesAny($table, $ofThisInstance)
+            ) {
+                continue;
+            }
+
+            $report->noClassForTable($table);
+        }
+    }
+
+    /**
+     * @param array<string, SweepContainer> $patterns
+     */
+    private function matchesAny(string $table, array $patterns): bool
+    {
+        foreach (array_keys($patterns) as $pattern) {
+            if (preg_match($pattern, $table) === 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function isQueryTable(string $table): bool
+    {
+        foreach (self::QUERY_TABLE_PREFIXES as $prefix) {
+            if (stripos($table, $prefix) === 0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

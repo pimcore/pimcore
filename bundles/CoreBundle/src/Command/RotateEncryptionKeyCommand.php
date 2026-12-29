@@ -153,9 +153,12 @@ class RotateEncryptionKeyCommand extends AbstractCommand
             // their rows again - but the retired key still can, so they are named rather than passed
             // over in silence and the exit code is left alone.
             if ($summary['tables_without_class'] !== []) {
+                $count = count($summary['tables_without_class']);
                 $output->writeln(sprintf(
-                    '<comment>%d tables matched no class and were not scanned: %s</comment>',
-                    count($summary['tables_without_class']),
+                    '<comment>%d %s matched no class and %s not scanned: %s</comment>',
+                    $count,
+                    $count === 1 ? 'table' : 'tables',
+                    $count === 1 ? 'was' : 'were',
                     implode(', ', $summary['tables_without_class'])
                 ));
             }
