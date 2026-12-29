@@ -2,6 +2,14 @@
 
 ## Pimcore 2026.4.1
 
+### [Translations] Invalid translation domains are rejected
+
+`Translation::setDomain()`, `Translation::getByKey()` and `Translation::getByKeyLocalized()` now throw an
+`\InvalidArgumentException` for a domain that is not a registered translation domain (`messages`, `admin` or one of
+`pimcore.translations.domains`) or that contains characters other than letters, digits and underscores. No database
+query runs for such a domain, and the translation table name is now always quoted in the queries. Configured domains
+with other characters (for example a hyphen) have to be renamed.
+
 ### [Twig] Sandboxed templates cannot call static model methods
 
 Sandboxed templates (for example mail subjects and bodies) can no longer call static methods of models on a model
@@ -46,6 +54,13 @@ define them in `studio.<locale>.yaml`. An `admin` translation still wins. Mail t
 translated labels as the new parameters `actionLabel` and `workflowLabel`; the existing parameters are unchanged. A
 custom `NotificationEmailService::getNotificationEmailParameters()` override that omits the new parameters keeps the
 previous `admin`-only translation in the bundled template.
+
+### [Workflow] Notification mails without the classic admin UI
+
+A workflow transition with `notificationSettings` and the `mail` channel now sends its notification mail in an
+installation without the classic admin UI (`pimcore/admin-ui-classic-bundle`). The link to the element uses the route
+`pimcore_admin_login_deeplink`, which only the classic admin UI registers; without it, no mail was sent at all. The mail
+is now sent without the link in that case. Installations with the classic admin UI are unaffected.
 
 ## Pimcore 2026.4.0
 
