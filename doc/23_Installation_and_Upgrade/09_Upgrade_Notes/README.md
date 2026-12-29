@@ -46,6 +46,11 @@ Pimcore does not throttle failed WebDAV logins itself, as the `pimcore_webdav` f
 `config/packages/security.yaml`. It is recommended to add `login_throttling` to that firewall, see
 [Accessing Assets via WebDAV](../../02_Assets/03_Accessing_Assets_via_WebDAV.md#login-throttling).
 
+### [Core] The user loader forgets its user between messenger messages
+
+`Pimcore\Security\User\UserLoader` now implements `ResetInterface`. A messenger worker no longer carries the user of one
+message over to the next. A user set with `setUser()` in a worker has to be set for each message.
+
 ## Pimcore 2026.4.0
 
 ### [Assets] Image thumbnail callback options only accept closures
