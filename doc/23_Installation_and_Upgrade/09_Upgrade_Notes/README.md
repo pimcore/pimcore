@@ -46,6 +46,12 @@ Pimcore does not throttle failed WebDAV logins itself, as the `pimcore_webdav` f
 `config/packages/security.yaml`. It is recommended to add `login_throttling` to that firewall, see
 [Accessing Assets via WebDAV](../../02_Assets/03_Accessing_Assets_via_WebDAV.md#login-throttling).
 
+### [Assets] Failed moves of asset files are reported
+
+Renaming or moving a single asset now fails with a `League\Flysystem\UnableToMoveFile` exception, and the asset keeps
+its old path, when the storage could not move the file. Before, the error was ignored: the new path was saved although
+the file was still at the old one. Assets whose file does not exist in the storage can still be renamed.
+
 ### [Workflow] Notification mails without the classic admin UI
 
 A workflow transition with `notificationSettings` and the `mail` channel now sends its notification mail in an
