@@ -49,6 +49,8 @@ class TranslatorTest extends TestCase
             'fallback_key' => 'EN Fallback',
             'Text As Key' => 'EN Text',
             'text_params' => 'Text with %Param1% and %Param2%',
+            'indexed_params' => 'Action "%3$s" on %1$s (ID %2$s) in 2026',
+            'mixed_params' => 'Action %s on %name% in 2026',
             'count_key' => '%count% Count',
             'count_key_190' => 'This is a translated text generated from translator service, using count parameter to be replaced from passed parameters and having %count% characters to test text greater than 190 characters.',
             'count_plural_1' => '1 Item',
@@ -297,6 +299,24 @@ class TranslatorTest extends TestCase
                     '%Param2%' => 'Second Parameter',
                 ]
             )
+        );
+    }
+
+    public function testTranslateTextWithIndexedParams(): void
+    {
+        $this->translator->setLocale('en');
+        $this->assertEquals(
+            'Action "Submit" on Product /a1 (ID 42) in 2026',
+            $this->translator->trans('indexed_params', ['Product /a1', 42, 'Submit'])
+        );
+    }
+
+    public function testTranslateTextWithIndexedAndNamedParams(): void
+    {
+        $this->translator->setLocale('en');
+        $this->assertEquals(
+            'Action Submit on Product /a1 in 2026',
+            $this->translator->trans('mixed_params', ['Submit', '%name%' => 'Product /a1'])
         );
     }
 
