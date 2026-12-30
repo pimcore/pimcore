@@ -1082,18 +1082,19 @@ abstract class Data implements DataObject\ClassDefinition\Data\TypeDeclarationSu
 
         $defaultValue = $this->getDefaultValue();
 
-        // pre-existing behaviour: any truthy configured default qualifies
-        if (!empty($defaultValue)) {
-            return true;
-        }
-
         // Compound quantity-value fields (QuantityValue, InputQuantityValue) resolve their
-        // default from a value *and* a unit, and their isEmpty() only understands the value
-        // object, not the configured scalar - so a falsy-but-configured scalar is paired with
-        // the unit instead. The unit check mirrors doGetDefaultValue()'s own truthy check, so
-        // an empty-string unit (which it treats as "no unit") agrees here.
+        // default from a value *and* a unit, and checkValidity() requires both on a mandatory
+        // field - so only a default with both parts qualifies. Their isEmpty() only understands
+        // the value object, not the configured scalar, hence the null check on the value. The
+        // unit check mirrors doGetDefaultValue()'s own truthy check, so an empty-string unit
+        // (which it treats as "no unit") agrees here.
         if (method_exists($this, 'getDefaultUnit')) {
             return $defaultValue !== null && (bool) $this->getDefaultUnit();
+        }
+
+        // any truthy configured default qualifies
+        if (!empty($defaultValue)) {
+            return true;
         }
 
         // a type-aware emptiness check, so a default of 0 / false / '0' qualifies
