@@ -22,6 +22,7 @@ use Pimcore\Tests\Support\Test\TestCase;
 use Pimcore\Workflow\EventSubscriber\NotificationSubscriber;
 use Pimcore\Workflow\Notification\NotificationEmailService;
 use Pimcore\Workflow\Transition;
+use RuntimeException;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Exception\RouteNotFoundException;
 use Symfony\Component\Routing\RouterInterface;
@@ -144,6 +145,57 @@ class NotificationEmailServiceTest extends TestCase
         // parameters of a custom getNotificationEmailParameters() override without the new labels
         $legacy = $twig->render('notificationEmail.html.twig', $parameters);
         $this->assertStringContainsString('Product /path|42|submit_label@admin|workflow_label@admin', $legacy);
+    }
+
+    public function testRecipientsArePassedToTheTemplate(): void
+    {
+        $recipient = new User();
+        $recipient->setName('editor');
+        $recipient->setEmail('editor@example.com');
+
+        // the rendering is the last step before the mail is sent: capture the parameters and stop there
+        $renderedParameters = [];
+        $template = $this->createStub(EngineInterface::class);
+        $template->method('render')->willReturnCallback(
+            static function (string $name, array $parameters = []) use (&$renderedParameters): string {
+                $renderedParameters[] = $parameters;
+
+                throw new RuntimeException('stop before the mail is sent');
+            }
+        );
+
+        $service = new class($template, $this->createStub(RouterInterface::class), new IdentityTranslator()) extends NotificationEmailService {
+            public array $recipients = [];
+
+            protected function getNotificationUsersByName(array $users, array $roles, bool $includeAllUsers = false): array
+            {
+                return ['en' => $this->recipients];
+            }
+
+            protected function getNoteInfo(int $id): string
+            {
+                return '';
+            }
+        };
+        $service->recipients = [$recipient];
+
+        $subject = $this->createStub(Concrete::class);
+        $subject->method('getId')->willReturn(42);
+        $subject->method('getFullPath')->willReturn('/path');
+
+        $service->sendWorkflowEmailNotification(
+            ['editor'],
+            [],
+            $this->createStub(WorkflowInterface::class),
+            'Product',
+            $subject,
+            new Transition('submit', 'draft', 'review'),
+            NotificationSubscriber::MAIL_TYPE_TEMPLATE,
+            '@PimcoreCore/Workflow/NotificationEmail/notificationEmail.html.twig'
+        );
+
+        $this->assertCount(1, $renderedParameters);
+        $this->assertSame([$recipient], $renderedParameters[0]['recipients']);
     }
 
     /**
