@@ -54,10 +54,10 @@ class Dao extends Model\Dao\AbstractDao
     public function getByKey(string $key, ?array $languages = null): void
     {
         if (is_array($languages)) {
-            $sql = 'SELECT * FROM ' . $this->getDatabaseTableName() . ' WHERE `key` = :key
+            $sql = 'SELECT * FROM ' . $this->db->quoteIdentifier($this->getDatabaseTableName()) . ' WHERE `key` = :key
             AND `language` IN (:languages) ORDER BY `creationDate` ';
         } else {
-            $sql ='SELECT * FROM ' . $this->getDatabaseTableName() . ' WHERE `key` = :key ORDER BY `creationDate` ';
+            $sql ='SELECT * FROM ' . $this->db->quoteIdentifier($this->getDatabaseTableName()) . ' WHERE `key` = :key ORDER BY `creationDate` ';
         }
 
         $data = $this->db->fetchAllAssociative($sql,
@@ -121,7 +121,12 @@ class Dao extends Model\Dao\AbstractDao
                     'userOwner' => $this->model->getUserOwner(),
                     'userModification' => $this->model->getUserModification(),
                 ];
-                Helper::upsert($this->db, $this->getDatabaseTableName(), $data, $this->getPrimaryKey($this->getDatabaseTableName()));
+                Helper::upsert(
+                    $this->db,
+                    $this->db->quoteIdentifier($this->getDatabaseTableName()),
+                    $data,
+                    $this->getPrimaryKey($this->getDatabaseTableName())
+                );
             }
         }
     }
@@ -131,7 +136,7 @@ class Dao extends Model\Dao\AbstractDao
      */
     public function delete(): void
     {
-        $this->db->delete($this->getDatabaseTableName(), [$this->db->quoteIdentifier('key') => $this->model->getKey()]);
+        $this->db->delete($this->db->quoteIdentifier($this->getDatabaseTableName()), [$this->db->quoteIdentifier('key') => $this->model->getKey()]);
     }
 
     /**
@@ -140,7 +145,8 @@ class Dao extends Model\Dao\AbstractDao
      */
     public function getAvailableLanguages(): array
     {
-        return $this->db->fetchFirstColumn('SELECT DISTINCT `language` FROM ' . $this->getDatabaseTableName() . ';');
+        return $this->db->fetchFirstColumn('SELECT DISTINCT `language` FROM '
+            . $this->db->quoteIdentifier($this->getDatabaseTableName()) . ';');
     }
 
     /**
@@ -183,7 +189,9 @@ class Dao extends Model\Dao\AbstractDao
         try {
             $translationDomains = $this->model->getRegisteredDomains();
             if (in_array($domain, $translationDomains)) {
-                $this->db->fetchOne(sprintf('SELECT * FROM translations_%s LIMIT 1;', $domain));
+                $this->db->fetchOne(
+                    'SELECT * FROM ' . $this->db->quoteIdentifier(self::TABLE_PREFIX . $domain) . ' LIMIT 1;'
+                );
                 $isValid = true;
             }
         } catch (Exception $e) {
@@ -216,7 +224,7 @@ class Dao extends Model\Dao\AbstractDao
             throw new Exception('Domain is missing to create new translation domain');
         }
 
-        $this->db->executeQuery('CREATE TABLE IF NOT EXISTS `' . $table . "` (
+        $this->db->executeQuery('CREATE TABLE IF NOT EXISTS ' . $this->db->quoteIdentifier($table) . " (
                           `key` varchar(190) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT '',
                           `type` varchar(10) DEFAULT NULL,
                           `language` varchar(10) NOT NULL DEFAULT '',

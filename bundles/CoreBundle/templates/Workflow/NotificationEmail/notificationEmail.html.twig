@@ -1,6 +1,8 @@
 {# @var subjectType string #}
 {# @var subject AbstractElement #}
 {# @var action string #}
+{# @var actionLabel string #}
+{# @var workflowLabel string #}
 {# @var deeplink string #}
 {# @var note_description string #}
 {# @var translator \Symfony\Contracts\Translation\TranslatorInterface #}
@@ -12,7 +14,7 @@
     <meta charset="UTF-8">
 </head>
 <body>
-{{ translator.trans('workflow_change_email_notification_text', [subjectType ~ ' ' ~ subject.getFullPath(), subject.getId(), translator.trans(action, [], 'admin', lang), translator.trans(workflow.getName(), [], 'admin', lang)], 'admin', lang) }}<br>
+{{ translator.trans('workflow_change_email_notification_text', [subjectType ~ ' ' ~ subject.getFullPath(), subject.getId(), actionLabel|default(translator.trans(action, [], 'admin', lang)), workflowLabel|default(translator.trans(workflow.getName(), [], 'admin', lang))], 'admin', lang) }}<br>
 {% if deeplink|trim is not empty %}
     <a href="{{ deeplink }}" target="_blank">{{ translator.trans('workflow_change_email_notification_deeplink', [], 'admin', lang) }}</a><br>
 {% endif %}

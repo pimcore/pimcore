@@ -323,10 +323,11 @@ abstract class Adapter implements AdapterInterface
         $originalWidth = $this->getWidth();
         $originalHeight = $this->getHeight();
 
-        $widthPixel = (int) ceil($originalWidth * ($width / 100));
-        $heightPixel = (int) ceil($originalHeight * ($height / 100));
         $xPixel = (int) ceil($originalWidth * ($x / 100));
         $yPixel = (int) ceil($originalHeight * ($y / 100));
+        // Offset and size are rounded up separately, so a crop to the right or bottom edge would overshoot by 1 px.
+        $widthPixel = min((int) ceil($originalWidth * ($width / 100)), $originalWidth - $xPixel);
+        $heightPixel = min((int) ceil($originalHeight * ($height / 100)), $originalHeight - $yPixel);
 
         return $this->crop($xPixel, $yPixel, $widthPixel, $heightPixel);
     }

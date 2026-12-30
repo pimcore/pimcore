@@ -54,7 +54,10 @@ class PimcoreNotificationService extends AbstractNotificationService
             foreach ($recipients as $language => $recipientsPerLanguage) {
                 $title = $this->translator->trans(
                     'workflow_change_email_notification_subject',
-                    [$subjectType . ' ' . $subject->getFullPath(), $workflow->getName()],
+                    [
+                        $subjectType . ' ' . $subject->getFullPath(),
+                        $this->translateLabel($this->translator, $workflow->getName(), $language),
+                    ],
                     'admin',
                     $language
                 );
@@ -63,8 +66,8 @@ class PimcoreNotificationService extends AbstractNotificationService
                     [
                         $subjectType . ' ' . $subject->getFullPath(),
                         $subject->getId(),
-                        $this->translator->trans($transition->getLabel(), [], 'admin', $language),
-                        $this->translator->trans($workflow->getName(), [], 'admin', $language),
+                        $this->translateLabel($this->translator, $transition->getLabel(), $language),
+                        $this->translateLabel($this->translator, $workflow->getName(), $language),
                     ],
                     'admin',
                     $language
@@ -73,7 +76,7 @@ class PimcoreNotificationService extends AbstractNotificationService
                 $noteInfo = $this->getNoteInfo($subject->getId());
                 if ($noteInfo) {
                     $message .= "\n\n";
-                    $message .= $this->translator->trans('workflow_change_email_notification_note', [], 'admin') . "\n";
+                    $message .= $this->translator->trans('workflow_change_email_notification_note', [], 'admin', $language) . "\n";
                     $message .= $noteInfo;
                 }
 
