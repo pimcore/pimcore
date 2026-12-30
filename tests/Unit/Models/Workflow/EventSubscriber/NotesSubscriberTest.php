@@ -132,6 +132,37 @@ class NotesSubscriberTest extends TestCase
         });
     }
 
+    public function testRequiredCommentAbsentFromSubmittedDataFailsValidation(): void
+    {
+        $subscriber = $this->createSubscriber([], ' ');
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('workflow_notes_requred_field_message');
+
+        $subscriber->onWorkflowEnter($this->createCommentRequiredEvent());
+    }
+
+    public function testRequiredCommentPresentInSubmittedDataPassesValidation(): void
+    {
+        $subscriber = $this->createSubscriber([], 'Approved after review');
+
+        $subscriber->onWorkflowEnter($this->createCommentRequiredEvent());
+
+        $this->addToAssertionCount(1);
+    }
+
+    private function createCommentRequiredEvent(): Event
+    {
+        $transition = new Transition('close', 'open', 'closed', [
+            'notes' => [
+                'commentEnabled' => true,
+                'commentRequired' => true,
+            ],
+        ]);
+
+        return new Event($this->createStub(ElementInterface::class), new Marking(), $transition);
+    }
+
     private function getAdditionalDataForCheckbox(mixed $rawValue): mixed
     {
         return $this->getAdditionalDataForField(
@@ -163,13 +194,13 @@ class NotesSubscriberTest extends TestCase
     /**
      * @param array<string, mixed> $submittedFields
      */
-    private function createSubscriber(array $submittedFields): NotesSubscriber
+    private function createSubscriber(array $submittedFields, string $comment = ''): NotesSubscriber
     {
         $translator = $this->createMock(TranslatorInterface::class);
         $translator->method('trans')->willReturnArgument(0);
 
         $subscriber = new NotesSubscriber($translator);
-        $subscriber->setAdditionalData(['additional' => $submittedFields]);
+        $subscriber->setAdditionalData(['additional' => $submittedFields, 'notes' => $comment]);
 
         return $subscriber;
     }
