@@ -13,10 +13,9 @@ declare(strict_types=1);
 
 namespace Pimcore\Model\DataObject\ClassDefinition\Data;
 
-use Defuse\Crypto\Crypto;
-use Defuse\Crypto\Key;
 use Exception;
 use Pimcore;
+use Pimcore\Encryption\EncryptionKeyProvider;
 use Pimcore\Logger;
 use Pimcore\Model;
 use Pimcore\Model\DataObject;
@@ -85,12 +84,12 @@ class EncryptedField extends Data implements ResourcePersistenceAwareInterface, 
     private function encrypt(mixed $data, ?Model\DataObject\Concrete $object, array $params): ?string
     {
         if (!is_null($data)) {
-            $key = Pimcore::getContainer()->getParameter('pimcore.encryption.secret');
+            $provider = Pimcore::getContainer()->get(EncryptionKeyProvider::class);
 
             try {
-                $key = Key::loadFromAsciiSafeString($key);
+                $provider->getCurrentKey();
             } catch (Exception $e) {
-                throw new Exception('Could not find config "pimcore.encryption.secret". Please run "vendor/bin/generate-defuse-key" from command line and add the result to config/config.yaml');
+                throw new Exception('Could not load the data key from "PIMCORE_ENCRYPTION_DATA_KEYS" or "pimcore.encryption.secret". Please run "vendor/bin/generate-defuse-key" from command line and add the result to config/config.yaml');
             }
             // store it in raw binary mode to preserve space
             if ($this->delegate instanceof BeforeEncryptionMarshallerInterface || method_exists($this->delegate, 'marshalBeforeEncryption')) {
@@ -99,7 +98,7 @@ class EncryptedField extends Data implements ResourcePersistenceAwareInterface, 
 
             $rawBinary = (isset($params['asString']) && $params['asString']) ? false : true;
 
-            $data = Crypto::encrypt((string)$data, $key, $rawBinary);
+            $data = $provider->encrypt((string)$data, $rawBinary);
         }
 
         return $data;
@@ -112,10 +111,10 @@ class EncryptedField extends Data implements ResourcePersistenceAwareInterface, 
     {
         if ($data) {
             try {
-                $key = Pimcore::getContainer()->getParameter('pimcore.encryption.secret');
+                $provider = Pimcore::getContainer()->get(EncryptionKeyProvider::class);
 
                 try {
-                    $key = Key::loadFromAsciiSafeString($key);
+                    $provider->getRing();
                 } catch (Exception $e) {
                     if (!self::isStrictMode()) {
                         Logger::error('failed to load key');
@@ -129,7 +128,7 @@ class EncryptedField extends Data implements ResourcePersistenceAwareInterface, 
                 $rawBinary = (isset($params['asString']) && $params['asString']) ? false : true;
 
                 if (!(isset($params['skipDecryption']) && $params['skipDecryption'])) {
-                    $data = Crypto::decrypt($data, $key, $rawBinary);
+                    $data = $provider->decrypt($data, $rawBinary);
                 }
 
                 if ($this->delegate instanceof AfterDecryptionUnmarshallerInterface || method_exists($this->delegate, 'unmarshalAfterDecryption')) {

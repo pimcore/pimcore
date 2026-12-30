@@ -13,11 +13,10 @@ declare(strict_types=1);
 
 namespace Pimcore\DataObject\ClassificationstoreDataMarshaller;
 
-use Defuse\Crypto\Crypto;
-use Defuse\Crypto\Key;
 use Exception;
 use Pimcore;
 use Pimcore\Element\MarshallerService;
+use Pimcore\Encryption\EncryptionKeyProvider;
 use Pimcore\Logger;
 use Pimcore\Marshaller\MarshallerInterface;
 use Pimcore\Model\DataObject\ClassDefinition\Data\AfterDecryptionUnmarshallerInterface;
@@ -115,10 +114,10 @@ class EncryptedField implements MarshallerInterface
         if (!is_null($data)) {
             $object = $params['object'] ?? null;
 
-            $key = Pimcore::getContainer()->getParameter('pimcore.encryption.secret');
+            $provider = Pimcore::getContainer()->get(EncryptionKeyProvider::class);
 
             try {
-                $key = Key::loadFromAsciiSafeString($key);
+                $provider->getCurrentKey();
             } catch (Exception $e) {
                 throw new Exception('could not load key');
             }
@@ -131,7 +130,7 @@ class EncryptedField implements MarshallerInterface
                 $data = $delegateFd->marshalBeforeEncryption($data, $object, $params);
             }
 
-            $data = Crypto::encrypt((string)$data, $key);
+            $data = $provider->encrypt((string)$data);
         }
 
         return $data;
@@ -150,16 +149,16 @@ class EncryptedField implements MarshallerInterface
             $delegateFd = $fd->getDelegate();
 
             try {
-                $key = Pimcore::getContainer()->getParameter('pimcore.encryption.secret');
+                $provider = Pimcore::getContainer()->get(EncryptionKeyProvider::class);
 
                 try {
-                    $key = Key::loadFromAsciiSafeString($key);
+                    $provider->getRing();
                 } catch (Exception $e) {
                     throw new Exception('could not load key');
                 }
 
                 if (!(isset($params['skipDecryption']) && $params['skipDecryption'])) {
-                    $data = Crypto::decrypt($data, $key);
+                    $data = $provider->decrypt($data);
                 }
 
                 if ($delegateFd instanceof AfterDecryptionUnmarshallerInterface) {

@@ -77,7 +77,10 @@ final class RegistrationValidator
         if ($hashedInstanceId !== $this->getHashedInstanceIdentifier()) {
             throw new InvalidConfigurationException(
                 'Your hashed instance identifier does not match with your product key: ' .
-                $hashedInstanceId . ' vs ' . $this->getHashedInstanceIdentifier() . ";\n" . $pleaseRegisterMessage
+                $hashedInstanceId . ' vs ' . $this->getHashedInstanceIdentifier() . ";\n" .
+                'The instance secret (PIMCORE_ENCRYPTION_SECRET) or the instance identifier changed since the ' .
+                'product key was issued. This is not the data key (PIMCORE_ENCRYPTION_DATA_KEYS): rotating ' .
+                'the data key does not affect the product key.' . "\n" . $pleaseRegisterMessage
             );
         }
 

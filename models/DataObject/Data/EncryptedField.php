@@ -13,10 +13,9 @@ declare(strict_types=1);
 
 namespace Pimcore\Model\DataObject\Data;
 
-use Defuse\Crypto\Crypto;
-use Defuse\Crypto\Key;
 use Exception;
 use Pimcore;
+use Pimcore\Encryption\EncryptionKeyProvider;
 use Pimcore\Logger;
 use Pimcore\Model\DataObject\ClassDefinition\Data;
 use Pimcore\Model\DataObject\OwnerAwareFieldInterface;
@@ -71,8 +70,7 @@ class EncryptedField implements OwnerAwareFieldInterface
             $detached = [];
 
             try {
-                $key = Pimcore::getContainer()->getParameter('pimcore.encryption.secret');
-                $key = Key::loadFromAsciiSafeString($key);
+                $provider = Pimcore::getContainer()->get(EncryptionKeyProvider::class);
                 $data = $this->plain;
 
                 // An owner anywhere in the plaintext is a way out of the plaintext and into the
@@ -98,7 +96,7 @@ class EncryptedField implements OwnerAwareFieldInterface
 
                 $data = Serialize::serialize($data);
 
-                $data = Crypto::encrypt($data, $key, true);
+                $data = $provider->encrypt($data, true);
                 $this->encrypted = $data;
             } catch (Exception $e) {
                 Logger::error((string) $e);
@@ -280,10 +278,7 @@ class EncryptedField implements OwnerAwareFieldInterface
     {
         if ($this->encrypted) {
             try {
-                $key = Pimcore::getContainer()->getParameter('pimcore.encryption.secret');
-                $key = Key::loadFromAsciiSafeString($key);
-
-                $data = Crypto::decrypt($this->encrypted, $key, true);
+                $data = Pimcore::getContainer()->get(EncryptionKeyProvider::class)->decrypt($this->encrypted, true);
 
                 $data = Serialize::unserialize($data, true);
 
