@@ -300,6 +300,21 @@ class Dao extends Model\Element\Dao
     }
 
     /**
+     * Reads the persisted path and locks the row of the asset until the end of the transaction. Unlike
+     * getCurrentFullPath(), it throws when the path cannot be read. null means that the asset is not persisted.
+     *
+     * @internal
+     *
+     * @throws Exception
+     */
+    public function getCurrentFullPathForUpdate(): ?string
+    {
+        $path = $this->db->fetchOne('SELECT CONCAT(`path`, filename) FROM assets WHERE id = ? FOR UPDATE', [$this->model->getId()]);
+
+        return $path === false ? null : $path;
+    }
+
+    /**
      * Checks whether at least one version exists for this asset.
      *
      * Acquires the row lock of the asset first (like getVersionCountForUpdate()), so that concurrent saves of the

@@ -12,6 +12,7 @@
 
 namespace Pimcore\Model;
 
+use Error;
 use Exception;
 use InvalidArgumentException;
 use League\Flysystem\FilesystemException;
@@ -24,6 +25,7 @@ use Pimcore\Asset\StorageQueue\FrontendPathResolver;
 use Pimcore\Cache;
 use Pimcore\Cache\RuntimeCache;
 use Pimcore\Config;
+use Pimcore\Db;
 use Pimcore\Event\AssetEvents;
 use Pimcore\Event\FrontendEvents;
 use Pimcore\Event\Model\Asset\ResolveMimeTypeEvent;
@@ -54,6 +56,7 @@ use Pimcore\SystemSettingsConfig;
 use Pimcore\Tool;
 use Pimcore\Tool\Serialize;
 use Pimcore\Tool\Storage;
+use RuntimeException;
 use stdClass;
 use Symfony\Component\EventDispatcher\GenericEvent;
 use Symfony\Component\Filesystem\Filesystem;
@@ -549,6 +552,11 @@ class Asset extends Element\AbstractElement
         $isUpdate = false;
         $differentOldPath = null;
         $updatedChildren = [];
+        // the paths are set as long as files can be at the new path, but the new path is not committed yet
+        /** @var string|null $movedFrom assigned by reference in the closures below */
+        $movedFrom = null;
+        /** @var string|null $movedTo assigned by reference in the closures below */
+        $movedTo = null;
 
         $this->retryableTransaction(
             beforeRetryables: function () use (&$parameters, &$isUpdate) {
@@ -588,7 +596,7 @@ class Asset extends Element\AbstractElement
                     }
                 }
             },
-            retryableFunc: function () use (&$parameters, &$isUpdate, &$differentOldPath, &$updatedChildren) {
+            retryableFunc: function () use (&$parameters, &$isUpdate, &$differentOldPath, &$updatedChildren, &$movedFrom, &$movedTo) {
                 if (!$isUpdate) {
                     $this->getDao()->create();
                 }
@@ -618,6 +626,9 @@ class Asset extends Element\AbstractElement
                     // finally move the actual assets themselves
                     // We do this last so that any prior errors don't require a rollback
                     // on potentially a remote service.
+                    // The paths are remembered before, as the storage can also fail after it has moved the files.
+                    $movedFrom = $oldPath;
+                    $movedTo = $this->getRealFullPath();
                     $this->moveDirectoryOnStorage($storage, $oldPath);
                 }
 
@@ -638,7 +649,10 @@ class Asset extends Element\AbstractElement
                     $this->closeStream(); // set stream to null, so that the source stream isn't used anymore after saving
                 }
             },
-            onCommit: function () use (&$parameters, &$isUpdate, &$differentOldPath, &$updatedChildren) {
+            onCommit: function () use (&$parameters, &$isUpdate, &$differentOldPath, &$updatedChildren, &$movedFrom, &$movedTo) {
+                // the new path is persisted, so a failure from here on must not move the files back
+                $movedFrom = $movedTo = null;
+
                 $additionalTags = [];
 
                 foreach ($updatedChildren as $assetId) {
@@ -683,9 +697,18 @@ class Asset extends Element\AbstractElement
                     $this->dispatchEvent($postEvent, AssetEvents::POST_ADD);
                 }
             },
-            onFailure: function ($e) use (&$parameters, &$isUpdate) {
-                // TODO: we should rollback any files that were moved here,
-                // assuming a prior revert has not been done.
+            onBeforeRetry: function (Throwable $e) use (&$movedFrom, &$movedTo) {
+                // Errors are neither retried nor passed to onFailure. Nothing is moved back before a retry: it finds
+                // the files at the new path, and reads new binary data from there
+                if ($e instanceof Error && $movedFrom !== null && $movedTo !== null) {
+                    $this->undoMoveOnStorage($movedTo, $movedFrom);
+                }
+            },
+            onFailure: function ($e) use (&$parameters, &$isUpdate, &$movedFrom, &$movedTo) {
+                if ($movedFrom !== null && $movedTo !== null) {
+                    $this->undoMoveOnStorage($movedTo, $movedFrom);
+                }
+
                 $failureEvent = new AssetEvent($this, $parameters);
                 $failureEvent->setArgument('exception', $e);
                 if ($isUpdate) {
@@ -2121,6 +2144,131 @@ class Asset extends Element\AbstractElement
         }
     }
 
+    /**
+     * Moves the files back to the path that is still stored in the database after a save failed.
+     *
+     * Never throws, as the reason why the save failed is what has to be reported to the caller.
+     */
+    private function undoMoveOnStorage(string $currentPath, string $originalPath): void
+    {
+        $isLockedInOwnTransaction = false;
+
+        try {
+            // The rollback released the lock on the row of this asset, so it is locked again until the files are back:
+            // another process must not save a different path meanwhile. In a transaction of the caller only the
+            // savepoint was rolled back, which keeps the lock
+            if (!Db::get()->isTransactionActive()) {
+                $this->beginTransaction();
+                $isLockedInOwnTransaction = true;
+            }
+
+            $this->moveBackToPersistedPath($currentPath, $originalPath);
+
+            if ($isLockedInOwnTransaction) {
+                $this->commit();
+            }
+        } catch (Throwable $e) {
+            Logger::crit(sprintf(
+                'Unable to move the files of asset %d back from %s to %s after a failed save, check at which path they are: %s',
+                $this->getId(),
+                $currentPath,
+                $originalPath,
+                $e->getMessage()
+            ));
+
+            if ($isLockedInOwnTransaction && Db::get()->isTransactionActive()) {
+                try {
+                    $this->rollBack();
+                } catch (Exception $rollbackException) {
+                    Logger::info((string) $rollbackException);
+                }
+            }
+        }
+    }
+
+    /**
+     * @throws Exception
+     * @throws FilesystemException
+     */
+    private function moveBackToPersistedPath(string $currentPath, string $originalPath): void
+    {
+        $persistedPath = $this->getDao()->getCurrentFullPathForUpdate();
+        if ($persistedPath === $currentPath) {
+            // the commit reached the database although it reported an error (e.g. a lost connection)
+            return;
+        }
+        if ($persistedPath !== $originalPath) {
+            throw new RuntimeException(sprintf('The path in the database is %s', $persistedPath ?? 'unknown'));
+        }
+
+        $storage = Storage::get('asset');
+        $isQueueEnabled = $this->isStorageOperationQueueEnabled();
+
+        if (!$this instanceof Folder) {
+            // never overwrite a file at the original path, and an asset can be without a file at all
+            if (!$storage->fileExists($originalPath) && $storage->fileExists($currentPath)) {
+                $storage->move($currentPath, $originalPath);
+            }
+
+            return;
+        }
+
+        if ($isQueueEnabled && $storage->directoryExists($originalPath)) {
+            // the folder was not moved physically: its queued move was rolled back together with the database
+            return;
+        }
+
+        try {
+            $storage->move($currentPath, $originalPath);
+        } catch (UnableToMoveFile) {
+            // expected on storages without native directory rename - covered by the fallback below
+        }
+
+        if (!$isQueueEnabled && $storage->directoryExists($currentPath)) {
+            $this->moveBackFileByFile($storage, $currentPath, $originalPath);
+        }
+    }
+
+    /**
+     * Unlike updateChildPaths(), files that were moved stay at the original path when another one cannot be moved.
+     *
+     * @throws FilesystemException
+     */
+    private function moveBackFileByFile(FilesystemOperator $storage, string $currentPath, string $originalPath): void
+    {
+        $isComplete = true;
+
+        // the list is read completely before the first move, as the moves change what is listed
+        foreach ($storage->listContents($currentPath, true)->toArray() as $child) {
+            if ($child->isFile()) {
+                $target = $originalPath . substr('/' . $child->path(), strlen($currentPath));
+                $isComplete = $this->moveBackFile($storage, $child->path(), $target) && $isComplete;
+            }
+        }
+
+        if ($isComplete) {
+            $storage->deleteDirectory($currentPath);
+        }
+    }
+
+    private function moveBackFile(FilesystemOperator $storage, string $source, string $target): bool
+    {
+        try {
+            $storage->move($source, $target);
+
+            return true;
+        } catch (FilesystemException $e) {
+            Logger::crit(sprintf(
+                'Unable to move %s back to %s, it has to be moved manually: %s',
+                $source,
+                $target,
+                $e->getMessage()
+            ));
+
+            return false;
+        }
+    }
+
     private function isStorageOperationQueueEnabled(): bool
     {
         return (bool) (Config::getSystemConfiguration('assets')['storage_operation_queue']['enabled'] ?? false);
@@ -2178,9 +2326,9 @@ class Asset extends Element\AbstractElement
                 return;
             }
 
-            // rollback moved files
+            // rollback moved files, a file that cannot be moved back must not keep the others from it
             foreach ($movedFiles as $src => $dest) {
-                $storage->move($src, $dest);
+                $this->moveBackFile($storage, $src, $dest);
             }
 
             // trigger database rollback
