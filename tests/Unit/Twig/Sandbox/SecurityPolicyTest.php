@@ -1491,4 +1491,158 @@ final class SecurityPolicyTest extends TestCase
         $this->assertContains('getvaluefromparent', $flat);
         $this->assertContains('getrelationdata', $flat);
     }
+
+    private function callableFixture(): object
+    {
+        return new class () {
+            public function plain(string $a): string
+            {
+                return $a;
+            }
+
+            public function withCallable(callable $c): void
+            {
+            }
+
+            public function withNullableCallable(?callable $c = null): void
+            {
+            }
+
+            public function withUnionCallable(string|callable $c): void
+            {
+            }
+
+            public function withClosure(\Closure $c): void
+            {
+            }
+        };
+    }
+
+    /**
+     * @return iterable<string, array{bool}>
+     */
+    public static function policyModeProvider(): iterable
+    {
+        yield 'default mode' => [false];
+        yield 'allowlist mode' => [true];
+    }
+
+    private function modePolicy(bool $allowlist, object $obj): SecurityPolicy
+    {
+        if ($allowlist) {
+            return new SecurityPolicy(allowedClasses: [$obj::class], hardBlockedMethodPatterns: []);
+        }
+
+        return new SecurityPolicy(
+            blockedClasses: self::defaultSandboxSecurityPolicyConfig()['blocked_classes'],
+            hardBlockedMethodPatterns: [],
+        );
+    }
+
+    /**
+     * @dataProvider policyModeProvider
+     */
+    public function testClosureMethodsAreRefused(bool $allowlist): void
+    {
+        $closure = fn ($x) => $x;
+        $policy = $this->modePolicy($allowlist, $closure);
+
+        foreach (['fromCallable', '__invoke', 'bindTo', 'call'] as $method) {
+            try {
+                $policy->checkMethodAllowed($closure, $method);
+                $this->fail('Closure::' . $method . ' must be refused');
+            } catch (SecurityNotAllowedMethodError) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    /**
+     * @dataProvider policyModeProvider
+     */
+    public function testMethodsTakingCallablesAreRefused(bool $allowlist): void
+    {
+        $obj = $this->callableFixture();
+        $policy = $this->modePolicy($allowlist, $obj);
+
+        foreach (['withCallable', 'withNullableCallable', 'withUnionCallable'] as $method) {
+            try {
+                $policy->checkMethodAllowed($obj, $method);
+                $this->fail($method . ' must be refused');
+            } catch (SecurityNotAllowedMethodError) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    /**
+     * @dataProvider policyModeProvider
+     */
+    public function testMethodsWithoutCallableParametersStayAllowed(bool $allowlist): void
+    {
+        $obj = $this->callableFixture();
+        $policy = $this->modePolicy($allowlist, $obj);
+
+        $policy->checkMethodAllowed($obj, 'plain');
+        $policy->checkMethodAllowed($obj, 'withClosure');
+        $this->addToAssertionCount(1);
+    }
+
+    public function testCarbonCallableMethodsAreRefusedButDateMethodsAllowed(): void
+    {
+        $date = new \Carbon\Carbon('2026-01-01');
+        $policy = $this->modePolicy(false, $date);
+
+        foreach (['macro', 'serializeUsing'] as $method) {
+            try {
+                $policy->checkMethodAllowed($date, $method);
+                $this->fail($method . ' must be refused');
+            } catch (SecurityNotAllowedMethodError) {
+                $this->addToAssertionCount(1);
+            }
+        }
+
+        $policy->checkMethodAllowed($date, 'format');
+        $policy->checkMethodAllowed($date, 'roundMinute');
+        $this->addToAssertionCount(1);
+    }
+
+    /**
+     * @dataProvider policyModeProvider
+     */
+    public function testUnserializeOnContainersIsRefused(bool $allowlist): void
+    {
+        foreach ([new ArrayObject(), new ArrayIterator([])] as $obj) {
+            $policy = $this->modePolicy($allowlist, $obj);
+            foreach (['unserialize', '__unserialize'] as $method) {
+                try {
+                    $policy->checkMethodAllowed($obj, $method);
+                    $this->fail($obj::class . '::' . $method . ' must be refused');
+                } catch (SecurityNotAllowedMethodError) {
+                    $this->addToAssertionCount(1);
+                }
+            }
+        }
+    }
+
+    public function testArrowFunctionTemplateCannotBuildCallables(): void
+    {
+        $config = self::defaultSandboxSecurityPolicyConfig();
+        $policy = new SecurityPolicy(
+            allowedTags: ['if'],
+            allowedFilters: ['filter', 'join'],
+            allowedFunctions: [],
+            blockedClasses: $config['blocked_classes'],
+        );
+        $twig = new \Twig\Environment(new \Twig\Loader\ArrayLoader([
+            'bad' => "{{ (x => x).fromCallable('strtoupper').__invoke('a') }}",
+            'good' => "{{ [1, 2, 3]|filter(x => x > 1)|join(',') }}",
+        ]), ['autoescape' => false]);
+        $twig->addExtension(new \Twig\Extension\SandboxExtension($policy, true));
+
+        $this->assertSame('2,3', $twig->render('good'));
+
+        $this->expectException(SecurityNotAllowedMethodError::class);
+        $twig->render('bad');
+    }
 }
