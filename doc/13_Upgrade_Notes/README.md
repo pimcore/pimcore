@@ -23,6 +23,7 @@
 
 ### [Workflow]
 - [Notifications] A workflow transition with `notificationSettings` and the `mail` channel now sends its notification mail in an installation without the classic admin UI (`pimcore/admin-ui-classic-bundle`). The link to the element is built with the route `pimcore_admin_login_deeplink`, which only the classic admin UI registers; without it, no mail was sent at all (the `RouteNotFoundException` was logged as `Error sending Workflow change notification email`). The mail is now sent without the link in that case. Installations with the classic admin UI are unaffected.
+- [Deprecation] `Pimcore\Workflow\Notification\NotificationEmailService`: overriding the protected methods `getHtmlBody()` or `getNotificationEmailParameters()` without an `array $recipients = []` parameter is deprecated. In Pimcore 2027.1 both methods get this parameter as last parameter, to pass the recipients (`Pimcore\Model\User[]`) to the notification email template. An override with the current signature then fails with a fatal error (`Declaration of ... must be compatible with ...`). Add `array $recipients = []` as last parameter to your override now, this is already compatible with the current signature.
 
 ## Pimcore 2026.4.0
 

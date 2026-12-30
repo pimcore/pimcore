@@ -75,6 +75,16 @@ installation without the classic admin UI (`pimcore/admin-ui-classic-bundle`). T
 `pimcore_admin_login_deeplink`, which only the classic admin UI registers; without it, no mail was sent at all. The mail
 is now sent without the link in that case. Installations with the classic admin UI are unaffected.
 
+### [Workflow] Overriding `NotificationEmailService` methods without the `$recipients` parameter is deprecated
+
+In Pimcore 2027.1 the protected methods `getHtmlBody()` and `getNotificationEmailParameters()` of
+`Pimcore\Workflow\Notification\NotificationEmailService` get an additional last parameter `array $recipients = []`,
+to pass the recipients (`Pimcore\Model\User[]`) to the notification email template. A subclass that overrides one of
+these methods with the current signature then fails with a fatal error (`Declaration of ... must be compatible with ...`).
+
+Overriding them without that parameter is therefore deprecated and triggers a deprecation notice. Add
+`array $recipients = []` as last parameter to your override now, this is already compatible with the current signature.
+
 ## Pimcore 2026.4.0
 
 ### [Assets] Image thumbnail callback options only accept closures

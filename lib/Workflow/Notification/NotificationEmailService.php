@@ -24,6 +24,9 @@ use Pimcore\Model\User;
 use Pimcore\Tool;
 use Pimcore\Workflow\EventSubscriber\NotificationSubscriber;
 use Pimcore\Workflow\Transition;
+use ReflectionMethod;
+use ReflectionNamedType;
+use ReflectionUnionType;
 use Symfony\Component\Routing\Exception\RouteNotFoundException;
 use Symfony\Component\Routing\RouterInterface;
 use Symfony\Component\Templating\EngineInterface;
@@ -49,6 +52,77 @@ class NotificationEmailService extends AbstractNotificationService
         $this->template = $template;
         $this->translator = $translator;
         $this->router = $router;
+
+        $this->triggerRecipientsParameterDeprecations();
+    }
+
+    /**
+     * Emits deprecation notices when subclasses override getHtmlBody() or
+     * getNotificationEmailParameters() without the `array $recipients = []` parameter.
+     * Both methods get this parameter in Pimcore 2027.1, an override with the current
+     * signature is then no longer compatible and fails with a fatal error.
+     */
+    private function triggerRecipientsParameterDeprecations(): void
+    {
+        foreach (['getHtmlBody' => 7, 'getNotificationEmailParameters' => 6] as $method => $position) {
+            $reflectionMethod = new ReflectionMethod($this, $method);
+            $declaringClass = $reflectionMethod->getDeclaringClass()->getName();
+
+            if ($declaringClass === self::class || $this->acceptsRecipientsParameter($reflectionMethod, $position)) {
+                continue;
+            }
+
+            trigger_deprecation(
+                'pimcore/pimcore',
+                '2026.4',
+                'Overriding %s::%s() without the "array $recipients = []" parameter is deprecated since Pimcore 2026.4 ' .
+                'and will fail with a fatal error in 2027.1, where the parameter is added to %s::%s(). ' .
+                'Add it as last parameter to the signature of the overriding method.',
+                $declaringClass,
+                $method,
+                self::class,
+                $method
+            );
+        }
+    }
+
+    /**
+     * Checks if the parameter at the given position (or a variadic parameter covering it)
+     * is compatible with the upcoming `array $recipients = []` parameter.
+     */
+    private function acceptsRecipientsParameter(ReflectionMethod $method, int $position): bool
+    {
+        $parameter = null;
+        foreach ($method->getParameters() as $candidate) {
+            if ($candidate->getPosition() === $position || ($candidate->isVariadic() && $candidate->getPosition() < $position)) {
+                $parameter = $candidate;
+
+                break;
+            }
+        }
+
+        if ($parameter === null || !$parameter->isOptional() || $parameter->isPassedByReference()) {
+            return false;
+        }
+
+        $type = $parameter->getType();
+        if ($type === null) {
+            return true;
+        }
+
+        $types = match (true) {
+            $type instanceof ReflectionNamedType => [$type],
+            $type instanceof ReflectionUnionType => $type->getTypes(),
+            default => [],
+        };
+
+        foreach ($types as $namedType) {
+            if ($namedType instanceof ReflectionNamedType && in_array($namedType->getName(), ['array', 'iterable', 'mixed'], true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
