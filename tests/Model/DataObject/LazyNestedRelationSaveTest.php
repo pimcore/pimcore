@@ -261,8 +261,13 @@ class LazyNestedRelationSaveTest extends ModelTestCase
     {
         $targets = $this->createTargets(2);
         $owner = $this->createOwner($container, $targets);
+        // field collections and object bricks check max. items on a draft too, as the fields of the object do
+        $maxItems = match ($container) {
+            self::FIELD_COLLECTION, self::OBJECT_BRICK => 2,
+            default => 1,
+        };
 
-        $this->withRelationSettings($container, true, 1, function () use ($owner, $targets): void {
+        $this->withRelationSettings($container, true, $maxItems, function () use ($owner, $targets): void {
             $object = $this->reloadAndChange($owner);
             $object->setOmitMandatoryCheck(true);
 

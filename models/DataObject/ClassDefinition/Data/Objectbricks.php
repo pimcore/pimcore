@@ -559,57 +559,55 @@ class Objectbricks extends Data implements CustomResourcePersistingInterface, Ty
                         $item->setFieldname($data->getFieldname());
                     }
 
-                    if (!$omitMandatoryCheck) {
-                        foreach ($collectionDef->getFieldDefinitions() as $fd) {
-                            if ($fd instanceof CalculatedValue) {
-                                // a calculated value is computed on read and never persisted from
-                                // user input, and CalculatedValue::checkValidity() is a no-op for
-                                // that reason. Calling the getter here would run the calculator
-                                // only to discard the result. Fieldcollections::checkValidity()
-                                // has skipped calculated values the same way since #3962.
-                                continue;
-                            }
+                    foreach ($collectionDef->getFieldDefinitions() as $fd) {
+                        if ($fd instanceof CalculatedValue) {
+                            // a calculated value is computed on read and never persisted from
+                            // user input, and CalculatedValue::checkValidity() is a no-op for
+                            // that reason. Calling the getter here would run the calculator
+                            // only to discard the result. Fieldcollections::checkValidity()
+                            // has skipped calculated values the same way since #3962.
+                            continue;
+                        }
 
-                            if ($fd instanceof AbstractRelations
-                                && $this->isUnloadedRelation($item, $fd)
-                                && UnloadedRelation::isValid(
-                                    $fd,
-                                    $item,
-                                    [],
-                                    $fd->getMandatory(),
-                                    DataObject::doGetInheritedValues($item->getObject()),
-                                    false
-                                )) {
-                                // a lazy loaded relation that was not read in this request cannot have been changed
-                                // by it (a setter marks it as loaded) and is not written either, see
-                                // Concrete::updateObject()
-                                continue;
-                            }
+                        if ($fd instanceof AbstractRelations
+                            && $this->isUnloadedRelation($item, $fd)
+                            && UnloadedRelation::isValid(
+                                $fd,
+                                $item,
+                                [],
+                                $fd->getMandatory() && !$omitMandatoryCheck,
+                                DataObject::doGetInheritedValues($item->getObject()),
+                                false
+                            )) {
+                            // a lazy loaded relation that was not read in this request cannot have been changed
+                            // by it (a setter marks it as loaded) and is not written either, see
+                            // Concrete::updateObject()
+                            continue;
+                        }
 
-                            $key = $fd->getName();
-                            $getter = 'get' . ucfirst($key);
+                        $key = $fd->getName();
+                        $getter = 'get' . ucfirst($key);
 
-                            try {
-                                $fd->checkValidity($item->$getter(), false, $params);
-                            } catch (Model\Element\ValidationException $ve) {
-                                if ($item->getObject()->getClass()->getAllowInherit() && $fd->supportsInheritance() && $fd->isEmpty($item->$getter())) {
-                                    //try again with parent data when inheritance is activated
-                                    try {
-                                        DataObject\Service::useInheritedValues(
-                                            true,
-                                            fn () => $fd->checkValidity($item->$getter(), $omitMandatoryCheck, $params)
-                                        );
-                                    } catch (Exception $e) {
-                                        if (!$e instanceof Model\Element\ValidationException) {
-                                            throw $e;
-                                        }
-                                        $violations[] = $this->addBrickContext($e, $fd, $collectionDef);
-                                        $validationExceptions[] = $e;
+                        try {
+                            $fd->checkValidity($item->$getter(), $omitMandatoryCheck, $params);
+                        } catch (Model\Element\ValidationException $ve) {
+                            if ($item->getObject()->getClass()->getAllowInherit() && $fd->supportsInheritance() && $fd->isEmpty($item->$getter())) {
+                                //try again with parent data when inheritance is activated
+                                try {
+                                    DataObject\Service::useInheritedValues(
+                                        true,
+                                        fn () => $fd->checkValidity($item->$getter(), $omitMandatoryCheck, $params)
+                                    );
+                                } catch (Exception $e) {
+                                    if (!$e instanceof Model\Element\ValidationException) {
+                                        throw $e;
                                     }
-                                } else {
-                                    $violations[] = $this->addBrickContext($ve, $fd, $collectionDef);
-                                    $validationExceptions[] = $ve;
+                                    $violations[] = $this->addBrickContext($e, $fd, $collectionDef);
+                                    $validationExceptions[] = $e;
                                 }
+                            } else {
+                                $violations[] = $this->addBrickContext($ve, $fd, $collectionDef);
+                                $validationExceptions[] = $ve;
                             }
                         }
                     }

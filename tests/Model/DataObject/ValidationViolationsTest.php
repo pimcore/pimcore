@@ -326,6 +326,46 @@ class ValidationViolationsTest extends ModelTestCase
         );
     }
 
+    public function testDraftSaveValidatesObjectBrickFields(): void
+    {
+        $object = $this->createObject();
+        $object->setPublished(false);
+        $brick = new Vv8846BrickB($object);
+        $brick->setBOptional(str_repeat('x', 191));
+        $object->getBricks()->setVv8846BrickB($brick);
+
+        $exception = $this->saveExpectingFailure($object);
+
+        $this->assertStringContainsString('[ bOptional ] is longer than 190 characters', $exception->getMessage());
+    }
+
+    public function testDraftSaveValidatesFieldCollectionFields(): void
+    {
+        $object = $this->createObject();
+        $object->setPublished(false);
+        $item = new Vv8846Fc();
+        $item->setFcMandatory(str_repeat('x', 191));
+        $object->setFc(new Fieldcollection([$item], 'fc'));
+
+        $exception = $this->saveExpectingFailure($object);
+
+        $this->assertStringContainsString('[ fcMandatory ] is longer than 190 characters', $exception->getMessage());
+    }
+
+    public function testDraftSaveSkipsTheMandatoryCheckOfObjectBrickAndFieldCollectionFields(): void
+    {
+        $object = $this->createObject();
+        $object->setPublished(false);
+        $brick = new Vv8846BrickA($object);
+        $this->fillBrickLocalized($brick);
+        $object->getBricks()->setVv8846BrickA($brick);
+        $object->setFc(new Fieldcollection([new Vv8846Fc()], 'fc'));
+
+        $object->save();
+
+        $this->assertNotNull($object->getId());
+    }
+
     public function testMandatoryClassificationstoreKey(): void
     {
         $object = $this->createObject();
