@@ -429,6 +429,8 @@ was passed as a string path and is used by other entries (see [Log Archival](#lo
 The Application Logger provides a helper method to log exceptions
 and implicitly create a `FileObject` from the exception:
 
+The optional related element can be a data object, an asset or a document.
+
 ```php
 <?php
 

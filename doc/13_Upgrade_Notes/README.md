@@ -2,6 +2,9 @@
 
 ## Pimcore 2027.1.0
 
+### [Application Logger]
+- [BC-Break] The `$relatedObject` parameter of `ApplicationLogger::logException()` and of the static `ApplicationLogger::logExceptionObject()` now accepts `Pimcore\Model\Asset` and `Pimcore\Model\Document` in addition to `Pimcore\Model\DataObject\AbstractObject`, like `setRelatedObject()` already does. A class that extends `ApplicationLogger` and overrides one of the two methods with the previous parameter type (`?AbstractObject`) fails with a fatal error; widen the parameter type of the override to `\Pimcore\Model\DataObject\AbstractObject|\Pimcore\Model\Document|\Pimcore\Model\Asset|null`.
+
 ### [Assets]
 - [BC break] `Pimcore\Model\Asset::saveVersion()` has a regular fourth parameter `array $parameters = []` now (it was an optional argument read via `func_get_arg()` since 2026.3.0). Classes overriding `saveVersion()` have to add it to their signature: `saveVersion(bool $setModificationDate = true, bool $saveOnlyVersion = true, ?string $versionNote = null, array $parameters = []): ?Version`, and pass it on to `parent::saveVersion()`. A non-array fourth argument now throws PHP's native `TypeError`.
 
