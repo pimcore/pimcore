@@ -1,5 +1,17 @@
 # Upgrade Notes
 
+## Pimcore 2027.1.0
+
+### [Workflow] `NotificationEmailService` methods got a `$recipients` parameter
+
+The protected methods `getHtmlBody()` and `getNotificationEmailParameters()` of
+`Pimcore\Workflow\Notification\NotificationEmailService` got an additional last parameter `array $recipients = []`.
+The recipients (`Pimcore\Model\User[]`) are passed to the notification email template as `recipients`.
+
+This is a BC break for subclasses: if you override one of these methods, add `array $recipients = []` as last
+parameter to your override, otherwise PHP fails with a fatal error (`Declaration of ... must be compatible with ...`).
+Overriding them without the parameter is deprecated since Pimcore 2026.4.1, where the parameter can already be added.
+
 ## Pimcore 2026.4.1
 
 ### [Translations] Invalid translation domains are rejected

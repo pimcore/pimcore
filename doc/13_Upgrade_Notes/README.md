@@ -31,6 +31,9 @@
   ```
   The tags provide the block as `_block`. `pimcore_count_block()` is unchanged. Search your templates and bundles for `pimcore_block(` before upgrading: a template that is not rendered during the upgrade fails only when it is first used.
 
+### [Workflow]
+- [BC-Break] `Pimcore\Workflow\Notification\NotificationEmailService`: the protected methods `getHtmlBody()` and `getNotificationEmailParameters()` got a new optional parameter `array $recipients = []`. If you override one of these methods in a subclass, add the parameter to your signature, otherwise PHP fails with a fatal error (`Declaration of ... must be compatible with ...`). Overriding them without the parameter is deprecated since Pimcore 2026.4.1; the parameter can already be added there. The recipients (`Pimcore\Model\User[]`) are now also available as `recipients` parameter in the notification email template.
+
 ## Pimcore 2026.4.1
 
 ### [Translations]
