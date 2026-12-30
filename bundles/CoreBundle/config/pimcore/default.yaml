@@ -387,6 +387,12 @@ pimcore:
                     - Symfony\Component\HttpFoundation\ParameterBag
                     - Symfony\Component\HttpFoundation\HeaderBag
                     - Symfony\Component\HttpFoundation\Session\SessionInterface
+                    # closures, version storages and event dispatchers; the policy always refuses
+                    # methods of closures and methods taking callables, also in allowlist mode
+                    - Closure
+                    - Pimcore\Model\Version\Adapter\VersionStorageAdapterInterface
+                    - Psr\EventDispatcher\EventDispatcherInterface
+                    - Symfony\Contracts\EventDispatcher\EventDispatcherInterface
                 allowed_classes: []
                 blocked_functions:
                     # - pimcore_asset
@@ -435,6 +441,30 @@ pimcore:
                     Pimcore\Model\DataObject\Objectbrick\Data\AbstractData:
                         - getValueFromParent
                         - getRelationData
+                    # raw property access; the policy always blocks these as well
+                    Pimcore\Model\AbstractModel:
+                        - getObjectVar
+                        - getObjectVars
+                    Pimcore\Model\DataObject\Data\Link:
+                        - getObjectVar
+                        - getObjectVars
+                    Pimcore\Model\DataObject\Data\Video:
+                        - getObjectVar
+                        - getObjectVars
+                    Pimcore\Model\DataObject\Data\QuantityValueRange:
+                        - getObjectVar
+                        - getObjectVars
+                    Pimcore\Model\DataObject\Data\AbstractQuantityValue:
+                        - getObjectVar
+                        - getObjectVars
+                    Pimcore\Model\DataObject\Data\UrlSlug:
+                        - getObjectVar
+                        - getObjectVars
+                    Pimcore\Model\DataObject\ClassDefinition\Data\Link:
+                        - getObjectVar
+                        - getObjectVars
+                    Carbon\CarbonInterface:
+                        - mixin
                     Pimcore\Model\Document:
                         - delete
                         - save
