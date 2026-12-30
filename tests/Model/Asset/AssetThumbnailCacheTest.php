@@ -18,6 +18,7 @@ use League\Flysystem\UnableToReadFile;
 use League\Flysystem\UnableToRetrieveMetadata;
 use Pimcore;
 use Pimcore\Bundle\CoreBundle\Controller\PublicServicesController;
+use Pimcore\Cache\RuntimeCache;
 use Pimcore\Config;
 use Pimcore\Db;
 use Pimcore\Model\Asset;
@@ -29,6 +30,7 @@ use ReflectionProperty;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 class AssetThumbnailCacheTest extends TestCase
 {
@@ -471,10 +473,12 @@ class AssetThumbnailCacheTest extends TestCase
         $otherAsset = TestHelper::createImageAsset('', null, true, 'assets/images/image2.jpg');
         $otherFilename = 'other-' . basename($storagePath);
 
-        $response = (new PublicServicesController())->thumbnailAction($this->buildThumbnailRequest($otherAsset, $otherFilename, $storagePath));
-        ob_start();
-        $response->sendContent();
-        ob_end_clean();
+        try {
+            (new PublicServicesController())->thumbnailAction($this->buildThumbnailRequest($otherAsset, $otherFilename, $storagePath));
+            $this->fail('A thumbnail path that does not belong to the asset named in the route must not be served');
+        } catch (NotFoundHttpException) {
+            //a path not matching its asset cannot be resolved, which is a not-found response instead of the placeholder
+        }
 
         $this->assertNull($otherAsset->getDao()->getCachedThumbnail($this->thumbnailName, $otherFilename));
         $this->assertNull($otherAsset->getDao()->getCachedThumbnail($this->thumbnailName, basename($storagePath)));
@@ -801,6 +805,149 @@ class AssetThumbnailCacheTest extends TestCase
         $this->assertNull(Asset\Service::getStreamedResponseByUri($uri));
     }
 
+    public function testGetStreamedResponseByUriReturnsNullWhenDirectDeliveryReadFails(): void
+    {
+        $asset = $this->testAsset;
+
+        /** @var Asset\Image $asset */
+        $thumbnail = $asset->getThumbnail($this->thumbnailName);
+
+        //generate the thumbnail so the delivery below takes the direct-delivery path
+        $thumbnail->getPath(['deferredAllowed' => false]);
+        $storagePath = $thumbnail->getPathReference(true)['storagePath'];
+        $uri = sprintf('/image-thumb__%d__%s/%s', $asset->getId(), $this->thumbnailName, basename($storagePath));
+
+        //the file is still on the storage but cannot be read, i.e. a storage fault rather than a
+        //cache miss, so getStreamedResponseForThumbnail() surfaces the UnableToReadFile
+        $storage = $this->createMock(FilesystemOperator::class);
+        $storage->method('fileExists')->willReturn(true);
+        $storage->method('readStream')->willThrowException(UnableToReadFile::fromLocation($storagePath));
+
+        $this->withThumbnailStorage($storage, function () use ($uri) {
+            //the public helper for custom asset delivery (see
+            //doc/02_Assets/02_Restricting_Public_Asset_Access.md) must keep its ?StreamedResponse
+            //contract and swallow the storage error rather than let it escape to project code
+            $this->assertNull(Asset\Service::getStreamedResponseByUri($uri));
+        });
+    }
+
+    public function testThumbnailActionReturnsNotFoundForNonExistingAsset(): void
+    {
+        $nonExistingAssetId = 999999999;
+        $this->assertNull(Asset::getById($nonExistingAssetId));
+
+        $controller = new PublicServicesController();
+        $request = new Request(attributes: [
+            'assetId' => $nonExistingAssetId,
+            'thumbnailName' => $this->thumbnailName,
+            'filename' => 'image1.jpg',
+            'type' => 'image',
+            'prefix' => '',
+        ]);
+
+        //previously redirected to the placeholder image, masking the missing asset as a 200/302
+        $this->expectException(NotFoundHttpException::class);
+        $controller->thumbnailAction($request);
+    }
+
+    public function testThumbnailActionRedirectsToPlaceholderOnFailedVideoConversion(): void
+    {
+        $thumbnailName = 'assettest_video_failed';
+        $cacheKey = 'videothumb_' . crc32($thumbnailName);
+
+        $thumbnailConfig = new Asset\Video\Thumbnail\Config();
+        $thumbnailConfig->setName($thumbnailName);
+        RuntimeCache::set($cacheKey, $thumbnailConfig);
+
+        try {
+            $videoAsset = TestHelper::createVideoAsset();
+            $videoAsset->setCustomSetting('thumbnails', [
+                $thumbnailName => ['status' => 'error', 'formats' => []],
+            ]);
+            $videoAsset->save();
+
+            $controller = new PublicServicesController();
+            $request = new Request(attributes: [
+                'assetId' => $videoAsset->getId(),
+                'thumbnailName' => $thumbnailName,
+                'filename' => 'example.mp4',
+                'type' => 'video',
+                'prefix' => '',
+            ]);
+
+            //Video::getThumbnail() reports the failed conversion as null, which must not be
+            //mistaken for a thumbnail that cannot be resolved (404)
+            $response = $controller->thumbnailAction($request);
+
+            $this->assertInstanceOf(RedirectResponse::class, $response);
+            $this->assertSame('/bundles/pimcorecore/img/filetype-not-supported.svg', $response->getTargetUrl());
+
+            //the public video API keeps its nullable contract
+            $this->assertNull($videoAsset->getThumbnail($thumbnailName, ['mp4']));
+        } finally {
+            RuntimeCache::set($cacheKey, null);
+        }
+    }
+
+    public function testThumbnailActionRedirectsToPlaceholderWhenVideoProcessingFailsWithoutPersistedError(): void
+    {
+        $thumbnailName = 'assettest_video_unprocessable';
+        $cacheKey = 'videothumb_' . crc32($thumbnailName);
+
+        $thumbnailConfig = new Asset\Video\Thumbnail\Config();
+        $thumbnailConfig->setName($thumbnailName);
+        RuntimeCache::set($cacheKey, $thumbnailConfig);
+
+        $videoAsset = TestHelper::createVideoAsset();
+
+        //a processing failure that is not persisted as an `error` status on the asset (the same
+        //way a failed dispatch of the conversion ends): no video adapter is available
+        $adapterInstance = new ReflectionProperty(Pimcore\Video::class, 'defaultAdapterInstance');
+        $adapterUnavailable = new ReflectionProperty(Pimcore\Video::class, 'defaultAdapterUnavailable');
+        $originalInstance = $adapterInstance->getValue();
+        $originalUnavailable = $adapterUnavailable->getValue();
+        $adapterInstance->setValue(null, null);
+        $adapterUnavailable->setValue(null, true);
+
+        try {
+            $controller = new PublicServicesController();
+            $request = new Request(attributes: [
+                'assetId' => $videoAsset->getId(),
+                'thumbnailName' => $thumbnailName,
+                'filename' => 'example.mp4',
+                'type' => 'video',
+                'prefix' => '',
+            ]);
+
+            $response = $controller->thumbnailAction($request);
+
+            $this->assertInstanceOf(RedirectResponse::class, $response);
+            $this->assertSame('/bundles/pimcorecore/img/filetype-not-supported.svg', $response->getTargetUrl());
+            $this->assertNull($videoAsset->getCustomSetting('thumbnails')[$thumbnailName]['status'] ?? null);
+        } finally {
+            $adapterInstance->setValue(null, $originalInstance);
+            $adapterUnavailable->setValue(null, $originalUnavailable);
+            RuntimeCache::set($cacheKey, null);
+        }
+    }
+
+    public function testThumbnailActionReturnsNotFoundForUnknownVideoThumbnailConfig(): void
+    {
+        $videoAsset = TestHelper::createVideoAsset();
+
+        $controller = new PublicServicesController();
+        $request = new Request(attributes: [
+            'assetId' => $videoAsset->getId(),
+            'thumbnailName' => 'assettest_video_unknown',
+            'filename' => 'example.mp4',
+            'type' => 'video',
+            'prefix' => '',
+        ]);
+
+        $this->expectException(NotFoundHttpException::class);
+        $controller->thumbnailAction($request);
+    }
+
     public function testGetStreamInvalidatesStaleStatusCacheWhenFileMissingFromStorage(): void
     {
         $asset = $this->testAsset;
@@ -832,9 +979,8 @@ class AssetThumbnailCacheTest extends TestCase
         //the stale status cache entry got invalidated ...
         $this->assertNull($asset->getDao()->getCachedThumbnailModificationDate($thumbnailName, $filename));
 
-        //... so the next request (a fresh thumbnail instance) no longer reports the missing file
-        //as existing and regenerates it instead
-        $thumbnail = $asset->getThumbnail($thumbnailName);
+        //... and the memoized path reference discarded, so the very same instance regenerates
+        //the thumbnail on the next access instead of pointing at the file that is gone
         $this->assertFalse($thumbnail->exists());
 
         $stream = $thumbnail->getStream();

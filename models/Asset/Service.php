@@ -15,6 +15,7 @@ namespace Pimcore\Model\Asset;
 
 use Exception;
 use League\Flysystem\FilesystemException;
+use League\Flysystem\FilesystemOperator;
 use League\Flysystem\UnableToReadFile;
 use Pimcore;
 use Pimcore\Config;
@@ -30,6 +31,7 @@ use Pimcore\Model\Asset\MetaData\ClassDefinition\Data\Data;
 use Pimcore\Model\Asset\MetaData\ClassDefinition\Data\IdRewriterInterface;
 use Pimcore\Model\Element;
 use Pimcore\Model\Element\ElementInterface;
+use Pimcore\Model\Exception\ThumbnailGenerationFailedException;
 use Pimcore\Model\Tool\TmpStore;
 use Pimcore\Tool\Storage;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -418,7 +420,7 @@ class Service extends Model\Element\Service
                     if (!$thumbnailConfig instanceof $thumbnailConfigClass) {
                         throw new Exception('Deferred thumbnail config file doesn\'t contain a valid '.$thumbnailConfigClass.' object');
                     }
-                } elseif (Config::getSystemConfiguration()['assets'][$config['type']]['thumbnails']['status_cache']) {
+                } elseif (Config::getSystemConfiguration()['assets'][$config['type']]['thumbnails']['status_cache'] ?? false) {
                     // Delete Thumbnail Name from Cache so the next call can generate a new TmpStore entry
                     // because otherwise it's getting directly delivered from the cache by Processor:process()
                     // without having the actual thumbnail file on the storage
@@ -614,7 +616,7 @@ class Service extends Model\Element\Service
         if ($config) {
             try {
                 return self::getStreamedResponseForThumbnail($config, $uri);
-            } catch (FilesystemException $e) {
+            } catch (FilesystemException|ThumbnailGenerationFailedException $e) {
                 // the thumbnail storage could not serve the file although the thumbnail itself
                 // resolved - a permission or I/O problem, a briefly unavailable remote adapter, or
                 // the file disappearing between two storage calls. This helper is public API for
@@ -622,6 +624,8 @@ class Service extends Model\Element\Service
                 // failure must not escape to the calling project code.
                 // Logged as an error rather than debug: a plain cache miss is already absorbed by
                 // getStreamedResponseForThumbnail(), so everything arriving here is a real fault.
+                // A failed generation is no different for the caller: the distinction is only
+                // relevant for the internal delivery through the thumbnail route.
                 Logger::error('Could not stream thumbnail for ' . $uri . ': ' . $e->getMessage());
 
                 return null;
@@ -635,10 +639,12 @@ class Service extends Model\Element\Service
      * @internal
      *
      * @throws \League\Flysystem\FilesystemException
+     * @throws ThumbnailGenerationFailedException if the thumbnail could not be generated
+     * @throws UnableToReadFile if the direct delivery of an existing thumbnail file fails
      */
-    public static function getStreamedResponseForThumbnail(array $config, string $uri): ?StreamedResponse
+    public static function getStreamedResponseForThumbnail(array $config, string $uri, ?FilesystemOperator $storage = null): ?StreamedResponse
     {
-        $storage = Storage::get('thumbnail');
+        $storage ??= Storage::get('thumbnail');
 
         // Pimcore emits thumbnail paths with literal slashes, an encoded one is another spelling of the path
         if (preg_match('/%2f/i', $uri) === 1) {
@@ -687,8 +693,17 @@ class Service extends Model\Element\Service
             try {
                 $stream = $storage->readStream($storagePath);
             } catch (UnableToReadFile $e) {
-                // Logged at debug level because a cache miss - the common case on first delivery -
-                // is reported the same way as an actual storage failure.
+                if (self::fileStillExists($storage, $storagePath)) {
+                    // Reading failed although the file is still there (permission, I/O or backend
+                    // availability problems). Regenerating would mask a storage fault as a cache
+                    // miss - and on a broken storage it would do so for every request - so the
+                    // original failure is surfaced instead.
+                    throw $e;
+                }
+
+                // The file is genuinely gone: a cache miss on first delivery, or a thumbnail
+                // deleted concurrently. Fall through to the regular resolution below, which
+                // regenerates it or ends in a not-found response.
                 Logger::debug('Could not stream cached thumbnail ' . $storagePath . ': ' . $e->getMessage());
                 $stream = null;
             }
@@ -736,10 +751,50 @@ class Service extends Model\Element\Service
 
         $thumbnail = Asset\Service::getImageThumbnailByArrayConfig($config);
         if ($thumbnail) {
+            if (!is_array($thumbnail) && ($thumbnail->getPathReference()['type'] ?? '') === 'error') {
+                // distinguish failed generations from missing thumbnails (null), so the
+                // caller can respond with a placeholder instead of a not-found response
+                throw new ThumbnailGenerationFailedException('Unable to generate ' . $config['type'] . ' thumbnail for ' . $config['filename'] . ', see logs for details.');
+            }
+
             return Asset\Service::getStreamedResponseFromImageThumbnail($thumbnail, $config);
         }
 
+        if (self::isFailedVideoThumbnail($config)) {
+            // Video::getThumbnail() keeps its nullable contract and reports a failed conversion as
+            // null, the same as a thumbnail that cannot be resolved - tell the two apart here
+            throw new ThumbnailGenerationFailedException('Unable to generate ' . $config['type'] . ' thumbnail for ' . $config['filename'] . ', see logs for details.');
+        }
+
         return null;
+    }
+
+    /**
+     * whether the requested video thumbnail exists as a configuration but could not be processed.
+     * For an existing configuration Video::getThumbnail() only returns null when the processing
+     * threw: a persisted conversion error, a missing video adapter or a failed dispatch of the conversion
+     */
+    private static function isFailedVideoThumbnail(array $config): bool
+    {
+        if ($config['type'] !== 'video') {
+            return false;
+        }
+
+        return Asset::getById($config['asset_id']) instanceof Asset\Video
+            && Asset\Video\Thumbnail\Config::getByName($config['thumbnail_name']) !== null;
+    }
+
+    /**
+     * whether the file still exists on the storage after a failed read,
+     * treating an indeterminate result as existing (storage-side problem)
+     */
+    private static function fileStillExists(FilesystemOperator $storage, string $storagePath): bool
+    {
+        try {
+            return $storage->fileExists($storagePath);
+        } catch (FilesystemException) {
+            return true;
+        }
     }
 
     /**
