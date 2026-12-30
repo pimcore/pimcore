@@ -141,6 +141,25 @@ parameters instead. In addition, `getValueFromParent()` and `getRelationData()` 
 are always hard-blocked, also for a policy built without arguments: use the regular field getters, which already
 resolve inherited values.
 
+### Closures and methods taking callables
+
+The policy does not see the arguments of a method call, so it cannot tell which PHP function a template names
+in a string. The following calls are therefore always refused, also in allowlist mode, with an empty
+`hard_blocked_method_patterns` list and for a policy built without arguments:
+
+- every method and property of a `Closure` (a template gets one as soon as it writes an arrow function, e.g.
+  `x => x`). Arrow functions passed to filters such as `filter`, `map` or `sort` keep working, because their
+  bodies are checked by the sandbox like the rest of the template.
+- every method that declares a parameter of type `callable`, also as part of a nullable or union type (for
+  example `macro()` and `serializeUsing()` of Carbon dates). Parameters typed `Closure` are not affected.
+- `unserialize()` and `__unserialize()` of `ArrayObject`, `ArrayIterator` and the placeholder containers, and
+  the magic methods `__unserialize`, `__wakeup`, `__set_state`, `__call` and `__callStatic` on any object.
+- `getObjectVar()` and `getObjectVars()` of models and of the data object values that return raw properties,
+  and `mixin()` of Carbon dates (also listed in the shipped `hard_blocked_methods`).
+
+The shipped `blocked_classes` additionally lists `Closure`, `Pimcore\Model\Version\Adapter\VersionStorageAdapterInterface`
+and the PSR and Symfony event dispatcher interfaces.
+
 Code that builds `Pimcore\Twig\Sandbox\SecurityPolicy` itself (for example a bundle with its own
 sandbox) gets the same patterns without passing anything: when the `hardBlockedMethodPatterns`
 constructor argument is omitted (`null`) the policy applies its built-in defaults, which mirror the

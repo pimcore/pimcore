@@ -21,6 +21,18 @@ template parameters instead. See [Twig Sandbox Object & Function Access](../../0
 The object types passed to data object listings (`getChildren()`, `getSiblings()`) and to `hasSiblings()` are now
 always treated as literal values in the database query.
 
+### [Twig] Sandboxed templates cannot call closures or methods taking callables
+
+Sandboxed templates (for example mail subjects and bodies) can no longer call methods of a `Closure` (such as an
+arrow function written in the template), methods that declare a `callable` parameter (for example `macro()` and
+`serializeUsing()` of Carbon dates), `mixin()` of Carbon dates, `unserialize()` of `ArrayObject`, `ArrayIterator` and
+placeholder containers, the magic methods `__unserialize`, `__wakeup`, `__set_state`, `__call` and `__callStatic`,
+or `getObjectVar()` / `getObjectVars()` of models and data object values. These checks are always on, also in
+allowlist mode. Arrow functions passed to filters such as `filter`, `map` or `sort` keep working. The shipped
+`blocked_classes` now also lists `Closure`, `Pimcore\Model\Version\Adapter\VersionStorageAdapterInterface`,
+`Psr\EventDispatcher\EventDispatcherInterface` and `Symfony\Contracts\EventDispatcher\EventDispatcherInterface`; the
+entries are merged with a site's own list. Templates that used these calls fail with a sandbox security error.
+
 ### [Data Objects] Backslashes in paths of data object subtree queries
 
 The `LIKE` patterns that match the subtree of a data object (updating child paths after a rename or move,
