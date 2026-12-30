@@ -32,10 +32,17 @@ class Renderlet extends Model\Document\Editable implements IdRewriterInterface, 
 {
     /**
      * Known config keys of this editable.
-     * These are passed to the controller as attributes.
-     * Everything else is passed to the controller as query parameters.
+     *
+     * The rule for the parameters of the renderlet controller: everything Pimcore provides (the id, type and
+     * subtype of the element, the config keys listed here, ...) is passed as request attributes, everything
+     * that is configured on top of it (custom keys) is passed as query parameters.
+     *
+     * The key "type" is the allowed element type of the editable, it is not passed on: the "type" attribute
+     * is always the type of the element.
+     *
+     * Public, so that Studio renders the renderlet in the editmode with the same list.
      */
-    private const CONFIG_KEYS = [
+    public const CONFIG_KEYS = [
         'controller' => true,
         'template' => true,
         'className' => true,
@@ -147,8 +154,9 @@ class Renderlet extends Model\Document\Editable implements IdRewriterInterface, 
                 'subtype' => $this->subtype,
                 'pimcore_request_source' => 'renderlet',
             ];
+            // "id", "type" and "subtype" are only kept in the query for backward compatibility,
+            // reading them from there is deprecated, see DeprecatedRenderletAttributesListener
             $query = [
-                'document' => $this->getDocument(),
                 'id' => $this->id,
                 'type' => $this->type,
                 'subtype' => $this->subtype,
@@ -156,7 +164,8 @@ class Renderlet extends Model\Document\Editable implements IdRewriterInterface, 
 
             foreach ($this->config as $key => $value) {
                 if ('controller' !== $key && !array_key_exists($key, $attributes)) {
-                    // Todo: pass only config keys as attributes in Pimcore 13
+                    // custom keys are only kept in the attributes for backward compatibility,
+                    // reading them from there is deprecated, see DeprecatedRenderletAttributesListener
                     $attributes[$key] = $value;
                 }
 
