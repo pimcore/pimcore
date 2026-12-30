@@ -16,6 +16,7 @@ namespace Pimcore\Twig\Sandbox;
 
 use ArrayIterator;
 use ArrayObject;
+use Closure;
 use InvalidArgumentException;
 use Pimcore\Model\AbstractModel;
 use Pimcore\Twig\Extension\Templating\Placeholder\AbstractExtension as PlaceholderExtension;
@@ -76,6 +77,39 @@ final class SecurityPolicy implements SecurityPolicyInterface
             'getValueFromParent',
             'getRelationData',
         ],
+        // raw property access returns internal objects that the getters deliberately do not expose
+        'Pimcore\\Model\\AbstractModel' => [
+            'getObjectVar',
+            'getObjectVars',
+        ],
+        'Pimcore\\Model\\DataObject\\Data\\Link' => [
+            'getObjectVar',
+            'getObjectVars',
+        ],
+        'Pimcore\\Model\\DataObject\\Data\\Video' => [
+            'getObjectVar',
+            'getObjectVars',
+        ],
+        'Pimcore\\Model\\DataObject\\Data\\QuantityValueRange' => [
+            'getObjectVar',
+            'getObjectVars',
+        ],
+        'Pimcore\\Model\\DataObject\\Data\\AbstractQuantityValue' => [
+            'getObjectVar',
+            'getObjectVars',
+        ],
+        'Pimcore\\Model\\DataObject\\Data\\UrlSlug' => [
+            'getObjectVar',
+            'getObjectVars',
+        ],
+        'Pimcore\\Model\\DataObject\\ClassDefinition\\Data\\Link' => [
+            'getObjectVar',
+            'getObjectVars',
+        ],
+        // registers the methods of an arbitrary class on all date objects
+        'Carbon\\CarbonInterface' => [
+            'mixin',
+        ],
     ];
 
     /**
@@ -87,6 +121,20 @@ final class SecurityPolicy implements SecurityPolicyInterface
         'uksort',
         'setiteratorclass',
         'exchangearray',
+        'unserialize',
+        '__unserialize',
+    ];
+
+    /**
+     * Magic methods that rebuild an object from data or dispatch to another method by name,
+     * lower-cased. They are denied on every object regardless of the configuration.
+     */
+    private const DENIED_MAGIC_METHODS = [
+        '__unserialize',
+        '__wakeup',
+        '__set_state',
+        '__call',
+        '__callstatic',
     ];
 
     /**
@@ -96,6 +144,21 @@ final class SecurityPolicy implements SecurityPolicyInterface
         ArrayObject::class,
         ArrayIterator::class,
         PlaceholderExtension::class,
+    ];
+
+    /**
+     * Classes whose `__call()` serves a fixed family of read accessors or date helpers that templates
+     * are supported to use. On every other object, a method that is not declared public and would
+     * therefore be dispatched through `__call()` is denied. Models (`AbstractModel`) are handled by
+     * assertNotDaoDelegatedMethod().
+     */
+    private const MAGIC_ACCESSOR_CLASSES = [
+        'Carbon\\CarbonInterface',
+        'Pimcore\\Navigation\\Container',
+        'Pimcore\\Twig\\Extension\\Templating\\Navigation',
+        PlaceholderExtension::class,
+        'Pimcore\\Model\\DataObject\\Data\\StructuredTable',
+        'Pimcore\\Model\\Document\\Editable\\Block\\AbstractBlockItem',
     ];
 
     /**
@@ -165,6 +228,13 @@ final class SecurityPolicy implements SecurityPolicyInterface
      * DataObject class) that cannot be enumerated by exact name.
      */
     private array $hardBlockedMethodPatterns;
+
+    /**
+     * Lower-cased `class::method` => whether the method declares a `callable` parameter.
+     *
+     * @var array<string, bool>
+     */
+    private array $callableParameterCache = [];
 
     public function __construct(
         array $allowedTags = [],
@@ -296,11 +366,15 @@ final class SecurityPolicy implements SecurityPolicyInterface
      */
     public function checkMethodAllowed($obj, $method): void
     {
+        $this->assertNotClosure($obj, $method);
+        $this->assertNotDeniedMagicMethod($obj, $method);
+        $this->assertNoCallableParameter($obj, $method);
         $this->assertNotCallableTakingMethod($obj, $method);
         $this->assertNotHardBlockedMethod($obj, $method);
         $this->assertNotHardBlockedMethodPattern($obj, $method);
         $this->assertNotStaticModelMethod($obj, $method);
         $this->assertNotDaoDelegatedMethod($obj, $method);
+        $this->assertNotUndeclaredCallDispatch($obj, $method);
 
         if ($this->isAllowlistMode()) {
             if (!$this->matchesAnyClass($obj, $this->allowedClasses)) {
@@ -333,6 +407,16 @@ final class SecurityPolicy implements SecurityPolicyInterface
      */
     public function checkPropertyAllowed($obj, $property): void
     {
+        if ($obj instanceof Closure) {
+            $class = $obj::class;
+
+            throw new SecurityNotAllowedPropertyError(
+                sprintf('Accessing property "%s" on "%s" is not allowed in templates.', $property, $class),
+                $class,
+                $property,
+            );
+        }
+
         if ($this->isAllowlistMode()) {
             if (!$this->matchesAnyClass($obj, $this->allowedClasses)) {
                 $class = $obj::class;
@@ -364,6 +448,87 @@ final class SecurityPolicy implements SecurityPolicyInterface
     private function isPimcoreFunctionAllowed(string $function): bool
     {
         return !in_array($function, $this->blockedFunctions, true);
+    }
+
+    /**
+     * Always on: not configurable and also enforced in allowlist mode. A template owns a closure as
+     * soon as it writes an arrow function; none of its methods may be called from the template.
+     *
+     * @param object $obj
+     * @param string $method
+     */
+    private function assertNotClosure($obj, $method): void
+    {
+        if ($obj instanceof Closure) {
+            $this->throwMethodNotAllowed($obj, $method);
+        }
+    }
+
+    /**
+     * Always on: not configurable and also enforced in allowlist mode.
+     *
+     * @param object $obj
+     * @param string $method
+     */
+    private function assertNotDeniedMagicMethod($obj, $method): void
+    {
+        if (in_array(strtolower((string) $method), self::DENIED_MAGIC_METHODS, true)) {
+            $this->throwMethodNotAllowed($obj, $method);
+        }
+    }
+
+    /**
+     * Always on: not configurable and also enforced in allowlist mode. The policy does not see the
+     * arguments of a call, so a method that declares a `callable` parameter (also as part of a
+     * nullable or union type) is denied as a whole. `Closure`-typed parameters stay allowed: the
+     * body of a template's arrow function is checked by the sandbox itself.
+     *
+     * @param object $obj
+     * @param string $method
+     */
+    private function assertNoCallableParameter($obj, $method): void
+    {
+        $method = (string) $method;
+
+        if (!method_exists($obj, $method)) {
+            return;
+        }
+
+        $key = strtolower($obj::class . '::' . $method);
+
+        if (!isset($this->callableParameterCache[$key])) {
+            $takesCallable = false;
+
+            foreach ((new ReflectionMethod($obj, $method))->getParameters() as $parameter) {
+                // no class can be named `callable`, so a word match is exact
+                if (1 === preg_match('/\bcallable\b/i', (string) $parameter->getType())) {
+                    $takesCallable = true;
+
+                    break;
+                }
+            }
+
+            $this->callableParameterCache[$key] = $takesCallable;
+        }
+
+        if ($this->callableParameterCache[$key]) {
+            $this->throwMethodNotAllowed($obj, $method);
+        }
+    }
+
+    /**
+     * @param object $obj
+     * @param string $method
+     */
+    private function throwMethodNotAllowed($obj, $method): never
+    {
+        $objClass = $obj::class;
+
+        throw new SecurityNotAllowedMethodError(
+            sprintf('Calling method "%s" on "%s" is not allowed in templates.', $method, $objClass),
+            $objClass,
+            $method,
+        );
     }
 
     /**
@@ -529,6 +694,34 @@ final class SecurityPolicy implements SecurityPolicyInterface
             $objClass,
             $method,
         );
+    }
+
+    /**
+     * Always on: not configurable and also enforced in allowlist mode. Twig passes the requested name
+     * to the policy and then calls it on the object, so a name that is not a declared public method
+     * reaches the object's `__call()`, which may forward it anywhere. Such calls are denied, except on
+     * the classes in MAGIC_ACCESSOR_CLASSES and on models (see assertNotDaoDelegatedMethod()).
+     *
+     * @param object $obj
+     * @param string $method
+     */
+    private function assertNotUndeclaredCallDispatch($obj, $method): void
+    {
+        $method = (string) $method;
+
+        if ($obj instanceof AbstractModel || !method_exists($obj, '__call')) {
+            return;
+        }
+
+        if (method_exists($obj, $method) && (new ReflectionMethod($obj, $method))->isPublic()) {
+            return;
+        }
+
+        if ($this->matchesAnyClass($obj, self::MAGIC_ACCESSOR_CLASSES)) {
+            return;
+        }
+
+        $this->throwMethodNotAllowed($obj, $method);
     }
 
     /**
