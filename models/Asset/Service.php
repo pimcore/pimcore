@@ -444,8 +444,10 @@ class Service extends Model\Element\Service
                     return $asset->getThumbnail($config['thumbnail_name'], [$config['file_extension']]);
                 } else {
                     $time = 1;
-                    if (preg_match("|~\-~time\-(\d+)\.|", $config['filename'], $matchesThumbs)) {
-                        $time = (int)$matchesThumbs[1];
+                    if (preg_match("|~\-~time\-(\d+)(ms)?(?:@[0-9.]+x)?\.|", $config['filename'], $matchesThumbs)) {
+                        // a position in milliseconds is only emitted for the preview position stored on the video, so
+                        // that one is used (null) instead of generating an image for any position in the request
+                        $time = isset($matchesThumbs[2]) ? null : (int)$matchesThumbs[1];
                     }
 
                     return $asset->getImageThumbnail($thumbnailConfig, $time);

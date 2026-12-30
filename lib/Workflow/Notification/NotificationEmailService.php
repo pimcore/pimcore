@@ -24,6 +24,7 @@ use Pimcore\Model\User;
 use Pimcore\Tool;
 use Pimcore\Workflow\EventSubscriber\NotificationSubscriber;
 use Pimcore\Workflow\Transition;
+use Symfony\Component\Routing\Exception\RouteNotFoundException;
 use Symfony\Component\Routing\RouterInterface;
 use Symfony\Component\Templating\EngineInterface;
 use Symfony\Component\Workflow\WorkflowInterface;
@@ -84,8 +85,12 @@ class NotificationEmailService extends AbstractNotificationService
                     $type = $subject->getType();
                 }
 
-                $deeplink = $hostUrl . $this->router->generate('pimcore_admin_login_deeplink');
-                $deeplink .= '?'.$objectType.'_' . $subject->getId() . '_'. $type;
+                try {
+                    $deeplink = $hostUrl . $this->router->generate('pimcore_admin_login_deeplink');
+                    $deeplink .= '?'.$objectType.'_' . $subject->getId() . '_'. $type;
+                } catch (RouteNotFoundException) {
+                    // The route is only registered by the classic admin UI: send the mail without the link.
+                }
             }
 
             foreach ($recipients as $language => $recipientsPerLanguage) {
@@ -184,7 +189,10 @@ class NotificationEmailService extends AbstractNotificationService
         $mail->subject(
             $this->translator->trans(
                 'workflow_change_email_notification_subject',
-                [$subjectType . ' ' . $subject->getFullPath(), $workflow->getName()],
+                [
+                    $subjectType . ' ' . $subject->getFullPath(),
+                    $this->translateLabel($this->translator, $workflow->getName(), $language),
+                ],
                 'admin',
                 $language
             )
@@ -241,8 +249,10 @@ class NotificationEmailService extends AbstractNotificationService
             'subjectType' => $subjectType,
             'subject' => $subject,
             'action' => $action,
+            'actionLabel' => $this->translateLabel($this->translator, $action, $language),
             'workflow' => $workflow,
             'workflowName' => $workflow->getName(),
+            'workflowLabel' => $this->translateLabel($this->translator, $workflow->getName(), $language),
             'deeplink' => $deeplink,
             'note_description' => $noteDescription,
             'translator' => $this->translator,

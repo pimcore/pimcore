@@ -17,6 +17,7 @@ namespace Pimcore\Tests\Unit\Lib\Image\Adapter;
 use Pimcore\Image\Adapter\Dimension as DimensionAdapter;
 use Pimcore\Image\Adapter\GD;
 use Pimcore\Image\Adapter\Imagick as ImagickAdapter;
+use Pimcore\Model\Asset\Image\Thumbnail\Config;
 use Pimcore\Model\Asset\Image\Thumbnail\Processor;
 use Pimcore\Tests\Unit\Models\Asset\Thumbnail\ImageThumbnailDimensionTestCase;
 
@@ -271,6 +272,46 @@ class DimensionTest extends ImageThumbnailDimensionTestCase
         }
     }
 
+    /**
+     * 20 % of 401 px rounds up to 81, 80 % to 321: without clamping the crop ends at 402 px and the estimate gives up.
+     */
+    public function testCropPercentToTheEdgeIsEstimatedAndMatchesPhysicalGdOutput(): void
+    {
+        $source = $this->createRasterFixture(401, 301);
+        $asset = $this->image(401, 301, 'source.png');
+        $config = $this->edgeCropConfig();
+
+        $estimated = $config->getEstimatedDimensions($asset);
+        self::assertSame(['width' => 320, 'height' => 240], $estimated);
+        self::assertSame($estimated, $this->renderedDimensions(GD::class, $source, $asset, $config));
+    }
+
+    /**
+     * 99 % of 3 px rounds up to 3, so the clamped width is 0: the estimate must give up instead of failing in a following scale step.
+     */
+    public function testCropPercentWithoutRemainingSpaceIsUnreliableAndSurvivesFollowingScaling(): void
+    {
+        $adapter = new DimensionAdapter(3, 3, false);
+        $adapter->cropPercent(50, 100, 99, 0);
+        $adapter->scaleByWidth(200);
+
+        self::assertFalse($adapter->isReliable());
+    }
+
+    public function testCropPercentToTheEdgeIsEstimatedAndMatchesPhysicalImagickOutput(): void
+    {
+        $this->requireImagickExtension();
+
+        $source = $this->createRasterFixture(401, 301);
+        $this->requireImagickFixtureSupport($source);
+        $asset = $this->image(401, 301, 'source.png');
+        $config = $this->edgeCropConfig();
+
+        $estimated = $config->getEstimatedDimensions($asset);
+        self::assertSame(['width' => 320, 'height' => 240], $estimated);
+        self::assertSame($estimated, $this->renderedDimensions(ImagickAdapter::class, $source, $asset, $config));
+    }
+
     public function testGeneratedUppercaseSvgFallsBackToPhysicalImagickOutput(): void
     {
         $source = $this->createSvgFixture(100, 100, '.SVG');
@@ -289,5 +330,12 @@ class DimensionTest extends ImageThumbnailDimensionTestCase
         $thumbnail = $this->probe($asset, $config, $actual);
         self::assertSame($actual, $thumbnail->getDimensions());
         self::assertSame(1, $thumbnail->readDimensionsCalls);
+    }
+
+    private function edgeCropConfig(): Config
+    {
+        return $this->config([
+            ['method' => 'cropPercent', 'arguments' => ['width' => 80, 'height' => 80, 'x' => 20, 'y' => 20]],
+        ]);
     }
 }

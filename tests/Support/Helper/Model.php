@@ -890,6 +890,132 @@ class Model extends AbstractDefinitionHelper
         return $definition;
     }
 
+    /**
+     * One encrypted field delegating to an input, for the encryption-container fixtures.
+     *
+     * Every fixture below goes through createClass()/createFieldcollection()/
+     * createObjectbrick(), which export to JSON and import it back. That is not incidental:
+     * an EncryptedField's delegate is wired by the import path alone
+     * ({@see ClassDefinition\Service::generateLayoutTreeFromArray()}), so a definition saved
+     * straight from PHP objects persists `delegate => NULL` and throws a TypeError on the
+     * first write to it.
+     */
+    private function encryptedInput(string $name): ClassDefinition\Data\EncryptedField
+    {
+        /** @var ClassDefinition\Data\EncryptedField $field */
+        $field = $this->createDataChild('encryptedField', $name);
+        $field->setDelegateDatatype('input');
+
+        return $field;
+    }
+
+    /**
+     * A field collection carrying an encrypted field.
+     */
+    public function setupFieldcollection_EncryptedContainers(
+        string $name = 'EncryptedContainersFc',
+        string $filename = 'encrypted-containers-fc-import.json'
+    ): ?Definition {
+        /** @var ClassManager $cm */
+        $cm = $this->getClassManager();
+
+        if (!$definition = $cm->getFieldcollection($name)) {
+            $root = new \Pimcore\Model\DataObject\ClassDefinition\Layout\Panel('root');
+            $panel = (new \Pimcore\Model\DataObject\ClassDefinition\Layout\Panel())->setName('MyLayout');
+            $panel->addChild($this->encryptedInput('fcEncryptedValue'));
+            $root->addChild($panel);
+            $definition = $this->createFieldcollection($name, $root, $filename);
+        }
+
+        return $definition;
+    }
+
+    /**
+     * An object brick carrying an encrypted field.
+     *
+     * The brick names the class field it lives in, so the class has to carry an
+     * `objectbricks` field of that name BEFORE this runs — Objectbrick\Definition::save()
+     * resolves it and throws "Could not resolve field definition" otherwise.
+     */
+    public function setupObjectbrick_EncryptedContainers(
+        string $name = 'EncryptedContainersBrick',
+        string $filename = 'encrypted-containers-brick-import.json'
+    ): ?Definition {
+        /** @var ClassManager $cm */
+        $cm = $this->getClassManager();
+
+        if (!$definition = $cm->getObjectbrick($name)) {
+            $root = new \Pimcore\Model\DataObject\ClassDefinition\Layout\Panel('root');
+            $panel = (new \Pimcore\Model\DataObject\ClassDefinition\Layout\Panel())->setName('MyLayout');
+            $rootPanel = (new \Pimcore\Model\DataObject\ClassDefinition\Layout\Tabpanel())->setName('Layout');
+            $rootPanel->addChild($panel);
+
+            $panel->addChild($this->encryptedInput('brickEncryptedValue'));
+
+            $root->addChild($rootPanel);
+            $definition = $this->createObjectbrick($name, $root, $filename, [
+                ['classname' => 'encryptedContainers', 'fieldname' => 'bricksEncrypted'],
+            ]);
+        }
+
+        return $definition;
+    }
+
+    /**
+     * A class carrying an encrypted field in every container that can hold one: a plain
+     * object column, a localized field, a Block, a field collection, an object brick and a
+     * classification store key.
+     *
+     * It exists because core had exactly one encrypted-field fixture — a single top-level
+     * field on `unittest` — so five of the six containers an encrypted value can live in
+     * were untested, and nothing anywhere exercised more than one key.
+     *
+     * `$params['storeId']` is required for the classification store field, as it is for
+     * {@see self::setupPimcoreClass_Csstore()}: the store is the test's to create.
+     */
+    public function setupPimcoreClass_EncryptedContainers(
+        array $params = [],
+        string $name = 'encryptedContainers',
+        string $filename = 'encrypted-containers-import.json'
+    ): ?DataObject\ClassDefinitionInterface {
+        /** @var ClassManager $cm */
+        $cm = $this->getClassManager();
+
+        if (!$class = $cm->getClass($name)) {
+            $root = new \Pimcore\Model\DataObject\ClassDefinition\Layout\Panel('root');
+            $panel = (new \Pimcore\Model\DataObject\ClassDefinition\Layout\Panel())->setName('MyLayout');
+            $rootPanel = (new \Pimcore\Model\DataObject\ClassDefinition\Layout\Tabpanel())->setName('Layout');
+            $rootPanel->addChild($panel);
+
+            $panel->addChild($this->encryptedInput('plainEncrypted'));
+
+            $lFields = new \Pimcore\Model\DataObject\ClassDefinition\Data\Localizedfields();
+            $lFields->setName('localizedfields');
+            $lFields->addChild($this->encryptedInput('localizedEncrypted'));
+            $panel->addChild($lFields);
+
+            $block = $this->createDataChild('block', 'blockEncrypted');
+            $block->addChild($this->encryptedInput('inBlockEncrypted'));
+            $panel->addChild($block);
+
+            $panel->addChild($this->createDataChild('fieldcollections', 'fcsEncrypted')
+                ->setAllowedTypes(['EncryptedContainersFc']));
+
+            $panel->addChild($this->createDataChild('objectbricks', 'bricksEncrypted'));
+
+            if (isset($params['storeId'])) {
+                $csField = $this->createDataChild('classificationstore', 'csEncrypted');
+                $csField->setStoreId($params['storeId']);
+                $panel->addChild($csField);
+            }
+
+            $root->addChild($rootPanel);
+            $class = $this->createClass($name, $root, $filename);
+        }
+
+        return $class;
+    }
+
     protected function createClass(string $name, ClassDefinition\Layout $layout, string $filename, bool $inheritanceAllowed = false, ?string $id = null): DataObject\ClassDefinitionInterface
     {
         $cm = $this->getClassManager();
