@@ -29,13 +29,68 @@ class PimcoreNotificationServiceTest extends TestCase
 {
     public function testNoteHeadingIsTranslatedInTheRecipientLanguage(): void
     {
-        $recipient = new User();
-        $recipient->setId(7);
-
         $translator = $this->createStub(TranslatorInterface::class);
         $translator->method('trans')->willReturnCallback(
             static fn (string $id, array $parameters = [], ?string $domain = null, ?string $locale = null): string => $id . '@' . $locale
         );
+
+        $sent = $this->sendNotification($translator);
+
+        $this->assertCount(1, $sent);
+        [$userId, $title, $message] = $sent[0];
+        $this->assertSame(7, $userId);
+        $this->assertSame('workflow_change_email_notification_subject@fr', $title);
+        $this->assertStringEndsWith("workflow_change_email_notification_note@fr\nThe comment", $message);
+    }
+
+    public function testLabelsFallBackToTheStudioDomain(): void
+    {
+        // the admin domain does not know the labels, the studio domain does (Studio-only installs)
+        $translator = $this->createStub(TranslatorInterface::class);
+        $translator->method('trans')->willReturnCallback(
+            static function (string $id, array $parameters = [], ?string $domain = null, ?string $locale = null): string {
+                if ($domain === 'studio' && in_array($id, ['submit_label', 'workflow_label'], true)) {
+                    return $id . '[studio@' . $locale . ']';
+                }
+
+                return in_array($id, ['workflow_change_email_notification_text', 'workflow_change_email_notification_subject'], true) ? implode('|', $parameters) : $id;
+            }
+        );
+
+        $sent = $this->sendNotification($translator);
+
+        $this->assertCount(1, $sent);
+        $this->assertStringContainsString('submit_label[studio@fr]', $sent[0][2]);
+        $this->assertStringContainsString('workflow_label[studio@fr]', $sent[0][2]);
+        $this->assertStringContainsString('workflow_label[studio@fr]', $sent[0][1]);
+    }
+
+    public function testAdminTranslationOfLabelsWinsOverTheStudioDomain(): void
+    {
+        $translator = $this->createStub(TranslatorInterface::class);
+        $translator->method('trans')->willReturnCallback(
+            static function (string $id, array $parameters = [], ?string $domain = null, ?string $locale = null): string {
+                if ($id === 'workflow_change_email_notification_text') {
+                    return implode('|', $parameters);
+                }
+
+                return $domain === 'admin' ? $id . '[admin]' : $id . '[' . $domain . ']';
+            }
+        );
+
+        $sent = $this->sendNotification($translator);
+
+        $this->assertStringContainsString('submit_label[admin]', $sent[0][2]);
+        $this->assertStringNotContainsString('[studio]', $sent[0][2]);
+    }
+
+    /**
+     * @return list<array{int, string, string}>
+     */
+    private function sendNotification(TranslatorInterface $translator): array
+    {
+        $recipient = new User();
+        $recipient->setId(7);
 
         $sent = [];
         $notificationService = $this->createStub(NotificationService::class);
@@ -65,23 +120,22 @@ class PimcoreNotificationServiceTest extends TestCase
             }
         };
 
+        $workflow = $this->createStub(WorkflowInterface::class);
+        $workflow->method('getName')->willReturn('workflow_label');
+
         $subject = $this->createStub(Concrete::class);
         $subject->method('getId')->willReturn(42);
 
         $service->sendPimcoreNotification(
             ['editor'],
             [],
-            $this->createStub(WorkflowInterface::class),
+            $workflow,
             'Product',
             $subject,
-            new Transition('submit', 'draft', 'review')
+            new Transition('submit', 'draft', 'review', ['label' => 'submit_label'])
         );
 
-        $this->assertCount(1, $sent);
-        [$userId, $title, $message] = $sent[0];
-        $this->assertSame(7, $userId);
-        $this->assertSame('workflow_change_email_notification_subject@fr', $title);
-        $this->assertStringEndsWith("workflow_change_email_notification_note@fr\nThe comment", $message);
+        return $sent;
     }
 
     public function testNotificationTextsAreReadableInEveryShippedLanguage(): void

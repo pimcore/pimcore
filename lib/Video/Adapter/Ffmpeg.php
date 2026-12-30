@@ -231,14 +231,14 @@ class Ffmpeg implements AdapterInterface
         return $success;
     }
 
-    public function saveImage(string $file, ?int $timeOffset = null): bool
+    public function saveImage(string $file, int|float|null $timeOffset = null): bool
     {
-        $timeOffset = (string) ($timeOffset ?? 5);
+        $timeOffset ??= 5;
 
         try {
             $cmd = [
                 static::getFfmpegCli(),
-                '-ss', $timeOffset, '-i', realpath($this->file),
+                '-ss', (string) $timeOffset, '-i', realpath($this->file),
                 '-vcodec', 'png', '-vframes', '1', '-vf', 'scale=iw*sar:ih',
                 str_replace('/', DIRECTORY_SEPARATOR, $file),
             ];
@@ -254,6 +254,12 @@ class Ffmpeg implements AdapterInterface
                 }
 
                 Logger::info(sprintf('FFmpeg extracted no frame at %ss of %s', $timeOffset, $this->file));
+
+                // A position at the very end of the video can be behind its last frame. This must not be done if
+                // FFmpeg failed, otherwise the image of another position would be stored for good.
+                if (is_float($timeOffset)) {
+                    return $this->saveImage($file, (int) $timeOffset);
+                }
 
                 return false;
             }

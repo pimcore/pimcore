@@ -1,6 +1,26 @@
 # Upgrade Notes
 
+## Pimcore 2027.1.0
+
+### [Workflow] `NotificationEmailService` methods got a `$recipients` parameter
+
+The protected methods `getHtmlBody()` and `getNotificationEmailParameters()` of
+`Pimcore\Workflow\Notification\NotificationEmailService` got an additional last parameter `array $recipients = []`.
+The recipients (`Pimcore\Model\User[]`) are passed to the notification email template as `recipients`.
+
+This is a BC break for subclasses: if you override one of these methods, add `array $recipients = []` as last
+parameter to your override, otherwise PHP fails with a fatal error (`Declaration of ... must be compatible with ...`).
+Overriding them without the parameter is deprecated since Pimcore 2026.4.1, where the parameter can already be added.
+
 ## Pimcore 2026.4.1
+
+### [Translations] Invalid translation domains are rejected
+
+`Translation::setDomain()`, `Translation::getByKey()` and `Translation::getByKeyLocalized()` now throw an
+`\InvalidArgumentException` for a domain that is not a registered translation domain (`messages`, `admin` or one of
+`pimcore.translations.domains`) or that contains characters other than letters, digits and underscores. No database
+query runs for such a domain, and the translation table name is now always quoted in the queries. Configured domains
+with other characters (for example a hyphen) have to be renamed.
 
 ### [Twig] Sandboxed templates cannot call static model methods
 
@@ -37,6 +57,35 @@ unchanged.
 Pimcore does not throttle failed WebDAV logins itself, as the `pimcore_webdav` firewall is defined in the project's
 `config/packages/security.yaml`. It is recommended to add `login_throttling` to that firewall, see
 [Accessing Assets via WebDAV](../../02_Assets/03_Accessing_Assets_via_WebDAV.md#login-throttling).
+
+### [Assets] Preview images of videos show the exact position
+
+The preview image of a video now shows the frame at the exact position picked in the asset editor. Before, the stored
+position (custom setting `image_thumbnail_time`) was cut to the full second. Preview images of videos with a fractional
+position therefore change after the update: they are generated again on the next request, and their filename contains
+the position in milliseconds (`~-~time-3956ms` instead of `~-~time-3.956789`). Thumbnail URLs already embedded in cached
+pages keep working. Clear the full page cache and CDN caches to show the new images everywhere. Positions on a full
+second and the `$timeOffset` parameter of `Asset\Video::getImageThumbnail()` are unchanged.
+
+The `$timeOffset` parameter of the internal `Pimcore\Video\AdapterInterface::saveImage()` and
+`Pimcore\Video\Adapter\Ffmpeg::saveImage()` is now `int|float|null` instead of `?int`. If you implement or override this
+method, adapt the parameter type.
+
+### [Workflow] Notification labels fall back to the `studio` domain
+
+The transition and workflow labels of workflow notifications (in-app notification, mail subject and the bundled mail
+template) are translated in the `admin` domain first and fall back to the `studio` domain, so Studio-only installs can
+define them in `studio.<locale>.yaml`. An `admin` translation still wins. Mail templates and mail documents receive the
+translated labels as the new parameters `actionLabel` and `workflowLabel`; the existing parameters are unchanged. A
+custom `NotificationEmailService::getNotificationEmailParameters()` override that omits the new parameters keeps the
+previous `admin`-only translation in the bundled template.
+
+### [Workflow] Notification mails without the classic admin UI
+
+A workflow transition with `notificationSettings` and the `mail` channel now sends its notification mail in an
+installation without the classic admin UI (`pimcore/admin-ui-classic-bundle`). The link to the element uses the route
+`pimcore_admin_login_deeplink`, which only the classic admin UI registers; without it, no mail was sent at all. The mail
+is now sent without the link in that case. Installations with the classic admin UI are unaffected.
 
 ## Pimcore 2026.4.0
 

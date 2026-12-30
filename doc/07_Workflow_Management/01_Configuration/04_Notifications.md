@@ -45,8 +45,11 @@ Multiple notification settings with conditions allow sophisticated notifications
 
 - **Override the default template** at `@PimcoreCore/Workflow/NotificationEmail/notificationEmail.html.twig`
   or configure a custom template path in settings.
-  Default parameters available in the template: `subjectType`, `subject`, `action`, `workflow`,
-  `workflowName`, `deeplink`, `note_description`, `translator`, `lang`, `recipients`.
+  Default parameters available in the template: `subjectType`, `subject`, `action`, `actionLabel`, `workflow`,
+  `workflowName`, `workflowLabel`, `deeplink`, `note_description`, `translator`, `lang`, `recipients`.
+  `actionLabel` and `workflowLabel` are the transition label and the workflow name translated in the recipient's
+  language: the `admin` domain is used first and the `studio` domain is the fallback, so labels of Studio projects
+  can be defined in `studio.<locale>.yaml`. The mail subject and the in-app notification use the same lookup.
   For additional parameters, override the service `Pimcore\Workflow\Notification\NotificationEmailService`.
 
 - **Use a Pimcore Mail Document** for full access to Pimcore Mail Document features
