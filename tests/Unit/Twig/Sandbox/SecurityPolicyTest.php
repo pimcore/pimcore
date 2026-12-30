@@ -16,6 +16,7 @@ namespace Pimcore\Tests\Unit\Twig\Sandbox;
 
 use ArrayIterator;
 use ArrayObject;
+use Closure;
 use InvalidArgumentException;
 use PDO;
 use PHPUnit\Framework\TestCase;
@@ -1494,7 +1495,7 @@ final class SecurityPolicyTest extends TestCase
 
     private function callableFixture(): object
     {
-        return new class () {
+        return new class() {
             public function plain(string $a): string
             {
                 return $a;
@@ -1512,7 +1513,7 @@ final class SecurityPolicyTest extends TestCase
             {
             }
 
-            public function withClosure(\Closure $c): void
+            public function withClosure(Closure $c): void
             {
             }
         };
