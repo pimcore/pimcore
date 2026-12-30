@@ -662,8 +662,11 @@ class Concrete extends DataObject implements LazyLoadedFieldsInterface
     public function getClass(): ClassDefinition
     {
         if (!$this->class) {
-            $class = ClassDefinition::getById($this->getClassId());
-            if (!$class instanceof ClassDefinition) {
+            $classId = $this->getClassId();
+            if (
+                $classId === null ||
+                !($class = ClassDefinition::getById($classId)) instanceof ClassDefinition
+            ) {
                 throw new Model\Exception\NotFoundException('class not found for object id: ' . $this->getId());
             }
 
