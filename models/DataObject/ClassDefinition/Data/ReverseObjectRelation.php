@@ -24,7 +24,7 @@ use Pimcore\Model\DataObject\Localizedfield;
 use Pimcore\Model\Element\StructuredValidationException;
 use Pimcore\Model\Element\ValidationMessageKey;
 
-class ReverseObjectRelation extends ManyToManyObjectRelation implements DerivedValueInterface
+class ReverseObjectRelation extends ManyToManyObjectRelation implements DerivedValueInterface, DataContainerAwareInterface
 {
     /**
      * @internal
@@ -103,21 +103,52 @@ class ReverseObjectRelation extends ManyToManyObjectRelation implements DerivedV
 
     public function getOwnerClassId(): ?string
     {
-        if (empty($this->ownerClassId)) {
-            try {
-                $class = $this->ownerClassName ? DataObject\ClassDefinition::getByName($this->ownerClassName) : null;
-                if (!$class instanceof DataObject\ClassDefinition) {
-                    Logger::error('Reverse relation '.$this->getName().' has no owner class assigned');
+        try {
+            $this->updateOwnerClassId();
+        } catch (Exception $e) {
+            Logger::error($e->getMessage());
+        }
 
-                    return null;
-                }
-                $this->ownerClassId = $class->getId();
-            } catch (Exception $e) {
-                Logger::error($e->getMessage());
-            }
+        if (empty($this->ownerClassId)) {
+            Logger::error('Reverse relation '.$this->getName().' has no owner class assigned');
+
+            return null;
         }
 
         return $this->ownerClassId;
+    }
+
+    public function preSave(mixed $containerDefinition, array $params = []): void
+    {
+        $this->updateOwnerClassId();
+    }
+
+    public function postSave(mixed $containerDefinition, array $params = []): void
+    {
+    }
+
+    /**
+     * The owner class is selected by its name, but its relation table is addressed by the class id. An
+     * edited definition arrives without an id (new field) or with the id of the previous owner class
+     * (changed field), and a deployed one with the id the class has in the other installation, so the
+     * name decides. The id is kept if no class has that name, e.g. because the owner class was renamed
+     * after this field was configured.
+     */
+    private function updateOwnerClassId(): void
+    {
+        if (empty($this->ownerClassName)) {
+            return;
+        }
+
+        $ownerClass = $this->ownerClassId ? DataObject\ClassDefinition::getById($this->ownerClassId) : null;
+        if ($ownerClass?->getName() === $this->ownerClassName) {
+            return;
+        }
+
+        $ownerClass = DataObject\ClassDefinition::getByName($this->ownerClassName);
+        if ($ownerClass instanceof DataObject\ClassDefinition) {
+            $this->ownerClassId = $ownerClass->getId();
+        }
     }
 
     public function getOwnerFieldName(): string
@@ -184,13 +215,14 @@ class ReverseObjectRelation extends ManyToManyObjectRelation implements DerivedV
      */
     protected function loadRelationRows(Localizedfield|AbstractData|\Pimcore\Model\DataObject\Objectbrick\Data\AbstractData|Concrete $object, array $params = []): array
     {
-        if ($this->getOwnerClassId() === null) {
+        $ownerClassId = $this->getOwnerClassId();
+        if ($ownerClassId === null) {
             return [];
         }
 
         $db = Db::get();
         // the referencing relations are returned in the order in which they were stored
-        $relations = $db->fetchAllAssociative('SELECT * FROM object_relations_'.$this->getOwnerClassId()." WHERE dest_id = ? AND fieldname = ? AND ownertype = 'object' ORDER BY id", [$object->getId(), $this->getOwnerFieldName()]);
+        $relations = $db->fetchAllAssociative('SELECT * FROM object_relations_'.$ownerClassId." WHERE dest_id = ? AND fieldname = ? AND ownertype = 'object' ORDER BY id", [$object->getId(), $this->getOwnerFieldName()]);
 
         return array_map(static function ($relation) {
             $relation['dest_id'] = $relation['src_id'];
