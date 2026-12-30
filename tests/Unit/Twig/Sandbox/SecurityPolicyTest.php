@@ -1645,4 +1645,55 @@ final class SecurityPolicyTest extends TestCase
         $this->expectException(SecurityNotAllowedMethodError::class);
         $twig->render('bad');
     }
+
+    /**
+     * @dataProvider policyModeProvider
+     */
+    public function testUndeclaredMethodServedByCallIsRefused(bool $allowlist): void
+    {
+        $obj = new class() {
+            public function __call(string $name, array $arguments): mixed
+            {
+                return $name;
+            }
+
+            public function declared(): string
+            {
+                return 'ok';
+            }
+        };
+        $policy = $this->modePolicy($allowlist, $obj);
+
+        $policy->checkMethodAllowed($obj, 'declared');
+        $this->addToAssertionCount(1);
+
+        foreach (['someDynamicMethod', 'getSomething'] as $method) {
+            try {
+                $policy->checkMethodAllowed($obj, $method);
+                $this->fail($method . ' dispatched through __call must be refused');
+            } catch (SecurityNotAllowedMethodError) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    public function testTemplateCannotReachCallDispatch(): void
+    {
+        $obj = new class() {
+            public function __call(string $name, array $arguments): mixed
+            {
+                return 'dispatched';
+            }
+        };
+        $policy = new SecurityPolicy(
+            blockedClasses: self::defaultSandboxSecurityPolicyConfig()['blocked_classes'],
+        );
+        $twig = new \Twig\Environment(new \Twig\Loader\ArrayLoader([
+            'bad' => '{{ obj.someDynamicMethod() }}',
+        ]), ['autoescape' => false]);
+        $twig->addExtension(new \Twig\Extension\SandboxExtension($policy, true));
+
+        $this->expectException(SecurityNotAllowedMethodError::class);
+        $twig->render('bad', ['obj' => $obj]);
+    }
 }
