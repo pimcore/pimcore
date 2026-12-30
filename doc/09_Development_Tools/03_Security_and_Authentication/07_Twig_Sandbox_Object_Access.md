@@ -154,6 +154,10 @@ in a string. The following calls are therefore always refused, also in allowlist
   example `macro()` and `serializeUsing()` of Carbon dates). Parameters typed `Closure` are not affected.
 - `unserialize()` and `__unserialize()` of `ArrayObject`, `ArrayIterator` and the placeholder containers, and
   the magic methods `__unserialize`, `__wakeup`, `__set_state`, `__call` and `__callStatic` on any object.
+- any method name that is not a declared public method of the object and would therefore be dispatched through
+  its `__call()`. Exempt are models (see above), Carbon dates, navigation containers and pages, the
+  `pimcore_navigation` helper, the placeholder/head helpers, `StructuredTable` values and block items, whose
+  magic accessors are part of the supported template API.
 - `getObjectVar()` and `getObjectVars()` of models and of the data object values that return raw properties,
   and `mixin()` of Carbon dates (also listed in the shipped `hard_blocked_methods`).
 

@@ -27,7 +27,9 @@ Sandboxed templates (for example mail subjects and bodies) can no longer call me
 arrow function written in the template), methods that declare a `callable` parameter (for example `macro()` and
 `serializeUsing()` of Carbon dates), `mixin()` of Carbon dates, `unserialize()` of `ArrayObject`, `ArrayIterator` and
 placeholder containers, the magic methods `__unserialize`, `__wakeup`, `__set_state`, `__call` and `__callStatic`,
-or `getObjectVar()` / `getObjectVars()` of models and data object values. These checks are always on, also in
+or `getObjectVar()` / `getObjectVars()` of models and data object values. Method names that an object only serves
+through its `__call()` are refused as well, except on models, Carbon dates, navigation containers, the navigation and
+placeholder helpers, `StructuredTable` values and block items. These checks are always on, also in
 allowlist mode. Arrow functions passed to filters such as `filter`, `map` or `sort` keep working. The shipped
 `blocked_classes` now also lists `Closure`, `Pimcore\Model\Version\Adapter\VersionStorageAdapterInterface`,
 `Psr\EventDispatcher\EventDispatcherInterface` and `Symfony\Contracts\EventDispatcher\EventDispatcherInterface`; the

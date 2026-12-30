@@ -147,6 +147,21 @@ final class SecurityPolicy implements SecurityPolicyInterface
     ];
 
     /**
+     * Classes whose `__call()` serves a fixed family of read accessors or date helpers that templates
+     * are supported to use. On every other object, a method that is not declared public and would
+     * therefore be dispatched through `__call()` is denied. Models (`AbstractModel`) are handled by
+     * assertNotDaoDelegatedMethod().
+     */
+    private const MAGIC_ACCESSOR_CLASSES = [
+        'Carbon\\CarbonInterface',
+        'Pimcore\\Navigation\\Container',
+        'Pimcore\\Twig\\Extension\\Templating\\Navigation',
+        PlaceholderExtension::class,
+        'Pimcore\\Model\\DataObject\\Data\\StructuredTable',
+        'Pimcore\\Model\\Document\\Editable\\Block\\AbstractBlockItem',
+    ];
+
+    /**
      * Read operations that listings delegate to their DAO and that are therefore not declared on the
      * model, lower-cased. Everything else a model forwards through `AbstractModel::__call()` is denied.
      */
@@ -359,6 +374,7 @@ final class SecurityPolicy implements SecurityPolicyInterface
         $this->assertNotHardBlockedMethodPattern($obj, $method);
         $this->assertNotStaticModelMethod($obj, $method);
         $this->assertNotDaoDelegatedMethod($obj, $method);
+        $this->assertNotUndeclaredCallDispatch($obj, $method);
 
         if ($this->isAllowlistMode()) {
             if (!$this->matchesAnyClass($obj, $this->allowedClasses)) {
@@ -678,6 +694,34 @@ final class SecurityPolicy implements SecurityPolicyInterface
             $objClass,
             $method,
         );
+    }
+
+    /**
+     * Always on: not configurable and also enforced in allowlist mode. Twig passes the requested name
+     * to the policy and then calls it on the object, so a name that is not a declared public method
+     * reaches the object's `__call()`, which may forward it anywhere. Such calls are denied, except on
+     * the classes in MAGIC_ACCESSOR_CLASSES and on models (see assertNotDaoDelegatedMethod()).
+     *
+     * @param object $obj
+     * @param string $method
+     */
+    private function assertNotUndeclaredCallDispatch($obj, $method): void
+    {
+        $method = (string) $method;
+
+        if ($obj instanceof AbstractModel || !method_exists($obj, '__call')) {
+            return;
+        }
+
+        if (method_exists($obj, $method) && (new ReflectionMethod($obj, $method))->isPublic()) {
+            return;
+        }
+
+        if ($this->matchesAnyClass($obj, self::MAGIC_ACCESSOR_CLASSES)) {
+            return;
+        }
+
+        $this->throwMethodNotAllowed($obj, $method);
     }
 
     /**
