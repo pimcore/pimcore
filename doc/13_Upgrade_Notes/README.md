@@ -2,6 +2,9 @@
 
 ## Pimcore 2027.1.0
 
+### [Application Logger]
+- [BC-Break] The `$relatedObject` parameter of `ApplicationLogger::logException()` and of the static `ApplicationLogger::logExceptionObject()` now accepts `Pimcore\Model\Asset` and `Pimcore\Model\Document` in addition to `Pimcore\Model\DataObject\AbstractObject`, like `setRelatedObject()` already does. A class that extends `ApplicationLogger` and overrides one of the two methods with the previous parameter type (`?AbstractObject`) fails with a fatal error; widen the parameter type of the override to `\Pimcore\Model\DataObject\AbstractObject|\Pimcore\Model\Document|\Pimcore\Model\Asset|null`.
+
 ### [DataObjects]
 - [BC-Break] A `user` field builds its option list when its field definition is enriched (the admin and Studio context) or when the list is read through `Pimcore\Model\DataObject\Service::getOptionsForSelectField()` and the `pimcore_data_object_select_options()` Twig function, instead of on every load of a class definition. `getOptions()` therefore returns `null` on a field definition nobody has enriched, e.g. in a frontend request; read the resolved `value => label` list with `DataObject\Service::getOptionsForSelectField($object, 'fieldname')`.
 - [BC-Break] A `user` field in an object editor layout no longer carries one option per backend user: where the layout can be resolved against the object that holds the field, the serialized definition carries only the users that object holds and reports `dynamicOptions = true`. Code that read the list of backend users out of such a layout has to ask the field's options provider for it instead; a layout whose holder the context cannot identify — a field collection item, a classification store key — still carries the full list and needs no change. The class definition itself still loads every backend user when it is built, so this bounds what the layout carries, not the query behind it.

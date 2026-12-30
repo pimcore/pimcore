@@ -1,18 +1,5 @@
 # Upgrade Notes
 
-## Pimcore 2027.1.0
-
-### [Application Logger] `logException()` and `logExceptionObject()` accept assets and documents
-
-The `$relatedObject` parameter of `ApplicationLogger::logException()` and `ApplicationLogger::logExceptionObject()` now
-accepts `Pimcore\Model\Asset` and `Pimcore\Model\Document` in addition to `Pimcore\Model\DataObject\AbstractObject`, like
-`setRelatedObject()` already does. Classes that extend `ApplicationLogger` and override `logException()` have to widen
-the parameter type accordingly:
-
-```php
-public function logException(string $message, Throwable $exceptionObject, ?string $priority = 'alert', \Pimcore\Model\DataObject\AbstractObject|\Pimcore\Model\Document|\Pimcore\Model\Asset|null $relatedObject = null, ?string $component = null): void
-```
-
 ## Pimcore 2026.4.1
 
 ### [Translations] Invalid translation domains are rejected
