@@ -175,6 +175,46 @@ class NotificationEmailServiceDeprecationTest extends TestCase
     }
 
     /**
+     * The upcoming parameter is passed by value, a by-reference parameter is not compatible with it.
+     */
+    public function testDeprecationWhenOverridingWithByReferenceRecipientsParameter(): void
+    {
+        $dependencies = $this->createDependencies();
+        $deprecations = $this->collectDeprecations(
+            fn () => new class(...$dependencies) extends NotificationEmailService {
+                protected function getHtmlBody(
+                    string $subjectType,
+                    ElementInterface $subject,
+                    WorkflowInterface $workflow,
+                    string $action,
+                    string $language,
+                    string $mailPath,
+                    string $deeplink,
+                    array &$recipients = []
+                ): string {
+                    return '';
+                }
+
+                protected function getNotificationEmailParameters(
+                    string $subjectType,
+                    ElementInterface $subject,
+                    WorkflowInterface $workflow,
+                    string $action,
+                    string $deeplink,
+                    string $language,
+                    array &$recipients = []
+                ): array {
+                    return [];
+                }
+            }
+        );
+
+        $this->assertCount(2, $deprecations);
+        $this->assertStringContainsString('::getHtmlBody()', $deprecations[0]);
+        $this->assertStringContainsString('::getNotificationEmailParameters()', $deprecations[1]);
+    }
+
+    /**
      * Created outside of collectDeprecations(): loading the deprecated EngineInterface
      * emits a deprecation of its own.
      *

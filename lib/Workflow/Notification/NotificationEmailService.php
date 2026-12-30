@@ -101,7 +101,7 @@ class NotificationEmailService extends AbstractNotificationService
             }
         }
 
-        if ($parameter === null || !$parameter->isOptional()) {
+        if ($parameter === null || !$parameter->isOptional() || $parameter->isPassedByReference()) {
             return false;
         }
 
