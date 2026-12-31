@@ -143,7 +143,7 @@ class Dao extends Model\Dao\AbstractDao
         if ($task == 'open') {
             $linkedData = [];
             foreach ($data as $value) {
-                $linkedData = $this->db->fetchAllAssociative('SELECT id,language FROM documents_translations WHERE sourceId = ? UNION SELECT sourceId as id,"source" FROM documents_translations WHERE id = ?', [$value['id'], $value['id']]);
+                $linkedData = array_merge($linkedData, $this->db->fetchAllAssociative('SELECT id,language FROM documents_translations WHERE sourceId = ? UNION SELECT sourceId as id,"source" FROM documents_translations WHERE id = ?', [$value['id'], $value['id']]));
             }
 
             if (count($linkedData) > 0) {

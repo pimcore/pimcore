@@ -169,6 +169,64 @@ class ServiceTest extends ModelTestCase
         );
     }
 
+    /**
+     * Regression test: a document linked as a translation of another one may have translations of its own.
+     * Those must be listed as well, whatever the order of the linked rows is (the lookup used to keep only
+     * the translations of the last linked row).
+     *
+     * @dataProvider linkedTranslationLanguagesProvider
+     *
+     * @param string[] $linkedLanguages languages the source is linked with, the first one is the document that has a translation itself
+     */
+    public function testGetTranslationsKeepsTranslationsOfEveryLinkedDocument(array $linkedLanguages): void
+    {
+        $service = new Service();
+        $suffix = uniqid();
+
+        $source = $this->createPage('source-' . $suffix, 1);
+        $source->setProperty('language', 'text', 'en');
+        $source->save();
+
+        $expected = ['en' => $source->getId()];
+        $linkedDocuments = [];
+        foreach ($linkedLanguages as $language) {
+            $linked = $this->createPage($language . '-' . $suffix, 1);
+            $linked->setProperty('language', 'text', $language);
+            $linked->save();
+            $expected[$language] = $linked->getId();
+            $linkedDocuments[$language] = $linked;
+        }
+
+        $ownTranslation = $this->createPage('it-' . $suffix, 1);
+        $ownTranslation->setProperty('language', 'text', 'it');
+        $ownTranslation->save();
+        $expected['it'] = $ownTranslation->getId();
+
+        // the translation of the linked document is created first, so the linked document is a source on its own
+        $service->addTranslation($linkedDocuments[$linkedLanguages[0]], $ownTranslation, 'it');
+        foreach ($linkedDocuments as $language => $linked) {
+            $service->addTranslation($source, $linked, $language);
+        }
+
+        $translations = $service->getTranslations($source);
+        ksort($translations);
+        ksort($expected);
+
+        $this->assertSame($expected, $translations);
+    }
+
+    /**
+     * @return array<string, array{string[]}>
+     */
+    public static function linkedTranslationLanguagesProvider(): array
+    {
+        return [
+            'linked document with translations first' => [['de', 'fr']],
+            'linked document with translations last' => [['fr', 'de']],
+            'single link' => [['de']],
+        ];
+    }
+
     private function createPage(string $key, int $parentId, ?string $prettyUrl = null): Page
     {
         $page = new Page();
