@@ -17,8 +17,11 @@ jobs:
   # (plus permissions/runs-on/services/snapshot/timeout-minutes) from this job, so a
   # reusable-workflow `uses:` call would be ignored by Copilot.
   copilot-setup-steps:
+    # Skip on pull requests from forks: GitHub does not expose repository secrets to
+    # them, so the private-Packagist install would always fail with HTTP 401.
+    # Copilot ignores job-level `if`, so the coding agent setup is unaffected.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 30
 
     permissions:
       contents: read
@@ -36,8 +39,15 @@ jobs:
         run: |
           composer config repositories.private-packagist '{"type": "composer", "url": "https://repo.pimcore.com/github-actions/", "canonical": true}'
 
+      - name: "Configure Composer audit block insecure to false"
+        # Copilot reads this file from the default branch for every pull request, so it also
+        # runs for older release lines. Lines that only receive LTS fixes (e.g. Pimcore 11.x)
+        # carry open advisories on every public release, and Composer would refuse to resolve
+        # them. The shared CI workflows set the same option.
+        run: composer config audit.block-insecure false
+
       - name: "Install dependencies with Composer"
-        uses: "ramsey/composer-install@v3"
+        uses: "ramsey/composer-install@v4"
         # Pass the private-Packagist token via a step-scoped env var instead of
         # writing it to Composer's global auth.json. A global credential would
         # persist on the runner filesystem and remain readable by the Copilot
