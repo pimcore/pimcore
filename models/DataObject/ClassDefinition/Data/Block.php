@@ -1081,79 +1081,77 @@ class Block extends Data implements CustomResourcePersistingInterface, ResourceP
 
     public function checkValidity(mixed $data, bool $omitMandatoryCheck = false, array $params = []): void
     {
-        if (!$omitMandatoryCheck) {
-            if (is_array($data)) {
-                $blockDefinitions = $this->getFieldDefinitions();
+        if (is_array($data)) {
+            $blockDefinitions = $this->getFieldDefinitions();
 
-                $validationExceptions = [];
-                $violations = [];
+            $validationExceptions = [];
+            $violations = [];
 
-                $idx = -1;
-                foreach ($data as $item) {
-                    $idx++;
-                    if (!is_array($item)) {
-                        continue;
-                    }
+            $idx = -1;
+            foreach ($data as $item) {
+                $idx++;
+                if (!is_array($item)) {
+                    continue;
+                }
 
-                    foreach ($blockDefinitions as $fd) {
-                        try {
-                            $blockElement = $item[$fd->getName()] ?? null;
-                            if (!$blockElement) {
-                                if ($fd->getMandatory()) {
-                                    throw (new StructuredValidationException(
-                                        'Block element empty [ ' . $fd->getName() . ' ]'
-                                    ))->setTranslation(ValidationMessageKey::MANDATORY);
-                                } else {
-                                    continue;
-                                }
+                foreach ($blockDefinitions as $fd) {
+                    try {
+                        $blockElement = $item[$fd->getName()] ?? null;
+                        if (!$blockElement) {
+                            if ($fd->getMandatory() && !$omitMandatoryCheck) {
+                                throw (new StructuredValidationException(
+                                    'Block element empty [ ' . $fd->getName() . ' ]'
+                                ))->setTranslation(ValidationMessageKey::MANDATORY);
+                            } else {
+                                continue;
                             }
+                        }
 
-                            $data = $blockElement->getData();
+                        $data = $blockElement->getData();
 
-                            if ($data instanceof DataObject\Localizedfield && $fd instanceof Localizedfields) {
-                                foreach ($data->getInternalData() as $language => $fields) {
-                                    foreach ($fields as $fieldName => $values) {
-                                        $lfd = $fd->getFieldDefinition($fieldName);
-                                        if ($lfd instanceof ManyToManyRelation || $lfd instanceof ManyToManyObjectRelation) {
-                                            if (!method_exists($lfd, 'getAllowMultipleAssignments') || !$lfd->getAllowMultipleAssignments()) {
-                                                $lfd->performMultipleAssignmentCheck($values);
-                                            }
+                        if ($data instanceof DataObject\Localizedfield && $fd instanceof Localizedfields) {
+                            foreach ($data->getInternalData() as $language => $fields) {
+                                foreach ($fields as $fieldName => $values) {
+                                    $lfd = $fd->getFieldDefinition($fieldName);
+                                    if ($lfd instanceof ManyToManyRelation || $lfd instanceof ManyToManyObjectRelation) {
+                                        if (!method_exists($lfd, 'getAllowMultipleAssignments') || !$lfd->getAllowMultipleAssignments()) {
+                                            $lfd->performMultipleAssignmentCheck($values);
                                         }
                                     }
                                 }
-                            } elseif ($fd instanceof ManyToManyRelation || $fd instanceof ManyToManyObjectRelation) {
-                                $fd->performMultipleAssignmentCheck($data);
                             }
-
-                            if ($fd instanceof Link) {
-                                $params['resetInvalidFields'] = true;
-                            }
-                            $fd->checkValidity($data, false, $params);
-                        } catch (Model\Element\ValidationException $ve) {
-                            $ve->addContext($this->getName() . '-' . $idx);
-                            $validationExceptions[] = $ve;
-                            $violations[] = StructuredValidationException::from($ve)
-                                ->setField($fd->getName(), $fd->getTitle())
-                                ->addPathSegment(new ValidationPathSegment(
-                                    field: $this->getName(),
-                                    title: $this->getTitle() !== '' ? $this->getTitle() : null,
-                                    index: $idx
-                                ));
+                        } elseif ($fd instanceof ManyToManyRelation || $fd instanceof ManyToManyObjectRelation) {
+                            $fd->performMultipleAssignmentCheck($data);
                         }
+
+                        if ($fd instanceof Link) {
+                            $params['resetInvalidFields'] = true;
+                        }
+                        $fd->checkValidity($data, $omitMandatoryCheck, $params);
+                    } catch (Model\Element\ValidationException $ve) {
+                        $ve->addContext($this->getName() . '-' . $idx);
+                        $validationExceptions[] = $ve;
+                        $violations[] = StructuredValidationException::from($ve)
+                            ->setField($fd->getName(), $fd->getTitle())
+                            ->addPathSegment(new ValidationPathSegment(
+                                field: $this->getName(),
+                                title: $this->getTitle() !== '' ? $this->getTitle() : null,
+                                index: $idx
+                            ));
                     }
                 }
+            }
 
-                if ($validationExceptions) {
-                    $errors = [];
-                    // the original exceptions, so a custom getAggregatedMessage() keeps its text
-                    /** @var Model\Element\ValidationException $e */
-                    foreach ($validationExceptions as $e) {
-                        $errors[] = $e->getAggregatedMessage();
-                    }
-                    $message = implode(' / ', $errors);
-
-                    throw (new StructuredValidationException($message))->addViolations(...$violations);
+            if ($validationExceptions) {
+                $errors = [];
+                // the original exceptions, so a custom getAggregatedMessage() keeps its text
+                /** @var Model\Element\ValidationException $e */
+                foreach ($validationExceptions as $e) {
+                    $errors[] = $e->getAggregatedMessage();
                 }
+                $message = implode(' / ', $errors);
+
+                throw (new StructuredValidationException($message))->addViolations(...$violations);
             }
         }
     }

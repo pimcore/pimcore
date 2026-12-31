@@ -70,6 +70,8 @@ class ValidationViolationsTest extends ModelTestCase
 
     private const TOO_BIG_NUMBER = 1e20;
 
+    private const TOO_LONG_TEXT = 'this text is longer than ten characters';
+
     private const TOO_BIG_MESSAGE = 'Value exceeds PHP_INT_MAX please use an input data type instead of numeric!';
 
     private static int $objectCounter = 0;
@@ -287,6 +289,102 @@ class ValidationViolationsTest extends ModelTestCase
             ]],
             $this->describe($exception)
         );
+    }
+
+    /**
+     * Localized fields and blocks check the values of their fields on a draft save as a field placed directly on
+     * the object does; only the mandatory check is left out.
+     *
+     * @dataProvider publishedStates
+     */
+    public function testTooLongTextInLocalizedField(bool $published): void
+    {
+        $object = $this->createObject();
+        $object->setPublished($published);
+        $object->setLShort(self::TOO_LONG_TEXT, 'en');
+
+        $exception = $this->saveExpectingFailure($object);
+
+        $this->assertSame(
+            [[
+                'lShort',
+                'T_lShort',
+                'validation.max_length',
+                ['max' => 10],
+                [$this->segment('localizedfields', language: 'en')],
+            ]],
+            $this->describe($exception)
+        );
+    }
+
+    /**
+     * @dataProvider publishedStates
+     */
+    public function testTooLongTextInBlockItem(bool $published): void
+    {
+        $object = $this->createObject();
+        $object->setPublished($published);
+        $object->setBlock([
+            [
+                'bkMandatory' => new BlockElement('bkMandatory', 'input', 'x'),
+                'bkShort' => new BlockElement('bkShort', 'input', 'short'),
+            ],
+            [
+                'bkMandatory' => new BlockElement('bkMandatory', 'input', 'x'),
+                'bkShort' => new BlockElement('bkShort', 'input', self::TOO_LONG_TEXT),
+            ],
+        ]);
+
+        $exception = $this->saveExpectingFailure($object);
+
+        $this->assertSame(
+            [[
+                'bkShort',
+                'T_bkShort',
+                'validation.max_length',
+                ['max' => 10],
+                [$this->segment('block', 'T_block', index: 1)],
+            ]],
+            $this->describe($exception)
+        );
+    }
+
+    /**
+     * The mandatory check stays out of a draft save in both containers, also when an item holds a value that
+     * is checked.
+     */
+    public function testDraftSkipsOnlyTheMandatoryCheckInLocalizedFieldsAndBlocks(): void
+    {
+        $object = $this->createObject(['localized' => false]);
+        $object->setPublished(false);
+        $object->setLShort('fits', 'en');
+        $object->setBlock([
+            [
+                'bkMandatory' => new BlockElement('bkMandatory', 'input', null),
+                'bkShort' => new BlockElement('bkShort', 'input', 'fits'),
+            ],
+            ['bkShort' => new BlockElement('bkShort', 'input', 'fits')],
+        ]);
+
+        try {
+            $object->save();
+
+            $reloaded = Vv8846Obj::getById($object->getId(), ['force' => true]);
+            $this->assertSame('fits', $reloaded->getLShort('en'));
+            $this->assertCount(2, $reloaded->getBlock());
+        } finally {
+            if ($object->getId()) {
+                $object->delete();
+            }
+        }
+    }
+
+    /**
+     * @return array<string, array{bool}>
+     */
+    public static function publishedStates(): array
+    {
+        return ['published' => [true], 'draft' => [false]];
     }
 
     public function testMaxItemsOfObjectBricks(): void
@@ -689,12 +787,15 @@ class ValidationViolationsTest extends ModelTestCase
         }
     }
 
-    private function input(string $name, bool $mandatory): Input
+    private function input(string $name, bool $mandatory, ?int $columnLength = null): Input
     {
         $input = new Input();
         $input->setName($name);
         $input->setTitle('T_' . $name);
         $input->setMandatory($mandatory);
+        if ($columnLength !== null) {
+            $input->setColumnLength($columnLength);
+        }
 
         return $input;
     }
@@ -769,7 +870,7 @@ class ValidationViolationsTest extends ModelTestCase
         $block = new Block();
         $block->setName('block');
         $block->setTitle('T_block');
-        $block->setChildren([$this->input('bkMandatory', true)]);
+        $block->setChildren([$this->input('bkMandatory', true), $this->input('bkShort', false, 10)]);
 
         $cs = new ClassificationstoreField();
         $cs->setName('cs');
@@ -785,7 +886,7 @@ class ValidationViolationsTest extends ModelTestCase
             $this->input('plainMandatory', true),
             $this->input('plainMandatory2', true),
             $this->numeric('plainNumeric'),
-            $this->localizedfields('lMandatory', $this->numeric('lNumeric')),
+            $this->localizedfields('lMandatory', $this->numeric('lNumeric'), $this->input('lShort', false, 10)),
             $bricks,
             $fc,
             $block,
