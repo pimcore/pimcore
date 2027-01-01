@@ -253,7 +253,7 @@ class LazyNestedRelationSaveTest extends ModelTestCase
     }
 
     /**
-     * Without the mandatory check the localized fields have nothing to check, so their values are not read.
+     * Without the mandatory check the untouched relations are judged from their rows as well, so they are not read.
      *
      * @dataProvider provideContainersKeepingTheirRelationRows
      */
@@ -262,11 +262,30 @@ class LazyNestedRelationSaveTest extends ModelTestCase
         $targets = $this->createTargets(2);
         $owner = $this->createOwner($container, $targets);
 
-        $this->withRelationSettings($container, true, 1, function () use ($owner, $targets): void {
+        $this->withRelationSettings($container, true, null, function () use ($owner, $targets): void {
             $object = $this->reloadAndChange($owner);
             $object->setOmitMandatoryCheck(true);
 
             $this->assertSame(0, $this->saveAndCountValidationLoads($object, $targets));
+        });
+    }
+
+    /**
+     * Only the mandatory check is left out for the localized fields, the other checks of a relation (like its max.
+     * items) stay, as for a relation placed directly on the object.
+     */
+    public function testSaveWithoutMandatoryCheckStillChecksTheMaxItemsOfAnUntouchedLocalizedRelation(): void
+    {
+        $owner = $this->createOwner(self::LOCALIZED_FIELDS, $this->createTargets(2));
+
+        $this->withRelationSettings(self::LOCALIZED_FIELDS, false, 1, function () use ($owner): void {
+            $object = $this->reloadAndChange($owner);
+            $object->setOmitMandatoryCheck(true);
+
+            $this->assertStringContainsString(
+                'Number of allowed relations in field `',
+                (string) $this->saveOutcome($object)
+            );
         });
     }
 
