@@ -73,6 +73,14 @@ The `$timeOffset` parameter of the internal `Pimcore\Video\AdapterInterface::sav
 `Pimcore\Video\Adapter\Ffmpeg::saveImage()` is now `int|float|null` instead of `?int`. If you implement or override this
 method, adapt the parameter type.
 
+### [Documents] Translation lookup keeps the translations of every linked document
+
+`Document\Service::getTranslations()` (and with it the translations list in Studio and the classic admin) returns the
+translations of every linked translation document. Before, a document that is linked to several documents (for example
+a source `en` that is linked to `de` and `fr`) only returned the translations that the last linked row has of its own
+(for example `it` of `de`), so a language was missing or not, depending on the order of the linked rows (sorted by
+language). All of them are returned. Only languages that were missing are added; no data is changed.
+
 ### [Workflow] Notification labels fall back to the `studio` domain
 
 The transition and workflow labels of workflow notifications (in-app notification, mail subject and the bundled mail
