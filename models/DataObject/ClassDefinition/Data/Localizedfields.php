@@ -689,63 +689,64 @@ class Localizedfields extends Data implements CustomResourcePersistingInterface,
 
         $validationExceptions = [];
         $violations = [];
-        if (!$omitMandatoryCheck) {
-            // the values are read for the mandatory checks only, without them there is nothing to load
-            $validUnloadedRelations = $this->getValidUnloadedRelations($data, $languages);
-            $dataForValidityCheck = $this->getDataForValidity($data, $languages, $validUnloadedRelations !== null);
+        $validUnloadedRelations = $this->getValidUnloadedRelations($data, $languages, $omitMandatoryCheck);
+        $dataForValidityCheck = $this->getDataForValidity($data, $languages, $validUnloadedRelations !== null);
 
-            foreach ($languages as $language) {
-                foreach ($this->getFieldDefinitions() as $fd) {
-                    if (isset($validUnloadedRelations[$language][$fd->getName()])) {
-                        // a lazy loaded relation that was not read in this request cannot have been changed by it (a
-                        // setter marks it as loaded) and is not written either, see Concrete::updateObject()
-                        continue;
-                    }
+        foreach ($languages as $language) {
+            foreach ($this->getFieldDefinitions() as $fd) {
+                if (isset($validUnloadedRelations[$language][$fd->getName()])) {
+                    // a lazy loaded relation that was not read in this request cannot have been changed by it (a
+                    // setter marks it as loaded) and is not written either, see Concrete::updateObject()
+                    continue;
+                }
 
+                try {
                     try {
-                        try {
-                            if (!isset($dataForValidityCheck[$language][$fd->getName()])) {
-                                $dataForValidityCheck[$language][$fd->getName()] = null;
-                            }
-                            $fd->checkValidity($dataForValidityCheck[$language][$fd->getName()], false, $params);
-                        } catch (Exception $e) {
-                            if ($data->getObject()->getClass()->getAllowInherit() && $fd->supportsInheritance() && $fd->isEmpty($dataForValidityCheck[$language][$fd->getName()])) {
-                                //try again with parent data when inheritance is activated
-                                try {
-                                    DataObject\Service::useInheritedValues(
-                                        true,
-                                        fn () => $fd->checkValidity(
-                                            $this->getValueForInheritanceCheck($data, $fd, $language),
-                                            $omitMandatoryCheck,
-                                            $params
-                                        )
-                                    );
-                                } catch (Exception $e) {
-                                    if (!$e instanceof Model\Element\ValidationException) {
-                                        throw $e;
-                                    }
-
-                                    throw StructuredValidationException::copyWithMessage(
-                                        $e,
-                                        $e->getMessage() . ' fieldname=' . $fd->getName()
-                                    );
-                                }
-                            } else {
-                                if ($e instanceof Model\Element\ValidationException) {
+                        if (!isset($dataForValidityCheck[$language][$fd->getName()])) {
+                            $dataForValidityCheck[$language][$fd->getName()] = null;
+                        }
+                        $fd->checkValidity(
+                            $dataForValidityCheck[$language][$fd->getName()],
+                            $omitMandatoryCheck,
+                            $params
+                        );
+                    } catch (Exception $e) {
+                        if ($data->getObject()->getClass()->getAllowInherit() && $fd->supportsInheritance() && $fd->isEmpty($dataForValidityCheck[$language][$fd->getName()])) {
+                            //try again with parent data when inheritance is activated
+                            try {
+                                DataObject\Service::useInheritedValues(
+                                    true,
+                                    fn () => $fd->checkValidity(
+                                        $this->getValueForInheritanceCheck($data, $fd, $language),
+                                        $omitMandatoryCheck,
+                                        $params
+                                    )
+                                );
+                            } catch (Exception $e) {
+                                if (!$e instanceof Model\Element\ValidationException) {
                                     throw $e;
                                 }
-                                $exceptionClass = get_class($e);
 
-                                throw new $exceptionClass($e->getMessage() . ' fieldname=' . $fd->getName(), $e->getCode(), $e);
+                                throw StructuredValidationException::copyWithMessage(
+                                    $e,
+                                    $e->getMessage() . ' fieldname=' . $fd->getName()
+                                );
                             }
+                        } else {
+                            if ($e instanceof Model\Element\ValidationException) {
+                                throw $e;
+                            }
+                            $exceptionClass = get_class($e);
+
+                            throw new $exceptionClass($e->getMessage() . ' fieldname=' . $fd->getName(), $e->getCode(), $e);
                         }
-                    } catch (Model\Element\ValidationException $ve) {
-                        $ve->addContext($this->getName() . '-' . $language);
-                        $validationExceptions[] = $ve;
-                        $violations[] = StructuredValidationException::from($ve)
-                            ->setField($fd->getName(), $fd->getTitle())
-                            ->addPathSegment(new ValidationPathSegment(field: $this->getName(), language: $language));
                     }
+                } catch (Model\Element\ValidationException $ve) {
+                    $ve->addContext($this->getName() . '-' . $language);
+                    $validationExceptions[] = $ve;
+                    $violations[] = StructuredValidationException::from($ve)
+                        ->setField($fd->getName(), $fd->getTitle())
+                        ->addPathSegment(new ValidationPathSegment(field: $this->getName(), language: $language));
                 }
             }
         }
@@ -788,14 +789,18 @@ class Localizedfields extends Data implements CustomResourcePersistingInterface,
      * relation the rows cannot tell about is loaded, so that its stored value can be checked as usual.
      *
      * Returns the names of the relations that pass the checks that do not need the related elements, by language,
-     * or null if the lazy loaded fields have to be loaded as usual.
+     * or null if the lazy loaded fields have to be loaded as usual. The mandatory check is left out of the judgement
+     * when $omitMandatoryCheck is set, as it is for the values themselves.
      *
      * @param string[] $languages
      *
      * @return array<string, array<string, true>>|null
      */
-    private function getValidUnloadedRelations(Localizedfield $data, array $languages): ?array
-    {
+    private function getValidUnloadedRelations(
+        Localizedfield $data,
+        array $languages,
+        bool $omitMandatoryCheck
+    ): ?array {
         if ($data->getObject()?->getType() === DataObject::OBJECT_TYPE_VARIANT) {
             // the values of a variant are checked with inheritance and fallback languages, see getDataForValidity()
             return null;
@@ -816,7 +821,8 @@ class Localizedfields extends Data implements CustomResourcePersistingInterface,
         foreach ($unloadedRelations as $language => $fieldDefinitions) {
             foreach ($fieldDefinitions as $name => $fd) {
                 $params = $this->getRelationLoadParams($data, $fd, $language);
-                if (UnloadedRelation::isValid($fd, $data, $params, $fd->getMandatory(), false, true)) {
+                $checkMandatory = $fd->getMandatory() && !$omitMandatoryCheck;
+                if (UnloadedRelation::isValid($fd, $data, $params, $checkMandatory, false, true)) {
                     $validRelations[$language][$name] = true;
                 } else {
                     $this->loadUnloadedRelation($data, $fd, $language);
