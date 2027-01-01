@@ -54,7 +54,7 @@ Pimcore ships with the following adapters:
 ### Enabling/Disabling Adapters
 
 Each registered adapter can be enabled or disabled via the `enabled_adapters` option. Adapters that are not listed
-default to enabled.
+default to enabled, with one exception: the built-in `sql` adapter is **disabled by default**.
 
 ```yaml
 pimcore_custom_reports:
@@ -63,14 +63,15 @@ pimcore_custom_reports:
         myAdapter: false
 ```
 
-Trying to use a disabled adapter throws an exception.
+Trying to use a disabled adapter throws an exception. Reports that use a disabled adapter cannot be loaded or executed
+until the adapter is enabled again.
 
 :::caution
 
-We recommend disabling the built-in `sql` adapter (`enabled_adapters: { sql: false }`) unless you specifically need
-it. Any user with the `reports_config` permission can use it to define arbitrary `SELECT` statements against your
-application's database, including tables it was never intended to expose (e.g. the users table). Only keep it
-enabled for trusted users, and grant `reports_config` sparingly.
+Only enable the built-in `sql` adapter (`enabled_adapters: { sql: true }`) if you specifically need it. Any user with
+the `reports_config` permission can use it to define arbitrary `SELECT` statements against your application's
+database, including tables it was never intended to expose (e.g. the users table). Only enable it for installations
+where all users with the `reports_config` permission are trusted, and grant that permission sparingly.
 
 :::
 

@@ -1,5 +1,39 @@
 # Upgrade Notes
 
+## Pimcore 2027.1.0
+
+### [Application Logger]
+- [BC-Break] The `$relatedObject` parameter of `ApplicationLogger::logException()` and of the static `ApplicationLogger::logExceptionObject()` now accepts `Pimcore\Model\Asset` and `Pimcore\Model\Document` in addition to `Pimcore\Model\DataObject\AbstractObject`, like `setRelatedObject()` already does. A class that extends `ApplicationLogger` and overrides one of the two methods with the previous parameter type (`?AbstractObject`) fails with a fatal error; widen the parameter type of the override to `\Pimcore\Model\DataObject\AbstractObject|\Pimcore\Model\Document|\Pimcore\Model\Asset|null`.
+
+### [DataObjects]
+- [BC-Break] A `user` field builds its option list when its field definition is enriched (the admin and Studio context) or when the list is read through `Pimcore\Model\DataObject\Service::getOptionsForSelectField()` and the `pimcore_data_object_select_options()` Twig function, instead of on every load of a class definition. `getOptions()` therefore returns `null` on a field definition nobody has enriched, e.g. in a frontend request; read the resolved `value => label` list with `DataObject\Service::getOptionsForSelectField($object, 'fieldname')`.
+- [BC-Break] A `user` field in an object editor layout no longer carries one option per backend user: where the layout can be resolved against the object that holds the field, the serialized definition carries only the users that object holds and reports `dynamicOptions = true`. Code that read the list of backend users out of such a layout has to ask the field's options provider for it instead; a layout whose holder the context cannot identify — a field collection item, a classification store key — still carries the full list and needs no change. The class definition itself still loads every backend user when it is built, so this bounds what the layout carries, not the query behind it.
+
+### [Custom Reports]
+- [Security] The built-in `sql` Custom Report adapter is now **disabled by default**: `pimcore_custom_reports.enabled_adapters.sql` defaults to `false` (it was `true`). With it enabled, any user holding the `reports_config` permission can define a report with an arbitrary `SELECT` statement and read any table of the application database through it, including tables that were never meant to be exposed to report editors. Existing reports of the type `sql` can no longer be loaded or run after the upgrade, as long as the adapter stays disabled. If your project needs them, enable the adapter again explicitly and make sure that only trusted users hold the `reports_config` permission:
+    ```yaml
+    pimcore_custom_reports:
+        enabled_adapters:
+            sql: true
+    ```
+    Adapters other than `sql` are not affected: an adapter that is not listed in `enabled_adapters` is still enabled. See [Custom Reports](../06_Reporting/01_Custom_Reports.md#enablingdisabling-adapters).
+
+
+### [Documents]
+- [BC-Break][Twig] The Twig function `pimcore_block()`, deprecated since Pimcore 11.5, was removed. Rendering a template that still calls it (in any spelling of the name, e.g. `pimcore_Block()`) throws an exception that names the replacement. Use the `pimcoreblock` tag, or the `pimcoremanualblock` tag for the manual mode, instead:
+  ```twig
+  {# before #}
+  {% for i in pimcore_iterate_block(pimcore_block('contentblock')) %}
+      {{ pimcore_input('headline') }}
+  {% endfor %}
+
+  {# after #}
+  {% pimcoreblock 'contentblock' %}
+      {{ pimcore_input('headline') }}
+  {% endpimcoreblock %}
+  ```
+  The tags provide the block as `_block`. `pimcore_count_block()` is unchanged. Search your templates and bundles for `pimcore_block(` before upgrading: a template that is not rendered during the upgrade fails only when it is first used.
+
 ## Pimcore 2026.4.1
 
 ### [Translations]
@@ -140,6 +174,7 @@
 - [Classification Store] Added: the values of a `select` or `multiselect` key can be translated. A new table `classificationstore_option_labels` (migration `Version20261201120000`, also in the installer dump) holds a label per key, option value and language, with a foreign key to `classificationstore_keys` so a deleted key takes its option labels with it. `GET` and `PUT /classification-store/option-labels/{keyId}` read and write them, and the store editor offers them from the key definition dialog, on a key that carries its own option list. A definition update drops the option labels of values the key no longer declares, because an option label is addressed by the option's value and a rename cannot be told from a removal. A key whose options come from a provider, and the locale backed types `country`, `language`, `gender`, `countrymultiselect` and `languagemultiselect`, are not offered authoring and are left to their own sources.
 - [Classification Store] Behaviour change to act on: a string that came from a label row is no longer passed through the shared translations, because it is already in the requested language; and a key whose label row answers gets a tooltip composed from its resolved title and description rather than from its technical name. Both apply only where a label row exists. An installation that writes no label sees no change at all: every rendered string, in the object editor and in the grid column headers, is what it was before, shared translations included.
 - [Classification Store] Behaviour change to act on: a store configuration file carries its labels as two reserved `customMetadata` keys, `localized_internal_title.<locale>` and `localized_internal_description.<locale>`, which the import writes as label rows instead of storing as metadata, and the export writes back out. Every other metadata key is untouched, including a free-form `title.<something>` of your own. A key may also carry an `optionLabels` member of `{option value: {locale: label}}`. The locale segment has to be a locale: a file naming a column such as `DESCRIPTION_DE` is refused with a 422 naming the key, before anything is written, rather than being imported with its translations silently dropped.
+- [Numeric] Behaviour change to act on: for a `numeric` field with a decimal precision (`decimalSize` / `decimalPrecision`, typed as `string`) the setter no longer rounds the value through a float. A value is kept exactly as it was set, so no digits are lost any more (a `DECIMAL(30,10)` value such as `1234567890123.1234567890` used to become `1234567890123.1`, and big values `1.0E+17`); the `DECIMAL` column rounds on save. What consumers can notice: a value loaded from the database now comes back as stored, i.e. padded to the scale (`'20.00'` instead of `'20'`, `'0.50'` instead of `'0.5'`), and a value set with more fraction digits than the scale stays unrounded until the object is saved and reloaded. Check strict string comparisons and serialization of such fields. Fields without a decimal precision (`float` / `int`) are unchanged; `Numeric::preSetData()` is kept as a pass-through for already generated classes.
 
 ### [Workflow]
 - `Pimcore\Workflow\Manager::getDeniedActionsInWorkflow()` returns, for a list of permission types, whether the element's workflows deny each of them, resolving the element's workflow permissions only once. `isDeniedInWorkflow()` now delegates to it with unchanged results; callers that check several permission types for the same element should switch to the new method.
